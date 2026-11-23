@@ -1,0 +1,504 @@
+/**
+ * المخطط — مطابق تمامًا لمخطط قاعدة D1 الحقيقية في الإنتاج (مستخرج 2026-11-23).
+ * كل الجمل «إضافية فقط»: CREATE TABLE IF NOT EXISTS / CREATE INDEX IF NOT EXISTS
+ * ولا يوجد أي DROP أو DELETE أو تصفير. على الإنتاج تكون كلها لا-عمليات (no-op).
+ */
+
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  username TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL DEFAULT 'lawyer',
+  password_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  email TEXT,
+  permissions TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'فرد',
+  phone TEXT NOT NULL,
+  whatsapp TEXT,
+  email TEXT,
+  address TEXT,
+  national_id TEXT,
+  status TEXT NOT NULL DEFAULT 'نشط',
+  notes TEXT,
+  guardian_name TEXT,
+  guardian_relation TEXT,
+  guardian_phone TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cases (
+  id TEXT PRIMARY KEY,
+  case_number TEXT NOT NULL UNIQUE,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+  type TEXT NOT NULL,
+  court TEXT NOT NULL,
+  judge TEXT,
+  circuit TEXT,
+  status TEXT NOT NULL DEFAULT 'قيد النظر',
+  subject TEXT NOT NULL,
+  next_hearing TEXT,
+  fee_total REAL NOT NULL DEFAULT 0,
+  fee_paid REAL NOT NULL DEFAULT 0,
+  poa_number TEXT,
+  poa_issued_at TEXT,
+  poa_expires_at TEXT,
+  poa_authority TEXT,
+  opened_at TEXT NOT NULL,
+  training INTEGER NOT NULL DEFAULT 0,
+  assigned_lawyer_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS hearings (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  secretary_code TEXT,
+  date TEXT NOT NULL,
+  time TEXT,
+  decision TEXT DEFAULT '',
+  required_action TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'مجدولة',
+  attendees TEXT,
+  next_date TEXT,
+  pdf_url TEXT,
+  created_at TEXT NOT NULL,
+  by_us TEXT,
+  by_opponent TEXT,
+  judge_name TEXT,
+  circuit_name TEXT,
+  clerk_name TEXT,
+  clerk_phone TEXT,
+  urgent_note TEXT,
+  minutes_key TEXT,
+  minutes_name TEXT,
+  minutes_mime TEXT,
+  minutes_size INTEGER NOT NULL DEFAULT 0,
+  minutes_hash TEXT,
+  minutes_uploaded_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS case_documents (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+  category TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  file_key TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  file_hash TEXT,
+  uploaded_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS archive_documents (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  year INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  case_ref TEXT,
+  client TEXT,
+  ocr_text TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  shelf TEXT,
+  barcode TEXT NOT NULL UNIQUE,
+  pages INTEGER NOT NULL DEFAULT 1,
+  added_at TEXT NOT NULL,
+  ocr_quality REAL NOT NULL DEFAULT 0,
+  handwritten INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  archive_kind TEXT NOT NULL DEFAULT 'أرشيف تاريخي',
+  archive_no TEXT,
+  court_case_no TEXT,
+  category TEXT,
+  court TEXT,
+  degree TEXT,
+  status TEXT,
+  judgment_date TEXT,
+  judgment_summary TEXT,
+  client_capacity TEXT,
+  client_phone TEXT,
+  opponent TEXT,
+  opponent_capacity TEXT,
+  lawyer TEXT,
+  judge_panel TEXT,
+  experts TEXT,
+  file_key TEXT,
+  file_name TEXT,
+  file_mime TEXT,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  file_hash TEXT,
+  file_uploaded_at TEXT,
+  linked_library INTEGER NOT NULL DEFAULT 0,
+  library_source_id TEXT,
+  library_note TEXT,
+  locked INTEGER NOT NULL DEFAULT 1,
+  locked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS finance_agreements (
+  id TEXT PRIMARY KEY,
+  case_id TEXT,
+  client_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'أتعاب قضية',
+  title TEXT NOT NULL,
+  billing_mode TEXT NOT NULL DEFAULT 'مبلغ مقطوع',
+  total_amount REAL NOT NULL DEFAULT 0,
+  per_session_amount REAL NOT NULL DEFAULT 0,
+  installments_json TEXT,
+  clauses_json TEXT,
+  status TEXT NOT NULL DEFAULT 'مسودة',
+  signed_key TEXT,
+  signed_name TEXT,
+  signed_mime TEXT,
+  signed_size INTEGER NOT NULL DEFAULT 0,
+  signed_hash TEXT,
+  signed_at TEXT,
+  notes TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS finance_charges (
+  id TEXT PRIMARY KEY,
+  case_id TEXT,
+  client_id TEXT,
+  agreement_id TEXT,
+  hearing_id TEXT,
+  title TEXT NOT NULL,
+  amount REAL NOT NULL DEFAULT 0,
+  due_date TEXT,
+  notes TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS finance_transactions (
+  id TEXT PRIMARY KEY,
+  direction TEXT NOT NULL DEFAULT 'قبض',
+  kind TEXT NOT NULL,
+  case_id TEXT,
+  client_id TEXT,
+  agreement_id TEXT,
+  charge_id TEXT,
+  amount REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'YER',
+  method TEXT NOT NULL DEFAULT 'نقدًا',
+  reference TEXT,
+  txn_date TEXT NOT NULL,
+  payee TEXT,
+  beneficiary TEXT,
+  note TEXT,
+  voucher_key TEXT,
+  voucher_name TEXT,
+  voucher_mime TEXT,
+  voucher_size INTEGER NOT NULL DEFAULT 0,
+  voucher_hash TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS arbitration_cases (
+  id TEXT PRIMARY KEY,
+  ref TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'قيد الإعداد',
+  opened_at TEXT NOT NULL,
+  parties_json TEXT NOT NULL DEFAULT '[]',
+  agreement_json TEXT NOT NULL DEFAULT '{}',
+  tribunal_type TEXT NOT NULL DEFAULT 'هيئة ثلاثية',
+  arbitrators_json TEXT NOT NULL DEFAULT '[]',
+  secretary TEXT,
+  deadline_months INTEGER NOT NULL DEFAULT 6,
+  deadline_start TEXT NOT NULL,
+  sessions_json TEXT NOT NULL DEFAULT '[]',
+  docs_json TEXT NOT NULL DEFAULT '[]',
+  draft_json TEXT NOT NULL DEFAULT '{}',
+  award_json TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS estate_cases (
+  id TEXT PRIMARY KEY,
+  ref TEXT NOT NULL UNIQUE,
+  deceased_name TEXT NOT NULL,
+  deceased_national_id TEXT,
+  death_date TEXT NOT NULL,
+  court TEXT,
+  authority_type TEXT NOT NULL DEFAULT 'اختيار رضائي',
+  division_basis TEXT,
+  commissioners_mode TEXT NOT NULL DEFAULT 'قسّام فرد',
+  commissioners TEXT,
+  representatives TEXT,
+  notaries TEXT,
+  engineers TEXT,
+  estate_value REAL NOT NULL DEFAULT 0,
+  debts REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'قيد الحصر',
+  notes TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS estate_heirs (
+  id TEXT PRIMARY KEY,
+  estate_id TEXT NOT NULL REFERENCES estate_cases(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  relation TEXT NOT NULL,
+  age INTEGER,
+  status TEXT NOT NULL DEFAULT 'حي',
+  guardian TEXT,
+  guardian_relation TEXT,
+  guardian_phone TEXT,
+  guardian_document_id TEXT,
+  notes TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS estate_parcels (
+  id TEXT PRIMARY KEY,
+  estate_id TEXT NOT NULL REFERENCES estate_cases(id) ON DELETE CASCADE,
+  place TEXT NOT NULL,
+  area REAL NOT NULL DEFAULT 0,
+  unit TEXT NOT NULL DEFAULT 'متر مربع',
+  price REAL NOT NULL DEFAULT 0,
+  north TEXT, south TEXT, east TEXT, west TEXT,
+  map_document_id TEXT,
+  engineer TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS estate_sessions (
+  id TEXT PRIMARY KEY,
+  estate_id TEXT NOT NULL REFERENCES estate_cases(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL DEFAULT 1,
+  date TEXT NOT NULL,
+  time TEXT,
+  place TEXT,
+  attendees TEXT,
+  decisions TEXT,
+  next_date TEXT,
+  status TEXT NOT NULL DEFAULT 'مجدولة',
+  created_at TEXT NOT NULL,
+  secretary_name TEXT,
+  minutes_json TEXT,
+  minutes_status TEXT NOT NULL DEFAULT 'none',
+  minutes_updated_at TEXT,
+  minutes_updated_by TEXT,
+  minutes_archived_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS estate_documents (
+  id TEXT PRIMARY KEY,
+  estate_id TEXT NOT NULL REFERENCES estate_cases(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  title TEXT NOT NULL,
+  file_key TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  heir_id TEXT, session_id TEXT, parcel_id TEXT,
+  uploaded_by TEXT,
+  created_at TEXT NOT NULL,
+  pages_count INTEGER NOT NULL DEFAULT 1,
+  presented_by TEXT,
+  description TEXT
+);
+
+CREATE TABLE IF NOT EXISTS estate_assignments (
+  id TEXT PRIMARY KEY,
+  estate_id TEXT NOT NULL REFERENCES estate_cases(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(estate_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS estate_audit_log (
+  id TEXT PRIMARY KEY,
+  estate_id TEXT NOT NULL REFERENCES estate_cases(id) ON DELETE CASCADE,
+  actor_id TEXT NOT NULL,
+  actor_name TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT,
+  summary TEXT NOT NULL,
+  changes_json TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS legal_sources (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  reference TEXT NOT NULL,
+  law TEXT,
+  text TEXT NOT NULL,
+  keywords_json TEXT NOT NULL DEFAULT '[]',
+  year INTEGER,
+  weight REAL NOT NULL DEFAULT 0.7,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  court TEXT,
+  degree TEXT,
+  attachment_key TEXT,
+  attachment_name TEXT,
+  attachment_mime TEXT,
+  attachment_size INTEGER NOT NULL DEFAULT 0,
+  attachment_hash TEXT,
+  archive_doc_id TEXT,
+  source_key TEXT,
+  source_url TEXT,
+  source_org TEXT,
+  source_type TEXT,
+  search_text TEXT,
+  imported_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  assignee TEXT,
+  role TEXT,
+  priority TEXT NOT NULL DEFAULT 'عادي',
+  due TEXT,
+  done INTEGER NOT NULL DEFAULT 0,
+  case_ref TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  text TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'نظام',
+  at TEXT NOT NULL,
+  unread INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS operation_log (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  user_name TEXT,
+  role TEXT,
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  status INTEGER NOT NULL DEFAULT 0,
+  ip TEXT,
+  user_agent TEXT,
+  at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS login_failures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS office_settings (
+  setting_key TEXT PRIMARY KEY,
+  setting_value TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS currency_rates (
+  code TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  rate_to_yer REAL NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS client_trust_transactions (
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  direction TEXT NOT NULL DEFAULT 'إيداع',
+  amount REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'YER',
+  method TEXT NOT NULL DEFAULT 'نقدًا',
+  reference TEXT,
+  txn_date TEXT NOT NULL,
+  beneficiary TEXT,
+  note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS case_deadlines (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  hearing_id TEXT,
+  kind TEXT NOT NULL,
+  basis TEXT,
+  start_date TEXT NOT NULL,
+  days INTEGER NOT NULL DEFAULT 15,
+  due_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'مفتوح',
+  notes TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`;
+
+/** أعمدة تُضاف فقط إذا كانت ناقصة (لا حذف ولا تعديل لبيانات قائمة) */
+export const ADDITIVE_COLUMNS = [
+  // عزل القضايا لكل محامٍ — عمود جديد اختياري تمامًا
+  ['cases', 'assigned_lawyer_id', 'TEXT'],
+  // فحص تعارض المصالح — بيانات الخصم (إضافة فقط)
+  ['cases', 'opponent_name', 'TEXT'],
+  ['cases', 'opponent_capacity', 'TEXT'],
+  // تعدد العملات — سعر الصرف المحفوظ مع الحركة (إضافة فقط)
+  ['finance_transactions', 'rate', 'REAL NOT NULL DEFAULT 1'],
+  ['finance_transactions', 'base_amount', 'REAL NOT NULL DEFAULT 0'],
+  // تطبيق المحامين — اعتماد مسودات المتدربين ورمز حضور الجلسة
+  ['case_documents', 'review_status', "TEXT NOT NULL DEFAULT 'معتمد'"],
+  ['case_documents', 'review_note', 'TEXT'],
+  ['case_documents', 'reviewed_by', 'TEXT'],
+  ['case_documents', 'reviewed_at', 'TEXT'],
+  ['hearings', 'attend_code', 'TEXT'],
+];
+
+export const ADDITIVE_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_cases_assigned ON cases(assigned_lawyer_id)',
+  'CREATE INDEX IF NOT EXISTS idx_hearings_case_date ON hearings(case_id, date)',
+  'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)',
+  'CREATE INDEX IF NOT EXISTS idx_clients_name ON clients(name)',
+  'CREATE INDEX IF NOT EXISTS idx_cases_client ON cases(client_id)',
+  'CREATE INDEX IF NOT EXISTS idx_deadlines_case_due ON case_deadlines(case_id, due_date)',
+  'CREATE INDEX IF NOT EXISTS idx_trust_client ON client_trust_transactions(client_id)',
+  'CREATE INDEX IF NOT EXISTS idx_hearings_slot ON hearings(date, time)',
+  'CREATE INDEX IF NOT EXISTS idx_documents_review ON case_documents(review_status)',
+];

@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { api, fmtDate } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import FilePreview from '../components/FilePreview';
+import { ROLE_LABELS } from '../../shared/modules.js';
+
+const CATEGORIES = ['محضر', 'صورة', 'لائحة', 'مذكرة', 'عقد', 'حكم', 'وكالة', 'إثبات', 'أخرى'];
+
+type MobileData = {
+  role: string;
+  today: string;
+  hearings: any[];
+  cases: any[];
+  tasks: any[];
+  drafts: any[];
+  stats: { hearings_today: number; open_cases: number; tasks: number; drafts: number };
+};
+
+export default function MobileApp() {
+  const { user } = useAuth();
+  const [data, setData] = useState<MobileData | null>(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState('');
+
+  const load = useCallback(() => {
+    api
+      .get('/mobile')
+      .then((d) => {
+        setData(d);
+        setError('');
+      })
+      .catch((e) => setError(e.message));
+  }, []);
+
+  useEffect(load, [load]);
+
+  const role = data?.role || user?.role || '';
+  const isLawyerView = role === 'admin' || role === 'lawyer' || role === 'accountant';
+  const isTraineeView = role === 'trainee' || role === 'clerk';
+
+  const flash = (text: string) => {
+    setMessage(text);
+    setError('');
+    window.setTimeout(() => setMessage(''), 4000);
+  };
+
+  return (
+    <div className="stack mobile-page">
+      <section className="page-intro">
+        <h2>تطبيق المحامين والمتدربين</h2>
+        <p className="muted">
+          واجهة حسب دورك: {ROLE_LABELS[role as keyof typeof ROLE_LABELS] || role} — جلسات اليوم، المحاضر، مسودات
+          المتدربين ورمز الحضور.
+        </p>
+      </section>
+
+      {error && <div className="alert">{error}</div>}
+      {message && <div className="ok">{message}</div>}
+
+      {!data && !error && <div className="muted">جارٍ تحميل بيانات الجوال…</div>}
+
+      {data && (
+        <>
+          <section className="kpis three">
+            <div className="kpi">
+              <span>جلسات اليوم</span>
+              <strong>{data.stats.hearings_today}</strong>
+              <small>{fmtDate(data.today)}</small>
+            </div>
+            <div className="kpi">
+              <span>قضاياي المسندة</span>
+              <strong>{data.stats.open_cases}</strong>
+              <small>آخر 50 قضية في نطاق صلاحيتك</small>
+            </div>
+            <div className="kpi">
+              <span>{isLawyerView ? 'مسودات بانتظار الاعتماد' : 'مهامي المفتوحة'}</span>
+              <strong>{isLawyerView ? data.stats.drafts : data.stats.tasks}</strong>
+              <small>{isLawyerView ? 'من المتدربين' : 'مهام ميدانية'}</small>
+            </div>
+          </section>
+
+          {isLawyerView && (
+            <>
+              <HearingsToday hearings={data.hearings} onRefresh={load} flash={flash} busy={busy} setBusy={setBusy} />
+              <Drafts drafts={data.drafts} onRefresh={load} flash={flash} />
+            </>
+          )}
+
+          {isTraineeView && (
+            <>
+              <FieldTasks tasks={data.tasks} onRefresh={load} flash={flash} />
+              <AttendanceCode hearings={data.hearings} onRefresh={load} flash={flash} />
+            </>
+          )}
+
+          <CaptureCard cases={data.cases} onRefresh={load} flash={flash} defaultCategory={isTraineeView ? 'محضر' : 'صورة'} />
+
+          <section className="card">
+            <h3>{isTraineeView ? 'قضايا المكتب في نطاقي' : 'قضاياي المسندة'}</h3>
+            {data.cases.length === 0 && <p className="muted">لا توجد قضايا مسندة إليك بعد.</p>}
+            <ul className="list">
+              {data.cases.map((c) => (
+                <li key={c.id}>
+                  <div>
+                    <strong>
+                      {c.case_number} — {c.subject}
+                    </strong>
+                    <span className="muted">
+                      {' '}
+                      {c.client_name || ''} · {c.court || 'المحكمة'}
+                    </span>
+                  </div>
+                  <span className="pill">{c.status || '—'}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------ جلسات اليوم + المحاضر ------------------------------ */
+function HearingsToday({
+  hearings,
+  onRefresh,
+  flash,
+  busy,
+  setBusy,
+}: {
+  hearings: any[];
+  onRefresh: () => void;
+  flash: (t: string) => void;
+  busy: string;
+  setBusy: (v: string) => void;
+}) {
+  const [qr, setQr] = useState<{ code: string; image: string; hearing: any } | null>(null);
+  const [preview, setPreview] = useState<any | null>(null);
+  const [decision, setDecision] = useState<Record<string, string>>({});
+  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const showQr = async (hearing: any) => {
+    try {
+      const res = await api.get(`/hearings/${hearing.id}/attendance`);
+      const image = await QRCode.toDataURL(`WHB-ATTEND:${res.code}`, {
+        width: 260,
+        margin: 1,
+        color: { dark: '#0f3b33', light: '#ffffff' },
+      });
+      setQr({ code: res.code, image, hearing });
+    } catch (e: any) {
+      flash(e.message);
+    }
+  };
+
+  const uploadMinutes = async (hearing: any, file: File) => {
+    setBusy(hearing.id);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      if (decision[hearing.id]) form.append('decision', decision[hearing.id]);
+      const res = await fetch(`/api/hearings/${hearing.id}/minutes`, {
+        method: 'POST',
+        body: form,
+        credentials: 'same-origin',
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.error || 'فشل رفع المحضر');
+      flash('تم حفظ محضر الجلسة في ملف القضية.');
+      onRefresh();
+    } catch (e: any) {
+      flash(e.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <section className="card">
+      <header className="module-head">
+        <h3>جلسات اليوم</h3>
+        <span className="pill">{fmtDate(new Date().toISOString().slice(0, 10))}</span>
+      </header>
+      {hearings.length === 0 && <p className="muted">لا توجد جلسات مجدولة لك اليوم.</p>}
+      <div className="mobile-hearings">
+        {hearings.map((h) => (
+          <article key={h.id} className="mobile-hearing">
+            <div className="mobile-hearing-head">
+              <strong>
+                {h.time || '—'} · {h.case_number}
+              </strong>
+              <span className={`pill ${h.status === 'مؤجلة' ? 'warn' : ''}`}>{h.status || 'مجدولة'}</span>
+            </div>
+            <p className="muted small">
+              {h.subject} — {h.court || 'المحكمة'}
+            </p>
+            <input
+              className="date-input"
+              placeholder="ملخص القرار / ما تم في الجلسة"
+              value={decision[h.id] || ''}
+              onChange={(e) => setDecision((d) => ({ ...d, [h.id]: e.target.value }))}
+            />
+            <div className="row-actions">
+              <button className="btn primary small" onClick={() => inputRefs.current[h.id]?.click()} disabled={busy === h.id}>
+                {busy === h.id ? 'جارٍ الرفع…' : 'تسجيل المحضر'}
+              </button>
+              <input
+                ref={(el) => {
+                  inputRefs.current[h.id] = el;
+                }}
+                type="file"
+                accept="image/*,application/pdf"
+                capture="environment"
+                className="hidden-input"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) uploadMinutes(h, f);
+                  e.target.value = '';
+                }}
+              />
+              <button className="btn ghost small" onClick={() => showQr(h)}>
+                رمز الحضور QR
+              </button>
+              {h.minutes_key && (
+                <button
+                  className="btn ghost small"
+                  onClick={() =>
+                    setPreview({
+                      file_key: h.minutes_key,
+                      file_name: h.minutes_name,
+                      mime: h.minutes_mime,
+                      title: `محضر ${h.case_number}`,
+                    })
+                  }
+                >
+                  معاينة المحضر
+                </button>
+              )}
+            </div>
+          </article>
+        ))}
+      </div>
+
+      {preview && (
+        <FilePreview
+          fileKey={preview.file_key}
+          fileName={preview.file_name}
+          mime={preview.mime}
+          title={preview.title}
+          onClose={() => setPreview(null)}
+        />
+      )}
+
+      {qr && (
+        <div className="modal-back" onClick={() => setQr(null)}>
+          <div className="modal qr-modal" onClick={(e) => e.stopPropagation()}>
+            <h3>رمز حضور الجلسة — {qr.hearing.case_number}</h3>
+            <img className="qr-image" src={qr.image} alt="رمز حضور الجلسة" />
+            <p className="qr-code">{qr.code}</p>
+            <p className="muted small">
+              يعرض المحامي الرمز، ويسجّل المتدرب حضوره بإدخال الرمز في قسم «رمز الحضور» بتطبيقه.
+            </p>
+            <div className="modal-foot">
+              <button className="btn primary" onClick={() => setQr(null)}>
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ------------------------------ مسودات المتدربين ------------------------------ */
+function Drafts({
+  drafts,
+  onRefresh,
+  flash,
+}: {
+  drafts: any[];
+  onRefresh: () => void;
+  flash: (t: string) => void;
+}) {
+  const [preview, setPreview] = useState<any | null>(null);
+  const review = async (id: string, status: string) => {
+    try {
+      await api.post(`/documents/${id}/review`, { status });
+      flash(status === 'معتمد' ? 'اعتُمدت المسودة.' : 'رُفضت المسودة.');
+      onRefresh();
+    } catch (e: any) {
+      flash(e.message);
+    }
+  };
+
+  return (
+    <section className="card">
+      <h3>مسودات المتدربين بانتظار الاعتماد</h3>
+      {drafts.length === 0 && <p className="muted">لا مسودات معلّقة.</p>}
+      <ul className="list">
+        {drafts.map((d) => (
+          <li key={d.id}>
+            <div>
+              <strong>{d.title}</strong>
+              <span className="muted">
+                {' '}
+                {d.author || 'متدرب'} · {d.case_number || ''} · {fmtDate(d.created_at)}
+              </span>
+            </div>
+            <span className="actions">
+              <button className="btn ghost small" onClick={() => setPreview(d)}>
+                معاينة
+              </button>
+              <button className="btn primary small" onClick={() => review(d.id, 'معتمد')}>
+                اعتماد
+              </button>
+              <button className="btn danger small" onClick={() => review(d.id, 'مرفوض')}>
+                رفض
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {preview?.file_key && (
+        <FilePreview
+          fileKey={preview.file_key}
+          fileName={preview.file_name}
+          mime={preview.mime}
+          title={preview.title}
+          onClose={() => setPreview(null)}
+        />
+      )}
+    </section>
+  );
+}
+
+/* ------------------------------ مهام ميدانية ------------------------------ */
+function FieldTasks({ tasks, onRefresh, flash }: { tasks: any[]; onRefresh: () => void; flash: (t: string) => void }) {
+  const done = async (id: string) => {
+    try {
+      await api.patch(`/tasks/${id}`, { done: '1' });
+      flash('أُنجزت المهمة.');
+      onRefresh();
+    } catch (e: any) {
+      flash(e.message);
+    }
+  };
+  return (
+    <section className="card">
+      <h3>مهامي الميدانية</h3>
+      {tasks.length === 0 && <p className="muted">لا مهام مفتوحة.</p>}
+      <ul className="list">
+        {tasks.map((t) => (
+          <li key={t.id}>
+            <div>
+              <strong>{t.title}</strong>
+              <span className="muted">
+                {' '}
+                {t.case_ref ? `قضية ${t.case_ref} · ` : ''}
+                {t.due ? `الاستحقاق ${fmtDate(t.due)}` : 'بلا موعد'}
+              </span>
+            </div>
+            <span className="actions">
+              <span className={`pill ${t.priority === 'عاجل' ? 'danger' : ''}`}>{t.priority}</span>
+              <button className="btn primary small" onClick={() => done(t.id)}>
+                إنجاز
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/* ------------------------------ رمز الحضور ------------------------------ */
+function AttendanceCode({
+  hearings,
+  onRefresh,
+  flash,
+}: {
+  hearings: any[];
+  onRefresh: () => void;
+  flash: (t: string) => void;
+}) {
+  const [hearingId, setHearingId] = useState(hearings[0]?.id || '');
+  const [code, setCode] = useState('');
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (!hearingId && hearings[0]) setHearingId(hearings[0].id);
+  }, [hearings, hearingId]);
+
+  const submit = async () => {
+    setSending(true);
+    try {
+      await api.post('/mobile/checkin', { hearing_id: hearingId, code });
+      flash('سُجّل حضورك في الجلسة.');
+      setCode('');
+      onRefresh();
+    } catch (e: any) {
+      flash(e.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <section className="card">
+      <h3>تسجيل الحضور برمز الجلسة</h3>
+      <div className="form-grid">
+        <label>
+          الجلسة
+          <select value={hearingId} onChange={(e) => setHearingId(e.target.value)}>
+            {hearings.length === 0 && <option value="">لا جلسات اليوم</option>}
+            {hearings.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.time || ''} — {h.case_number} ({h.subject})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          رمز الحضور (من شاشة المحامي)
+          <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="WHB-XXXXX" />
+        </label>
+      </div>
+      <button className="btn primary wide" onClick={submit} disabled={sending || !hearingId}>
+        {sending ? 'جارٍ التسجيل…' : 'تسجيل حضوري'}
+      </button>
+    </section>
+  );
+}
+
+/* ------------------------------ الكاميرا والرفع ------------------------------ */
+function CaptureCard({
+  cases,
+  onRefresh,
+  flash,
+  defaultCategory,
+}: {
+  cases: any[];
+  onRefresh: () => void;
+  flash: (t: string) => void;
+  defaultCategory: string;
+}) {
+  const [caseId, setCaseId] = useState('');
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState(defaultCategory);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const pick = (f: File | null) => {
+    if (!f) return;
+    setFile(f);
+    setPreview(URL.createObjectURL(f));
+    if (!title) setTitle(f.name.replace(/\.[^.]+$/, ''));
+  };
+
+  const submit = async () => {
+    if (!file) return flash('التقط صورة أو اختر ملفًا أولًا');
+    if (!caseId) return flash('اختر القضية التي سيُحفظ المستند داخلها');
+    setUploading(true);
+    try {
+      const up = await api.upload(file);
+      await api.post('/documents', {
+        title: title || 'مستند من الجوال',
+        category,
+        case_id: caseId,
+        file_key: up.key,
+        file_name: file.name,
+        mime: up.mime,
+        size: up.size,
+      });
+      setFile(null);
+      setPreview(null);
+      setTitle('');
+      if (inputRef.current) inputRef.current.value = '';
+      flash('تم رفع المستند وحفظه في ملف القضية.');
+      onRefresh();
+    } catch (e: any) {
+      flash(e.message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <section className="card capture-card">
+      <h3>كاميرا مسح المحاضر والمستندات</h3>
+      <div className="capture-area" onClick={() => inputRef.current?.click()}>
+        {preview ? (
+          <img src={preview} alt="معاينة الصورة الملتقطة" />
+        ) : (
+          <div className="capture-hint">
+            <span className="cam">📷</span>
+            <strong>التقاط صورة أو اختيار ملف</strong>
+            <small>صورة، PDF، أو مستند — حتى 25 ميجابايت</small>
+          </div>
+        )}
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*,application/pdf"
+        capture="environment"
+        className="hidden-input"
+        onChange={(e) => pick(e.target.files?.[0] || null)}
+      />
+
+      <div className="form-grid">
+        <label>
+          عنوان المستند
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: محضر جلسة" />
+        </label>
+        <label>
+          التصنيف
+          <select value={category} onChange={(e) => setCategory(e.target.value)}>
+            {CATEGORIES.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="span-2">
+          القضية
+          <select value={caseId} onChange={(e) => setCaseId(e.target.value)}>
+            <option value="">— اختر القضية —</option>
+            {cases.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.case_number} — {c.subject}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <button className="btn primary wide" onClick={submit} disabled={uploading}>
+        {uploading ? 'جارٍ الرفع…' : 'رفع المستند'}
+      </button>
+    </section>
+  );
+}

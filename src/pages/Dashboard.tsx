@@ -1,0 +1,133 @@
+import { useEffect, useState } from 'react';
+import { api, fmtDate, fmtMoney } from '../lib/api';
+import { useAuth } from '../lib/auth';
+
+export default function Dashboard() {
+  const { user } = useAuth();
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    api.get('/dashboard').then(setData).catch((e) => setError(e.message));
+  }, []);
+
+  if (error) return <div className="alert">{error}</div>;
+  if (!data) return <div className="muted">جارٍ تحميل لوحة التحكم…</div>;
+
+  const net = Number(data.finance.income) - Number(data.finance.expense);
+
+  return (
+    <div className="stack">
+      <section className="hello">
+        <h2>مرحبًا، {user?.full_name}</h2>
+        <p className="muted">ملخّص سريع لأعمال المكتب اليوم.</p>
+      </section>
+
+      <section className="kpis">
+        <div className="kpi">
+          <span>القضايا</span>
+          <strong>{data.cases.total}</strong>
+          <small>{data.cases.active} قضية نشطة</small>
+        </div>
+        <div className="kpi">
+          <span>الموكلون</span>
+          <strong>{data.clients}</strong>
+          <small>إجمالي المسجّلين</small>
+        </div>
+        <div className="kpi">
+          <span>ملفات المواريث</span>
+          <strong>{data.estates}</strong>
+          <small>ملفات مفتوحة</small>
+        </div>
+        <div className="kpi">
+          <span>صافي الشهر (موحّد بالريال اليمني)</span>
+          <strong>{fmtMoney(net)}</strong>
+          <small>
+            قبض {fmtMoney(data.finance.income)} · صرف {fmtMoney(data.finance.expense)}
+          </small>
+        </div>
+      </section>
+
+      <section className="card">
+        <header className="module-head">
+          <h3>الإجمالي المالي موحّدًا بالريال اليمني</h3>
+          <span className="pill">سعر الصرف المحفوظ</span>
+        </header>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>العملة</th>
+                <th>سعر الصرف</th>
+                <th>قبض</th>
+                <th>صرف</th>
+                <th>ما يعادله بالريال اليمني</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data.finance.by_currency || []).length === 0 && (
+                <tr>
+                  <td colSpan={5} className="muted center">
+                    لا حركات مالية هذا الشهر.
+                  </td>
+                </tr>
+              )}
+              {(data.finance.by_currency || []).map((b: any) => (
+                <tr key={b.currency}>
+                  <td>{b.currency === 'YER' ? 'ريال يمني' : b.currency === 'USD' ? 'دولار أمريكي' : b.currency === 'SAR' ? 'ريال سعودي' : b.currency}</td>
+                  <td>{fmtMoney(b.rate)}</td>
+                  <td>{fmtMoney(b.income)}</td>
+                  <td>{fmtMoney(b.expense)}</td>
+                  <td>{fmtMoney((b.income - b.expense) * b.rate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">
+          حُوّلت جميع المبالغ إلى الريال اليمني بسعر الصرف المحفوظ في صفحة المحاسبة · أمانات الموكلين:{' '}
+          {fmtMoney(data.finance.trust_yer || 0)} (حساب منفصل لا يدخل في الأتعاب).
+        </p>
+      </section>
+
+      <section className="grid-2">
+        <div className="card">
+          <h3>الجلسات القادمة</h3>
+          {data.hearings.length === 0 && <p className="muted">لا توجد جلسات مجدولة.</p>}
+          <ul className="list">
+            {data.hearings.map((h: any) => (
+              <li key={h.id}>
+                <div>
+                  <strong>{h.case_subject || h.decision || 'جلسة'}</strong>
+                  <span className="muted">
+                    {' '}
+                    {h.case_number ? `#${h.case_number}` : ''} — {h.court || 'المحكمة'}
+                  </span>
+                </div>
+                <span className="pill">
+                  {fmtDate(h.date)}
+                  {h.time ? ` · ${h.time}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="card">
+          <h3>مهام قيد العمل</h3>
+          {data.tasks.length === 0 && <p className="muted">لا توجد مهام مفتوحة.</p>}
+          <ul className="list">
+            {data.tasks.map((t: any) => (
+              <li key={t.id}>
+                <div>
+                  <strong>{t.title}</strong>
+                  <span className="muted"> {t.priority}</span>
+                </div>
+                <span className={`pill ${t.priority === 'عاجل' ? 'danger' : ''}`}>{t.due ? fmtDate(t.due) : 'بلا موعد'}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    </div>
+  );
+}

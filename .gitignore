@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.wrangler/
+.recovered/
+*.log
+.env
+.dev.vars
+tsconfig.tsbuildinfo
+.DS_Store
+*.tsbuildinfo

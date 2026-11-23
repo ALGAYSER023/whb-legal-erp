@@ -1,0 +1,423 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, fileUrl, fmtDate } from '../lib/api';
+import { MODULES } from '../../shared/modules.js';
+import { useAuth } from '../lib/auth';
+import FilePreview, { previewKind } from './FilePreview';
+
+type Props = {
+  moduleKey: string;
+  title?: string;
+  fixed?: Record<string, string>;
+  compact?: boolean;
+  onChanged?: () => void;
+};
+
+/** حقول طويلة لا تُعرض داخل الجدول المختصر */
+const HIDDEN_IN_TABLE = new Set([
+  'notes',
+  'address',
+  'summary',
+  'outcome',
+  'next_action',
+  'file_key',
+  'file_name',
+  'mime',
+  'tags',
+  'description',
+  'judgment_summary',
+  'required_action',
+  'urgent_note',
+  'text',
+  'guardian_phone',
+]);
+
+const optValue = (o: any) => (Array.isArray(o) ? o[0] : o);
+const optText = (o: any) => (Array.isArray(o) ? o[1] : o);
+
+export function optionText(extra: any, value: any) {
+  if (!Array.isArray(extra)) return value ?? '—';
+  for (const o of extra) {
+    if (String(optValue(o)) === String(value)) return optText(o);
+  }
+  return value ?? '—';
+}
+
+export function refLabel(r: any) {
+  if (!r) return '—';
+  return (
+    r.name ||
+    r.full_name ||
+    r.subject ||
+    r.case_number ||
+    r.deceased_name ||
+    r.ref ||
+    r.title ||
+    r.username ||
+    r.id
+  );
+}
+
+export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onChanged }: Props) {
+  const def: any = (MODULES as any)[moduleKey];
+  const { perms } = useAuth();
+  const [items, setItems] = useState<any[]>([]);
+  const [refs, setRefs] = useState<Record<string, any[]>>({});
+  const [q, setQ] = useState('');
+  const [editing, setEditing] = useState<any | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [preview, setPreview] = useState<any | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.get(`/${moduleKey}${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+      setItems(res.items || []);
+      setError('');
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }, [moduleKey, q]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    const refModules: string[] = Object.values(def.fields)
+      .filter((f: any) => f[0] === 'ref')
+      .map((f: any) => f[2]);
+    for (const m of Array.from(new Set(refModules))) {
+      const path = m === 'staff' ? '/staff-list' : `/${m}?limit=500`;
+      api
+        .get(path)
+        .then((res) => setRefs((r) => ({ ...r, [m]: res.items || [] })))
+        .catch(() => {});
+    }
+  }, [def]);
+
+  const columns = useMemo(
+    () => Object.entries(def.fields).filter(([k]: any) => !HIDDEN_IN_TABLE.has(k) && (def.fields as any)[k][0] !== 'password').slice(0, 7),
+    [def]
+  );
+
+  const label = (m: string, id: string | null) => {
+    if (!id) return '—';
+    const list = refs[m] || [];
+    return refLabel(list.find((x: any) => x.id === id));
+  };
+
+  const save = async (values: Record<string, any>) => {
+    setBusy(true);
+    setError('');
+    try {
+      const body = { ...fixed, ...values };
+      if (editing?.id) await api.patch(`/${moduleKey}/${editing.id}`, body);
+      else await api.post(`/${moduleKey}`, body);
+      setEditing(null);
+      await load();
+      onChanged?.();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id: string) => {
+    if (!confirm('تأكيد حذف السجل نهائيًا؟')) return;
+    try {
+      await api.del(`/${moduleKey}/${id}`);
+      await load();
+      onChanged?.();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  return (
+    <section className={`card module${compact ? ' compact' : ''}`}>
+      <header className="module-head">
+        <h3>
+          {title || def.label} <span className="muted small">({items.length} سجل)</span>
+        </h3>
+        <div className="module-tools">
+          <input className="search" placeholder="بحث…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button className="btn primary small" onClick={() => setEditing({})}>
+            + {def.singular}
+          </button>
+        </div>
+      </header>
+
+      {error && <div className="alert">{error}</div>}
+
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              {columns.map(([k, f]: any) => (
+                <th key={k}>{f[1]}</th>
+              ))}
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 && (
+              <tr>
+                <td colSpan={columns.length + 1} className="muted center">
+                  لا توجد سجلات بعد.
+                </td>
+              </tr>
+            )}
+            {items.map((row) => (
+              <tr key={row.id}>
+                {columns.map(([k, f]: any) => (
+                  <td key={k}>
+                    {f[0] === 'ref'
+                      ? label(f[2], row[k])
+                      : f[0] === 'date'
+                        ? fmtDate(row[k])
+                        : f[0] === 'number'
+                          ? new Intl.NumberFormat('ar-LY').format(Number(row[k] || 0))
+                          : f[0] === 'select'
+                            ? optionText(f[2], row[k])
+                            : (row[k] ?? '—')}
+                  </td>
+                ))}
+                <td className="actions">
+                  {row.file_key && (
+                    <button className="btn ghost small" onClick={() => setPreview(row)}>
+                      {previewKind(row.mime || row.file_mime, row.file_name) === 'image' ? 'معاينة' : 'عرض'}
+                    </button>
+                  )}
+                  <button className="btn ghost small" onClick={() => setEditing(row)}>
+                    تعديل
+                  </button>
+                  {perms?.canDelete && (
+                    <button className="btn danger small" onClick={() => remove(row.id)}>
+                      حذف
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {preview && preview.file_key && (
+        <FilePreview
+          fileKey={preview.file_key}
+          fileName={preview.file_name || preview.title}
+          mime={preview.mime || preview.file_mime}
+          title={preview.title || preview.file_name}
+          onClose={() => setPreview(null)}
+        />
+      )}
+
+      {editing && (
+        <FormDialog
+          moduleKey={moduleKey}
+          def={def}
+          refs={refs}
+          initial={editing}
+          busy={busy}
+          onCancel={() => setEditing(null)}
+          onSave={save}
+        />
+      )}
+    </section>
+  );
+}
+
+function FormDialog({
+  moduleKey,
+  def,
+  refs,
+  initial,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  moduleKey: string;
+  def: any;
+  refs: Record<string, any[]>;
+  initial: any;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (v: Record<string, any>) => void;
+}) {
+  const [values, setValues] = useState<Record<string, any>>(() => {
+    const v: Record<string, any> = {};
+    for (const k of Object.keys(def.fields)) v[k] = initial[k] ?? '';
+    return v;
+  });
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState('');
+  const [conflicts, setConflicts] = useState<any[]>([]);
+  const [conflictChecked, setConflictChecked] = useState(false);
+
+  const set = (k: string, v: any) => setValues((s) => ({ ...s, [k]: v }));
+
+  /* فحص تعارض المصالح: الخصم موكل حالي/سابق، أو الموكل خصم في قضية سابقة */
+  useEffect(() => {
+    if (moduleKey !== 'cases') return;
+    const name = String(values.opponent_name || '').trim();
+    const clientId = String(values.client_id || '');
+    if (name.length < 3 && !clientId) {
+      setConflicts([]);
+      setConflictChecked(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams();
+      if (name.length >= 3) params.set('name', name);
+      if (clientId) params.set('client_id', clientId);
+      api
+        .get(`/conflicts?${params.toString()}`)
+        .then((res) => {
+          setConflicts(res.matches || []);
+          setConflictChecked(Boolean(res.checked));
+        })
+        .catch(() => {});
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [moduleKey, values.opponent_name, values.client_id]);
+
+  const upload = async (file: File) => {
+    setUploading(true);
+    setError('');
+    try {
+      const res = await api.upload(file);
+      setValues((s) => ({
+        ...s,
+        file_key: res.key,
+        file_name: file.name,
+        mime: res.mime,
+        size: res.size,
+        title: s.title || file.name.replace(/\.[^.]+$/, ''),
+      }));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="modal-back" onClick={onCancel}>
+      <form
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(values);
+        }}
+      >
+        <h3>{initial.id ? `تعديل ${def.singular}` : `إضافة ${def.singular}`}</h3>
+        {error && <div className="alert">{error}</div>}
+        {moduleKey === 'cases' && conflicts.length > 0 && (
+          <div className="conflict-box">
+            <strong>⚠ فحص تعارض المصالح</strong>
+            <ul>
+              {conflicts.map((c, i) => (
+                <li key={`${c.type}-${c.id}-${i}`}>
+                  <span>{c.title}</span> — <b>{c.name}</b>
+                  <span className="muted small"> ({c.ref}) {c.detail}</span>
+                </li>
+              ))}
+            </ul>
+            <small className="muted">راجع الملف قبل قبول التوكيل — يمكنك المتابعة لكن سيُسجَّل التنبيه.</small>
+          </div>
+        )}
+        {moduleKey === 'cases' && conflictChecked && conflicts.length === 0 && (
+          <div className="ok small">✓ لا تعارض مصالح ظاهر لهذا الاسم في سجلات المكتب.</div>
+        )}
+        <div className="form-grid">
+          {Object.entries(def.fields).map(([k, f]: any) => {
+            const type = f[0];
+            const value = values[k] ?? '';
+            if (type === 'select') {
+              const options: any[] = f[2] || [];
+              return (
+                <label key={k}>
+                  {f[1]}
+                  <select value={value} onChange={(e) => set(k, e.target.value)}>
+                    <option value="">—</option>
+                    {options.map((o: any) => (
+                      <option key={String(optValue(o))} value={String(optValue(o))}>
+                        {String(optText(o))}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            }
+            if (type === 'ref') {
+              const list = refs[f[2]] || [];
+              const human = (r: any) => (f[2] === 'staff' ? r.name || r.full_name : refLabel(r));
+              return (
+                <label key={k}>
+                  {f[1]}
+                  <select value={value} onChange={(e) => set(k, e.target.value)}>
+                    <option value="">—</option>
+                    {list.map((r: any) => (
+                      <option key={r.id} value={r.id}>
+                        {human(r)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            }
+            if (type === 'textarea') {
+              return (
+                <label key={k} className="span-2">
+                  {f[1]}
+                  <textarea rows={3} value={value} onChange={(e) => set(k, e.target.value)} />
+                </label>
+              );
+            }
+            return (
+              <label key={k}>
+                {f[1]}
+                <input
+                  type={type === 'number' ? 'number' : type === 'date' ? 'date' : type === 'password' ? 'password' : 'text'}
+                  step={type === 'number' ? 'any' : undefined}
+                  value={value}
+                  autoComplete={type === 'password' ? 'new-password' : undefined}
+                  onChange={(e) => set(k, e.target.value)}
+                />
+              </label>
+            );
+          })}
+          {'file_key' in def.fields && (
+            <label className="span-2">
+              ملف مرفق
+              <input
+                type="file"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) upload(f);
+                }}
+              />
+              {uploading && <span className="muted">جارٍ الرفع…</span>}
+              {values.file_key && (
+                <a className="link" href={fileUrl(String(values.file_key))} target="_blank" rel="noreferrer">
+                  فتح الملف المرفق
+                </a>
+              )}
+            </label>
+          )}
+        </div>
+        <footer className="modal-foot">
+          <button type="button" className="btn ghost" onClick={onCancel}>
+            إلغاء
+          </button>
+          <button className="btn primary" disabled={busy || uploading}>
+            {busy ? 'جارٍ الحفظ…' : 'حفظ'}
+          </button>
+        </footer>
+      </form>
+    </div>
+  );
+}
