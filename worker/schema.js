@@ -471,6 +471,20 @@ CREATE TABLE IF NOT EXISTS case_deadlines (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+/* مستندات الموكل (الوكالة، الهوية، الأوليات) — إضافة فقط */
+CREATE TABLE IF NOT EXISTS client_documents (
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  category TEXT NOT NULL DEFAULT 'أخرى',
+  title TEXT NOT NULL,
+  file_key TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  uploaded_by TEXT,
+  created_at TEXT NOT NULL
+);
 `;
 
 /** أعمدة تُضاف فقط إذا كانت ناقصة (لا حذف ولا تعديل لبيانات قائمة) */
@@ -501,4 +515,5 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_trust_client ON client_trust_transactions(client_id)',
   'CREATE INDEX IF NOT EXISTS idx_hearings_slot ON hearings(date, time)',
   'CREATE INDEX IF NOT EXISTS idx_documents_review ON case_documents(review_status)',
+  'CREATE INDEX IF NOT EXISTS idx_client_documents_client ON client_documents(client_id)',
 ];

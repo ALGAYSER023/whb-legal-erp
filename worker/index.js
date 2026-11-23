@@ -1334,6 +1334,136 @@ async function handleApi(request, env, url) {
     return new Response(obj.body, { headers });
   }
 
+  /* ---- مرفقات القضية والموكل: أوليات، وكالات، هويات (R2 → D1) ---- */
+  if (seg[0] === 'api' && (seg[1] === 'cases' || seg[1] === 'clients') && seg[2] && seg[3] === 'attachments') {
+    const kind = seg[1];
+    const ownerId = seg[2];
+    const modulePerm = kind === 'cases' ? 'cases' : 'clients';
+    if (!perms.modules.includes(modulePerm)) return err('لا تملك صلاحية هذا القسم', 403);
+
+    const owner =
+      kind === 'cases'
+        ? await env.DB.prepare(
+            `SELECT c.id, c.case_number, c.court, c.opponent_name, c.client_id, cl.name AS client_name
+               FROM cases c LEFT JOIN clients cl ON cl.id = c.client_id WHERE c.id = ?`
+          )
+            .bind(ownerId)
+            .first()
+        : await env.DB.prepare('SELECT id, name, code FROM clients WHERE id = ?').bind(ownerId).first();
+    if (!owner) return err(kind === 'cases' ? 'القضية غير موجودة' : 'الموكل غير موجود', 404);
+
+    if (method === 'GET') {
+      const table = kind === 'cases' ? 'case_documents' : 'client_documents';
+      const col = kind === 'cases' ? 'case_id' : 'client_id';
+      const rows = await env.DB.prepare(
+        `SELECT id, title, category, file_key, file_name, mime, size, created_at
+           FROM "${table}" WHERE "${col}" = ? ORDER BY created_at DESC LIMIT 200`
+      )
+        .bind(ownerId)
+        .all();
+      return json({
+        items: rows.results || [],
+        owner: { id: owner.id, label: kind === 'cases' ? owner.case_number || '' : owner.name || '' },
+      });
+    }
+
+    if (method === 'POST') {
+      if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+      if (!perms.canWrite(modulePerm)) return err('لا تملك صلاحية الرفع في هذا القسم', 403);
+      const body = await request.json().catch(() => ({}));
+      const files = Array.isArray(body.files) ? body.files.slice(0, 40) : [];
+      if (!files.length) return err('لم يتم إرسال ملفات');
+      const createdAt = nowIso();
+      const fallbackCategory = kind === 'cases' ? 'أوليات' : 'أخرى';
+      const saved = [];
+
+      for (const f of files) {
+        const key = typeof f?.key === 'string' ? f.key : '';
+        // لا تُقبل إلا مفاتيح رفعها النظام نفسه إلى مخزن الملفات
+        if (!key.startsWith('uploads/')) continue;
+        const name = String(f.name || 'مستند').slice(0, 160);
+        const mime = String(f.mime || 'application/octet-stream').slice(0, 120);
+        const size = Number(f.size) || 0;
+        const title = String(f.title || name.replace(/\.[^.]+$/, '')).slice(0, 160);
+        const category = String(f.category || fallbackCategory).slice(0, 40);
+        const id = uuid();
+
+        if (kind === 'cases') {
+          await env.DB.prepare(
+            `INSERT INTO case_documents
+               (id, case_id, client_id, category, title, file_key, file_name, mime, size, uploaded_by, created_at, review_status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+            .bind(
+              id,
+              owner.id,
+              owner.client_id,
+              category,
+              title,
+              key,
+              name,
+              mime,
+              size,
+              user.id,
+              createdAt,
+              user.role === 'trainee' ? 'قيد المراجعة' : 'معتمد'
+            )
+            .run();
+          // فهرسة المستند في أرشيف المكتب — فشلها لا يمنع حفظ المستند في ملف القضية
+          try {
+            await env.DB.prepare(
+              `INSERT INTO archive_documents
+                 (id, title, year, type, archive_kind, barcode, archive_no, court_case_no, court, client, opponent,
+                  status, file_key, file_name, file_mime, file_size, file_uploaded_at, created_by,
+                  added_at, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+              .bind(
+                uuid(),
+                title,
+                Number(createdAt.slice(0, 4)),
+                'أخرى',
+                'أرشيف قضايا',
+                `WHB-AR-${rand(6)}`,
+                owner.case_number || null,
+                owner.case_number || null,
+                owner.court || null,
+                owner.client_name || null,
+                owner.opponent_name || null,
+                'مقيد',
+                key,
+                name,
+                mime,
+                size,
+                createdAt,
+                user.id,
+                createdAt,
+                createdAt,
+                createdAt
+              )
+              .run();
+          } catch (e) {
+            console.error('archive index failed', e && e.message ? e.message : e);
+          }
+        } else {
+          await env.DB.prepare(
+            `INSERT INTO client_documents (id, client_id, category, title, file_key, file_name, mime, size, uploaded_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+            .bind(id, owner.id, category, title, key, name, mime, size, user.id, createdAt)
+            .run();
+        }
+
+        saved.push({ id, title, category, file_key: key, file_name: name, mime, size, created_at: createdAt });
+      }
+
+      if (!saved.length) return err('لا توجد ملفات صالحة — أعد رفع الملفات مرة أخرى');
+      return json({ ok: true, added: saved.length, items: saved }, 201);
+    }
+
+    return err('طريقة غير مدعومة', 405);
+  }
+
   /* ---- فحص المخطط (مدير، قراءة فقط) ---- */
   if (path === '/api/admin/schema' && method === 'GET') {
     if (user.role !== 'admin') return err('للمدير فقط', 403);

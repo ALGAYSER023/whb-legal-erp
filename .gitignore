@@ -4,6 +4,9 @@ dist/
 .recovered/
 *.log
 .env
+.env.*
+!.env.example
+*.dev.vars
 .dev.vars
 tsconfig.tsbuildinfo
 .DS_Store

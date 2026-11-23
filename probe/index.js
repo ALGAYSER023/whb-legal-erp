@@ -6,7 +6,11 @@
  * كل المسارات الأخرى تُعيد صفحة صيانة، ثم يُستبدل هذا الملف بالنسخة الحقيقية.
  */
 
-const KEY = 'whb-schema-probe-7f3c9a1e';
+/* مفتاح الكاشف سِرّ يُمرَّر عبر متغيّر البيئة PROBE_KEY ولا يُخزَّن في الشيفرة.
+   عند غيابه يُعطَّل الكاشف بالكامل (fail-closed) فلا يُكشف المخطط أبدًا. */
+function probeKey(env) {
+  return env && typeof env.PROBE_KEY === 'string' ? env.PROBE_KEY : '';
+}
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data, null, 1), {
@@ -214,9 +218,11 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
+    const key = probeKey(env);
     const isProbe =
+      Boolean(key) &&
       (path === '/api/__schema' || path === '/__schema') &&
-      (url.searchParams.get('k') === KEY || request.headers.get('x-probe-key') === KEY);
+      (url.searchParams.get('k') === key || request.headers.get('x-probe-key') === key);
 
     if (isProbe) {
       try {

@@ -3,6 +3,7 @@ import { api, fileUrl, fmtDate } from '../lib/api';
 import { MODULES } from '../../shared/modules.js';
 import { useAuth } from '../lib/auth';
 import FilePreview, { previewKind } from './FilePreview';
+import { AttachmentField, AttachmentsDialog, type PickedFile } from './AttachmentField';
 
 type Props = {
   moduleKey: string;
@@ -30,6 +31,20 @@ const HIDDEN_IN_TABLE = new Set([
   'text',
   'guardian_phone',
 ]);
+
+/** نماذج تحتاج رفع أوليات ومستندات مباشرة مع الحفظ */
+const ATTACH: Record<string, { label: string; hint: string; categories: string[] }> = {
+  cases: {
+    label: 'أوليات ومستندات القضية',
+    hint: 'ارفع عريضة الدعوى، الوكالة، المستندات المؤيدة والصور — تُحفظ في المخزن وتُربط بالقضية والأرشيف تلقائيًا',
+    categories: ['أوليات', 'لائحة', 'مذكرة', 'عقد', 'حكم', 'محضر', 'وكالة', 'إثبات', 'صورة', 'مراسلة', 'أخرى'],
+  },
+  clients: {
+    label: 'صورة الوكالة والهوية وأوليات الموكل',
+    hint: 'ارفع صورة الوكالة، الهوية/السجل، وأوليات الموكل — تُحفظ في المخزن وتُربط بملف الموكل',
+    categories: ['وكالة', 'هوية', 'أوليات', 'عقد', 'توكيل', 'أخرى'],
+  },
+};
 
 const optValue = (o: any) => (Array.isArray(o) ? o[0] : o);
 const optText = (o: any) => (Array.isArray(o) ? o[1] : o);
@@ -67,6 +82,7 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<any | null>(null);
+  const [docsFor, setDocsFor] = useState<any | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -106,13 +122,20 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
     return refLabel(list.find((x: any) => x.id === id));
   };
 
-  const save = async (values: Record<string, any>) => {
+  const save = async (values: Record<string, any>, attachments: PickedFile[] = []) => {
     setBusy(true);
     setError('');
     try {
       const body = { ...fixed, ...values };
-      if (editing?.id) await api.patch(`/${moduleKey}/${editing.id}`, body);
-      else await api.post(`/${moduleKey}`, body);
+      let recordId: string | null = editing?.id || null;
+      if (recordId) await api.patch(`/${moduleKey}/${recordId}`, body);
+      else {
+        const created = await api.post(`/${moduleKey}`, body);
+        recordId = created?.item?.id || null;
+      }
+      if (recordId && attachments.length) {
+        await api.post(`/${moduleKey}/${recordId}/attachments`, { files: attachments });
+      }
       setEditing(null);
       await load();
       onChanged?.();
@@ -184,6 +207,11 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
                   </td>
                 ))}
                 <td className="actions">
+                  {ATTACH[moduleKey] && (
+                    <button className="btn ghost small" onClick={() => setDocsFor(row)}>
+                      مستندات
+                    </button>
+                  )}
                   {row.file_key && (
                     <button className="btn ghost small" onClick={() => setPreview(row)}>
                       {previewKind(row.mime || row.file_mime, row.file_name) === 'image' ? 'معاينة' : 'عرض'}
@@ -211,6 +239,14 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
           mime={preview.mime || preview.file_mime}
           title={preview.title || preview.file_name}
           onClose={() => setPreview(null)}
+        />
+      )}
+
+      {docsFor && ATTACH[moduleKey] && (
+        <AttachmentsDialog
+          title={`${ATTACH[moduleKey].label} — ${refLabel(docsFor)}`}
+          endpoint={`/${moduleKey}/${docsFor.id}/attachments`}
+          onClose={() => setDocsFor(null)}
         />
       )}
 
@@ -244,13 +280,14 @@ function FormDialog({
   initial: any;
   busy: boolean;
   onCancel: () => void;
-  onSave: (v: Record<string, any>) => void;
+  onSave: (v: Record<string, any>, files: PickedFile[]) => void;
 }) {
   const [values, setValues] = useState<Record<string, any>>(() => {
     const v: Record<string, any> = {};
     for (const k of Object.keys(def.fields)) v[k] = initial[k] ?? '';
     return v;
   });
+  const [attachments, setAttachments] = useState<PickedFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [conflicts, setConflicts] = useState<any[]>([]);
@@ -310,7 +347,7 @@ function FormDialog({
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onSave(values);
+          onSave(values, attachments);
         }}
       >
         <h3>{initial.id ? `تعديل ${def.singular}` : `إضافة ${def.singular}`}</h3>
@@ -390,6 +427,15 @@ function FormDialog({
               </label>
             );
           })}
+          {ATTACH[moduleKey] && (
+            <AttachmentField
+              label={ATTACH[moduleKey].label}
+              hint={ATTACH[moduleKey].hint}
+              categories={ATTACH[moduleKey].categories}
+              files={attachments}
+              onChange={setAttachments}
+            />
+          )}
           {'file_key' in def.fields && (
             <label className="span-2">
               ملف مرفق
