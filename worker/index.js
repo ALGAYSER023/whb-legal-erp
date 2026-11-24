@@ -13,6 +13,7 @@ const DEFAULT_CURRENCY_RATES = [
   ['YER', 'ريال يمني', 1],
   ['USD', 'دولار أمريكي', 1600],
   ['SAR', 'ريال سعودي', 425],
+  ['LYD', 'دينار ليبي', 330],
 ];
 
 /* ------------------------------------------------------------------ */
@@ -1128,7 +1129,7 @@ async function handleApi(request, env, url) {
     if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
     const body = await request.json().catch(() => ({}));
     const provided = body.rates && typeof body.rates === 'object' ? body.rates : body;
-    const known = ['YER', 'USD', 'SAR'];
+    const known = ['YER', 'USD', 'SAR', 'LYD'];
     for (const code of known) {
       if (!(code in provided)) continue;
       const rate = Number(provided[code]);

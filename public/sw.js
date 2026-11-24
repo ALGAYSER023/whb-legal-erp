@@ -1,6 +1,13 @@
 /* Service Worker — تثبيت النظام كتطبيق جوال مع عمل أساسي دون اتصال */
-const CACHE = 'whb-legal-v1';
-const SHELL = ['/', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'whb-legal-v2';
+const SHELL = [
+  '/',
+  '/mobile',
+  '/manifest.json',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/apple-touch-icon.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -19,6 +26,11 @@ self.addEventListener('activate', (event) => {
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
+});
+
+// تحديث فوري عند طلب الصفحة (نسخة جديدة من الـWorker)
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('fetch', (event) => {

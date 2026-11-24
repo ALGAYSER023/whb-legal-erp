@@ -23,6 +23,18 @@ export default function MobileApp() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
+  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, []);
 
   const load = useCallback(() => {
     api
@@ -51,10 +63,18 @@ export default function MobileApp() {
       <section className="page-intro">
         <h2>تطبيق المحامين والمتدربين</h2>
         <p className="muted">
-          واجهة حسب دورك: {ROLE_LABELS[role as keyof typeof ROLE_LABELS] || role} — جلسات اليوم، المحاضر، مسودات
-          المتدربين ورمز الحضور.
+          واجهة حسب دورك: <span className="role-badge">{ROLE_LABELS[role as keyof typeof ROLE_LABELS] || role}</span>{' '}
+          — جلسات اليوم، المحاضر، مسودات المتدربين ورمز الحضور.
         </p>
       </section>
+
+      {!online && (
+        <div className="offline-bar">
+          لا يوجد اتصال بالشبكة الآن — تُعرض آخر نسخة محفوظة، ولن تُحفظ أي تغييرات حتى يعود الاتصال.
+        </div>
+      )}
+
+      <InstallCard />
 
       {error && <div className="alert">{error}</div>}
       {message && <div className="ok">{message}</div>}
@@ -120,6 +140,73 @@ export default function MobileApp() {
         </>
       )}
     </div>
+  );
+}
+
+/* ------------------------------ تثبيت التطبيق على الجوال ------------------------------ */
+function InstallCard() {
+  const [prompt, setPrompt] = useState<any>(null);
+  const [installed, setInstalled] = useState(false);
+  const [ios, setIos] = useState(false);
+
+  useEffect(() => {
+    const standalone =
+      window.matchMedia?.('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+    setInstalled(Boolean(standalone));
+    setIos(/iPad|iPhone|iPod/.test(navigator.userAgent));
+    const onPrompt = (e: any) => {
+      e.preventDefault();
+      setPrompt(e);
+    };
+    const onInstalled = () => {
+      setInstalled(true);
+      setPrompt(null);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const install = async () => {
+    if (!prompt) return;
+    prompt.prompt();
+    await prompt.userChoice.catch(() => undefined);
+    setPrompt(null);
+  };
+
+  if (installed) {
+    return (
+      <section className="card install-card done">
+        <strong>التطبيق مثبّت على هذا الجهاز ✓</strong>
+        <p className="muted small">يعمل بملء الشاشة مع أيقونة المكتب، ويُخزّن الواجهة للعمل دون اتصال.</p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="card install-card">
+      <header className="module-head">
+        <h3>ثبّت التطبيق على جوالك</h3>
+        <span className="pill">PWA</span>
+      </header>
+      {prompt ? (
+        <>
+          <p className="muted small">تثبيت مباشر بأيقونة المكتب، بلا متجر تطبيقات.</p>
+          <button className="btn primary wide" onClick={install}>
+            تثبيت الآن
+          </button>
+        </>
+      ) : (
+        <p className="muted small">
+          {ios
+            ? 'على iPhone/iPad: افتح زر المشاركة في Safari ← «إضافة إلى الشاشة الرئيسية».'
+            : 'من قائمة المتصفح: «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».'}
+        </p>
+      )}
+    </section>
   );
 }
 
