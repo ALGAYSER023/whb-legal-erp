@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="وَهْب ليكس | WHB Lex">
+  <defs>
+    <linearGradient id="navy" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="1024">
+      <stop offset="0" stop-color="#131F38"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="120" y1="120" x2="904" y2="960">
+      <stop offset="0" stop-color="#F7E5A6"/>
+      <stop offset="0.42" stop-color="#D4AF37"/>
+      <stop offset="1" stop-color="#A67C1F"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="1024" rx="224" fill="url(#navy)"/>
+  <rect x="30" y="30" width="964" height="964" rx="198" fill="none" stroke="url(#gold)" stroke-opacity="0.5" stroke-width="7"/>
+
+  <!-- الميزان -->
+  <g stroke="url(#gold)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <circle cx="512" cy="206" r="27" fill="url(#gold)" stroke="none"/>
+    <path d="M512 236 V 634"/>
+    <path d="M268 318 H 756"/>
+    <path d="M268 318 L 198 444 M 268 318 L 338 444"/>
+    <path d="M756 318 L 686 444 M 756 318 L 826 444"/>
+    <path d="M512 634 H 662"/>
+    <path d="M414 684 H 610"/>
+  </g>
+  <path d="M186 444 H 350 Q 342 534 268 534 Q 194 534 186 444 Z" fill="url(#gold)"/>
+  <path d="M674 444 H 838 Q 830 534 756 534 Q 682 534 674 444 Z" fill="url(#gold)"/>
+
+  <!-- WHB -->
+  <g stroke="url(#gold)" stroke-width="21" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M286 716 L 312 816 L 340 754 L 368 816 L 394 716"/>
+    <path d="M440 716 V 816 M 522 716 V 816 M 440 768 H 522"/>
+    <path d="M568 716 V 816"/>
+    <path d="M568 716 H 610 A 25 25 0 0 1 610 766 H 568"/>
+    <path d="M568 766 H 616 A 25 25 0 0 1 616 816 H 568"/>
+  </g>
+
+  <!-- LEX -->
+  <g stroke="url(#gold)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M404 864 V 910 H 444"/>
+    <path d="M486 864 V 910 M 486 864 H 522 M 486 887 H 518 M 486 910 H 522"/>
+    <path d="M560 864 L 618 910 M 618 864 L 560 910"/>
+  </g>
+</svg>

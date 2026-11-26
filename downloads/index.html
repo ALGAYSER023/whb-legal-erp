@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تنزيل وّهْب ليكس | WHB Lex v1.0.0</title>
+<link rel="icon" href="/brand/whb-lex-icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --navy: #0f172a;
+    --navy-2: #16233d;
+    --gold: #d4af37;
+    --gold-soft: #f7e5a6;
+    --ink: #0b1220;
+    --muted: #64748b;
+    --line: #e2e8f0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #f6f7f9;
+    color: var(--ink);
+    font-family: "Segoe UI", "Noto Naskh Arabic", Tahoma, system-ui, sans-serif;
+    line-height: 1.8;
+  }
+  .hero {
+    background: radial-gradient(1200px 500px at 80% -10%, #23345c 0%, var(--navy) 55%);
+    color: #f8fafc;
+    padding: 40px 20px 58px;
+    border-bottom: 3px solid var(--gold);
+  }
+  .hero-inner { max-width: 1080px; margin: 0 auto; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  .hero img { width: 84px; height: 84px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+  .hero h1 { margin: 0; font-size: 25px; letter-spacing: .2px; }
+  .hero h1 span { color: var(--gold-soft); display: block; font-size: 14px; letter-spacing: 2px; margin-top: 2px; }
+  .hero p { margin: 6px 0 0; color: #cbd5e1; font-size: 13.5px; }
+  .badge {
+    margin-inline-start: auto; background: rgba(212,175,55,.14); border: 1px solid rgba(212,175,55,.5);
+    color: var(--gold-soft); padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  }
+  main { max-width: 1080px; margin: -30px auto 50px; padding: 0 18px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: #fff; border: 1px solid var(--line); border-radius: 16px;
+    padding: 20px; box-shadow: 0 18px 40px -32px rgba(15,23,42,.5);
+    display: flex; flex-direction: column;
+  }
+  .card.feature { border-color: rgba(212,175,55,.55); box-shadow: 0 18px 40px -30px rgba(212,175,55,.6); }
+  .card h2 { margin: 0 0 4px; font-size: 16.5px; }
+  .card .sub { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+  .chip { font-size: 11px; color: #334155; background: #f1f5f9; border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; }
+  .btn {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; text-decoration: none; font-weight: 700; font-size: 14px;
+    padding: 12px 14px; border-radius: 11px; margin-top: auto;
+    border: 1px solid transparent; cursor: pointer; font-family: inherit;
+  }
+  .btn.primary { background: linear-gradient(135deg, #16233d, var(--navy)); color: #fff; }
+  .btn.primary:hover { background: #1d2c4d; }
+  .btn.gold { background: linear-gradient(135deg, #f7e5a6, var(--gold)); color: #1b1405; border-color: #b8952c; }
+  .btn.outline { background: transparent; color: var(--navy); border-color: #cbd5e1; }
+  .btn.outline:hover { border-color: var(--gold); }
+  .btn:disabled { opacity: .7; cursor: progress; }
+  .hash {
+    direction: ltr; text-align: left; font-family: ui-monospace, Consolas, monospace;
+    font-size: 10px; color: var(--muted); background: #f8fafc; border: 1px dashed var(--line);
+    border-radius: 8px; padding: 7px 9px; margin: 10px 0 4px; word-break: break-all;
+  }
+  .warn {
+    background: #fffbeb; border: 1px solid #fde68a; color: #78350f;
+    border-radius: 10px; padding: 9px 11px; font-size: 11.5px; margin-top: 10px;
+  }
+  .warn b { color: #92400e; }
+  .info { margin-top: 18px; }
+  .info h2 { font-size: 16px; margin: 0 0 10px; }
+  ol.steps { margin: 0; padding-inline-start: 20px; font-size: 13.5px; color: #334155; }
+  ol.steps li { margin-bottom: 6px; }
+  .policy { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+  @media (max-width: 900px) { .policy { grid-template-columns: 1fr; } }
+  .policy div { background: #f8fafc; border: 1px solid var(--line); border-radius: 12px; padding: 11px; font-size: 12px; color: #475569; }
+  .policy strong { display: block; color: var(--navy); font-size: 12.5px; margin-bottom: 3px; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 6px 18px 34px; }
+  footer b { color: var(--navy); }
+  .secure { text-align: center; color: #64748b; font-size: 11.5px; margin-top: 16px; }
+  .status { font-size: 11.5px; margin-top: 8px; min-height: 18px; }
+  .status.ok { color: #0f6b60; font-weight: 600; }
+  .status.err { color: #b3261e; font-weight: 600; }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="hero-inner">
+    <img src="/brand/whb-lex-icon.svg" alt="شعار وّهْب ليكس">
+    <div>
+      <h1>وَهْب ليكس <span>WHB LEX</span></h1>
+      <p>المنظومة الذكية لإدارة مكاتب المحاماة والترافع الميداني</p>
+    </div>
+    <div class="badge">الإصدار 1.0.0 — نسخة تجارية</div>
+  </div>
+</header>
+
+<main>
+  <div class="grid">
+    <div class="card feature">
+      <h2>تطبيق سطح المكتب</h2>
+      <p class="sub">مثبّت Windows كامل يعمل دون إنترنت على شبكة المكتب، مع قاعدة بيانات محلية ونسخ احتياطية مشفّرة.</p>
+      <div class="tags">
+        <span class="chip">Windows 10/11 x64</span>
+        <span class="chip">114 ميجابايت</span>
+        <span class="chip">حقيبة جلسة + تنبيهات</span>
+      </div>
+      <a class="btn primary" href="/download/WHB-Lex-Setup-1.0.0.exe" download>
+        ⬇ تحميل WHB-Lex-Setup-1.0.0.exe
+      </a>
+      <div class="hash">SHA-256: 23c1456a2b16e9679caf1aa5c0a2bff88ede0b8c71d2fc3b45cc5dcd86beedcd</div>
+      <div class="warn"><b>SmartScreen:</b> المثبّت غير موقّع بشهادة تجارية. اختر «مزيد من المعلومات ← تشغيل على أي حال»، أو وقّعه بشهادة الكود قبل التوزيع.</div>
+    </div>
+
+    <div class="card">
+      <h2>تطبيق المحامين — Android</h2>
+      <p class="sub">حقيبة الجلسة دون إنترنت، الجلسات والمهام، تصوير المحاضر، وتذكير الموكل عبر واتساب.</p>
+      <div class="tags">
+        <span class="chip">Android 7+</span>
+        <span class="chip">11 ميجابايت</span>
+        <span class="chip">APK للتثبيت المباشر</span>
+      </div>
+      <a class="btn gold" href="/download/WHB-Lex-Mobile.apk" download>
+        ⬇ تحميل WHB-Lex-Mobile.apk
+      </a>
+      <div class="hash">SHA-256: 3af987ab5f280331ca2e437891d74517da65c22b64400e5e844d9781e40ffd35</div>
+      <div class="warn"><b>التثبيت:</b> اسمح بتثبيت التطبيقات من هذا المصدر، ثم اربط التطبيق بعنوان خادم المكتب من شاشة الربط.</div>
+    </div>
+
+    <div class="card">
+      <h2>أداة التراخيص — للمالك</h2>
+      <p class="sub">توليد مفاتيح التفعيل والتجديد السنوي بتاريخ انتهاء، داخل المتصفح ودون إنترنت.</p>
+      <div class="tags">
+        <span class="chip">ملف واحد</span>
+        <span class="chip">28 كيلوبايت</span>
+        <span class="chip">سرّي</span>
+      </div>
+      <a class="btn outline" id="license-download" href="/download/license-generator.html" download>
+        ⬇ تنزيل أداة التراخيص (Blob)
+      </a>
+      <div class="status" id="license-status" role="status"></div>
+      <div class="hash">SHA-256: d2393c168b4a4f420cd0426b901a50ab880c9a472d619e086384cc8587d97d4d</div>
+      <div class="warn"><b>سرّي جدًا:</b> يحتوي مفتاح التوقيع الخاص. لا تشارك الملف أو رابط الصفحة، واحتفظ بنسخة آمنة.</div>
+    </div>
+  </div>
+
+  <section class="info card">
+    <h2>خطوات التجهيز والتجديد</h2>
+    <ol class="steps">
+      <li>ثبّت تطبيق سطح المكتب، ثم انسخ <b>رقم الجهاز</b> من شاشة التفعيل وأرسله إلينا.</li>
+      <li>نولّد مفتاح التفعيل في أداة التراخيص (سنوي بتاريخ انتهاء أو دائم) ونرسله إليك.</li>
+      <li>أدخل المفتاح — يعمل النظام فورًا ويُخزَّن محليًا على جهاز المكتب.</li>
+      <li>قبل التجديد بـ 15 يومًا يظهر تنبيه داخل النظام وعلى تطبيق الجوال مع أرقام الدعم.</li>
+      <li>عند الانتهاء تبدأ فترة سماح 7 أيام، ثم يتحول النظام تلقائيًا إلى <b>وضع القراءة والنسخ الاحتياطي فقط</b> دون حذف أي بيانات حتى إدخال مفتاح التجديد.</li>
+    </ol>
+    <div class="policy">
+      <div><strong>تنبيه 15 يومًا</strong> للمدير والمحامي مع بيانات التجديد.</div>
+      <div><strong>سماح 7 أيام</strong> بعد الانتهاء بعمل كامل.</div>
+      <div><strong>قراءة + نسخ احتياطي</strong> بعد السماح، والبيانات محفوظة دائمًا.</div>
+    </div>
+    <div class="policy">
+      <div><strong>حقيبة الجلسة</strong> قرار الجلسة السابقة تلقائيًا مع الالتزامات والتعليمات، محفوظة على الجهاز.</div>
+      <div><strong>تنبيهات 3–4 أيام</strong> للمدير والمحامي المكلف قبل كل جلسة.</div>
+      <div><strong>واتساب الموكل</strong> برسالة رسمية جاهزة، تُسجَّل في سجل القضية.</div>
+    </div>
+  </section>
+
+  <p class="secure">🔒 صفحة تنزيل مؤقتة ومخصّصة للمالك — تُوقف بعد اكتمال التنزيل.</p>
+</main>
+
+<footer>
+  الدعم الفني والمبيعات — <b>771931327</b> - <b>738443876</b> (اتصال / واتساب)<br>
+  وّهْب ليكس | WHB Lex — جميع الحقوق محفوظة © 2026
+</footer>
+<script src="/download/download.js" defer></script>
+</body>
+</html>

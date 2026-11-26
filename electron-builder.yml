@@ -1,0 +1,63 @@
+# إعدادات تغليف وَهْب ليكس | WHB Lex — Windows x64
+appId: com.whb.legal.erp
+productName: WHB Lex
+copyright: Copyright © 2026 وَهْب ليكس | WHB Lex
+
+directories:
+  output: release
+  buildResources: build
+
+# توزيع يدوي: لا تحديث تلقائي ولا نشر إلى مستودع
+publish: null
+
+# لا نستخدم asar: الخادم المحلي يعمل كعملية Node منفصلة ويحتاج قراءة ملفاته
+# ووحدات native مباشرة من مجلد التطبيق.
+asar: false
+
+files:
+  - package.json
+  - electron/**/*
+  - server/**/*
+  - worker/**/*
+  - shared/**/*
+  - dist/**/*
+  - '!**/*.map'
+  - '!**/*.md'
+  # better-sqlite3 v13 يستخدم Node-API مع ملفات prebuild لكل نظام — نُبقي Windows x64 فقط
+  - '!node_modules/better-sqlite3/prebuilds/darwin-*'
+  - '!node_modules/better-sqlite3/prebuilds/linux*'
+  - '!node_modules/better-sqlite3/prebuilds/win32-arm64.node'
+
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+
+# لا حاجة لإعادة بناء وحدات native: better-sqlite3 v13 يوزّع Node-API prebuilds
+# جاهزة لـ win32-x64 ومتوافقة مع Electron دون تجميع.
+npmRebuild: false
+buildDependenciesFromSource: false
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.png
+  executableName: WHB-Lex
+  requestedExecutionLevel: asInvoker
+  artifactName: WHB-Lex-Setup-${version}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: وَهْب ليكس | WHB Lex
+  uninstallDisplayName: وَهْب ليكس | WHB Lex
+  deleteAppDataOnUninstall: false
+  installerLanguages:
+    - ar_SA
+  language: '1025'
+  artifactName: WHB-Lex-Setup-${version}.${ext}

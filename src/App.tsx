@@ -4,6 +4,9 @@ import { useAuth } from './lib/auth';
 import { api } from './lib/api';
 import { NAV, ROLE_LABELS } from '../shared/modules.js';
 import NavIcon from './components/NavIcon';
+import BrandLogo, { BrandMark } from './components/BrandLogo';
+import LicenseNotice from './components/LicenseNotice';
+import { BRAND } from '../shared/brand.js';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import ModulePage from './pages/ModulePage';
@@ -15,12 +18,16 @@ import ArbitrationPage from './pages/ArbitrationPage';
 import MobileApp from './pages/MobileApp';
 import Settings from './pages/Settings';
 import Setup from './pages/Setup';
+import Activate from './pages/Activate';
+import Connect from './pages/Connect';
+import { getServerUrl, isNativeApp } from './lib/connection';
 
 const PERM_OF: Record<string, string> = {
   '/': 'read',
   '/cases': 'cases',
   '/hearings': 'hearings',
   '/clients': 'clients',
+  '/documents': 'documents',
   '/archive': 'archive',
   '/finance': 'finance',
   '/arbitration': 'arbitration',
@@ -46,11 +53,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     <div className="app">
       <aside className={`sidebar${open ? ' open' : ''}`}>
         <div className="brand">
-          <div className="brand-mark">و</div>
-          <div>
-            <strong>مكتب وهيب الجمالي</strong>
-            <span>نظام إدارة قانوني متكامل</span>
-          </div>
+          <BrandLogo size={42} />
         </div>
         <nav>
           {NAV.filter((n) => allowed(n.path)).map((item) => (
@@ -85,16 +88,78 @@ function Shell({ children }: { children: React.ReactNode }) {
           <h1>{NAV.find((n) => n.path === location.pathname)?.label || 'نظام المكتب'}</h1>
           <span className="today">{new Date().toLocaleDateString('ar-LY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
         </header>
-        <div className="content">{children}</div>
+        <div className="content">
+          <LicenseNotice />
+          {children}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/** غلاف تطبيق أندرويد — رأس خفيف بدل الشريط الجانبي، ومسار الجوال فقط */
+function NativeShell({ children }: { children: React.ReactNode }) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  return (
+    <div className="native-shell">
+      <header className="native-bar">
+        <div className="native-brand">
+          <BrandMark size={30} />
+          <div>
+            <strong>
+              {BRAND.nameAr} <span className="native-brand-en">| {BRAND.nameEn}</span>
+            </strong>
+            <span className="muted small" dir="ltr">
+              {getServerUrl().replace(/^https?:\/\//, '')}
+            </span>
+          </div>
+        </div>
+        <div className="native-actions">
+          <button type="button" className="btn ghost small" onClick={() => navigate('/connect')}>
+            الاتصال
+          </button>
+          <button type="button" className="btn ghost small" onClick={() => logout()}> خروج </button>
+        </div>
+        {user?.full_name && <span className="native-user muted small">{user.full_name}</span>}
+      </header>
+      <main className="native-content">
+        <LicenseNotice />
+        {children}
       </main>
     </div>
   );
 }
 
 export default function App() {
-  const { user, loading, needsSetup } = useAuth();
+  const { user, loading, needsSetup, license } = useAuth();
 
   if (loading) return <div className="splash">جارٍ التحميل…</div>;
+
+  /* تطبيق أندرويد المستقل: يبدأ من /mobile، ويطلب ربط الخادم قبل أي شيء */
+  if (isNativeApp()) {
+    if (!getServerUrl()) return <Connect />;
+    if (license && !license.licensed && !license.read_only) return <Activate status={license} />;
+    if (needsSetup) return <Setup />;
+    if (!user) {
+      return (
+        <Routes>
+          <Route path="/connect" element={<Connect />} />
+          <Route path="*" element={<Login />} />
+        </Routes>
+      );
+    }
+    return (
+      <Routes>
+        <Route path="/connect" element={<Connect />} />
+        <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
+        <Route path="/mobile" element={<NativeShell><MobileApp /></NativeShell>} />
+        <Route path="*" element={<Navigate to="/mobile" replace />} />
+      </Routes>
+    );
+  }
+
+  if (license && !license.licensed && !license.read_only) return <Activate status={license} />;
   if (needsSetup) return <Setup />;
   if (!user) return <Login />;
 
@@ -113,6 +178,7 @@ export default function App() {
         <Route path="/documents" element={<ModulePage moduleKey="documents" />} />
         <Route path="/mobile" element={<MobileApp />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Shell>

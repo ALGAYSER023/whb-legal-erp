@@ -27,6 +27,10 @@ const HIDDEN_IN_TABLE = new Set([
   'description',
   'judgment_summary',
   'required_action',
+  'prev_decision',
+  'office_commitments',
+  'opponent_commitments',
+  'manager_instructions',
   'urgent_note',
   'text',
   'guardian_phone',
@@ -45,6 +49,9 @@ const ATTACH: Record<string, { label: string; hint: string; categories: string[]
     categories: ['وكالة', 'هوية', 'أوليات', 'عقد', 'توكيل', 'أخرى'],
   },
 };
+
+/** حقول الأتعاب لا تُعرض لغير المدير/المحاسب */
+const CASE_FEE_FIELDS = new Set(['fee_total', 'fee_paid']);
 
 const optValue = (o: any) => (Array.isArray(o) ? o[0] : o);
 const optText = (o: any) => (Array.isArray(o) ? o[1] : o);
@@ -75,24 +82,50 @@ export function refLabel(r: any) {
 export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onChanged }: Props) {
   const def: any = (MODULES as any)[moduleKey];
   const { perms } = useAuth();
+  // التعديل النهائي منفصل عن الحذف؛ المتدرب يضيف مسودات فقط
+  const canEdit = perms?.canEdit !== false;
+  const canCreate = canEdit || moduleKey === 'documents';
+  const showFinance = Boolean(perms?.modules?.includes('finance'));
+  const visibleFields = useMemo(
+    () =>
+      Object.entries(def.fields).filter(
+        ([key]) => !(moduleKey === 'cases' && !showFinance && CASE_FEE_FIELDS.has(key))
+      ),
+    [def, moduleKey, showFinance]
+  );
   const [items, setItems] = useState<any[]>([]);
   const [refs, setRefs] = useState<Record<string, any[]>>({});
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [pages, setPages] = useState(1);
+  const PAGE_SIZE = 50;
   const [editing, setEditing] = useState<any | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<any | null>(null);
   const [docsFor, setDocsFor] = useState<any | null>(null);
+  const [draftFor, setDraftFor] = useState<any | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await api.get(`/${moduleKey}${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      params.set('page', String(page));
+      params.set('limit', String(PAGE_SIZE));
+      const res = await api.get(`/${moduleKey}?${params.toString()}`);
       setItems(res.items || []);
+      setTotal(Number(res.total) || 0);
+      setPages(Number(res.pages) || 1);
       setError('');
     } catch (e: any) {
       setError(e.message);
     }
-  }, [moduleKey, q]);
+  }, [moduleKey, q, page]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [q, moduleKey]);
 
   useEffect(() => {
     load();
@@ -103,7 +136,7 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
       .filter((f: any) => f[0] === 'ref')
       .map((f: any) => f[2]);
     for (const m of Array.from(new Set(refModules))) {
-      const path = m === 'staff' ? '/staff-list' : `/${m}?limit=500`;
+      const path = m === 'staff' ? '/staff-list' : `/${m}?limit=100`;
       api
         .get(path)
         .then((res) => setRefs((r) => ({ ...r, [m]: res.items || [] })))
@@ -112,8 +145,11 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
   }, [def]);
 
   const columns = useMemo(
-    () => Object.entries(def.fields).filter(([k]: any) => !HIDDEN_IN_TABLE.has(k) && (def.fields as any)[k][0] !== 'password').slice(0, 7),
-    [def]
+    () =>
+      visibleFields
+        .filter(([k]: any) => !HIDDEN_IN_TABLE.has(k) && (def.fields as any)[k][0] !== 'password')
+        .slice(0, 7),
+    [visibleFields, def]
   );
 
   const label = (m: string, id: string | null) => {
@@ -161,17 +197,37 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
     <section className={`card module${compact ? ' compact' : ''}`}>
       <header className="module-head">
         <h3>
-          {title || def.label} <span className="muted small">({items.length} سجل)</span>
+          {title || def.label} <span className="muted small">({total} سجل)</span>
         </h3>
         <div className="module-tools">
           <input className="search" placeholder="بحث…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <button className="btn primary small" onClick={() => setEditing({})}>
-            + {def.singular}
-          </button>
+          {canCreate && (
+            <button className="btn primary small" onClick={() => setEditing({})}>
+              + {def.singular}
+            </button>
+          )}
         </div>
       </header>
 
       {error && <div className="alert">{error}</div>}
+
+      {total > PAGE_SIZE && (
+        <div className="pager">
+          <button className="btn ghost small" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+            السابق
+          </button>
+          <span className="muted small">
+            صفحة {page} من {pages} · {total} سجل
+          </span>
+          <button
+            className="btn ghost small"
+            disabled={page >= pages}
+            onClick={() => setPage((p) => Math.min(pages, p + 1))}
+          >
+            التالي
+          </button>
+        </div>
+      )}
 
       <div className="table-wrap">
         <table>
@@ -207,6 +263,11 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
                   </td>
                 ))}
                 <td className="actions">
+                  {moduleKey === 'cases' && !canEdit && (
+                    <button className="btn ghost small" onClick={() => setDraftFor(row)}>
+                      رفع مسودة
+                    </button>
+                  )}
                   {ATTACH[moduleKey] && (
                     <button className="btn ghost small" onClick={() => setDocsFor(row)}>
                       مستندات
@@ -217,9 +278,11 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
                       {previewKind(row.mime || row.file_mime, row.file_name) === 'image' ? 'معاينة' : 'عرض'}
                     </button>
                   )}
-                  <button className="btn ghost small" onClick={() => setEditing(row)}>
-                    تعديل
-                  </button>
+                  {canEdit && (
+                    <button className="btn ghost small" onClick={() => setEditing(row)}>
+                      تعديل
+                    </button>
+                  )}
                   {perms?.canDelete && (
                     <button className="btn danger small" onClick={() => remove(row.id)}>
                       حذف
@@ -250,10 +313,23 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
         />
       )}
 
+      {draftFor && (
+        <DraftUploadDialog
+          caseRow={draftFor}
+          onClose={() => setDraftFor(null)}
+          onDone={() => {
+            setDraftFor(null);
+            load();
+            onChanged?.();
+          }}
+        />
+      )}
+
       {editing && (
         <FormDialog
           moduleKey={moduleKey}
           def={def}
+          fields={Object.fromEntries(visibleFields) as any}
           refs={refs}
           initial={editing}
           busy={busy}
@@ -265,9 +341,70 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
   );
 }
 
+/** رفع مسودة مرفق مستقلة للمتدرب — لا تفتح نموذج التعديل النهائي */
+function DraftUploadDialog({
+  caseRow,
+  onClose,
+  onDone,
+}: {
+  caseRow: any;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [files, setFiles] = useState<PickedFile[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!files.length) {
+      setError('اختر ملفًا واحدًا على الأقل لرفعه كمسودة');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await api.post(`/cases/${caseRow.id}/attachments`, { files });
+      onDone();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+        <h3>رفع مسودة مرفق — {refLabel(caseRow)}</h3>
+        <p className="muted small">
+          تُحفظ المسودة في ملف القضية والأرشيف بحالة «قيد المراجعة» حتى يعتمدها المحامي المسؤول.
+        </p>
+        {error && <div className="alert">{error}</div>}
+        <AttachmentField
+          label={ATTACH.cases.label}
+          hint="PDF أو صور — حتى 20 ملفًا، والحد 25 ميجابايت للملف"
+          categories={ATTACH.cases.categories}
+          files={files}
+          onChange={setFiles}
+        />
+        <footer className="modal-foot">
+          <button type="button" className="btn ghost" onClick={onClose}>
+            إلغاء
+          </button>
+          <button className="btn primary" disabled={busy || files.length === 0}>
+            {busy ? 'جارٍ رفع المسودة…' : 'رفع المسودة'}
+          </button>
+        </footer>
+      </form>
+    </div>
+  );
+}
+
 function FormDialog({
   moduleKey,
   def,
+  fields,
   refs,
   initial,
   busy,
@@ -276,6 +413,7 @@ function FormDialog({
 }: {
   moduleKey: string;
   def: any;
+  fields: Record<string, any>;
   refs: Record<string, any[]>;
   initial: any;
   busy: boolean;
@@ -284,7 +422,7 @@ function FormDialog({
 }) {
   const [values, setValues] = useState<Record<string, any>>(() => {
     const v: Record<string, any> = {};
-    for (const k of Object.keys(def.fields)) v[k] = initial[k] ?? '';
+    for (const k of Object.keys(fields)) v[k] = initial[k] ?? '';
     return v;
   });
   const [attachments, setAttachments] = useState<PickedFile[]>([]);
@@ -292,6 +430,8 @@ function FormDialog({
   const [error, setError] = useState('');
   const [conflicts, setConflicts] = useState<any[]>([]);
   const [conflictChecked, setConflictChecked] = useState(false);
+  const [conflictError, setConflictError] = useState('');
+  const [conflictRetry, setConflictRetry] = useState(0);
 
   const set = (k: string, v: any) => setValues((s) => ({ ...s, [k]: v }));
 
@@ -303,8 +443,10 @@ function FormDialog({
     if (name.length < 3 && !clientId) {
       setConflicts([]);
       setConflictChecked(false);
+      setConflictError('');
       return;
     }
+    setConflictError('');
     const timer = setTimeout(() => {
       const params = new URLSearchParams();
       if (name.length >= 3) params.set('name', name);
@@ -315,10 +457,19 @@ function FormDialog({
           setConflicts(res.matches || []);
           setConflictChecked(Boolean(res.checked));
         })
-        .catch(() => {});
+        .catch((e: any) => {
+          // فشل الفحص لا يجب أن يمرّ صامتًا — يُعرض تنبيه واضح مع إعادة المحاولة
+          setConflicts([]);
+          setConflictChecked(false);
+          setConflictError(
+            e?.message
+              ? `تعذر فحص تعارض المصالح: ${e.message}`
+              : 'تعذر فحص تعارض المصالح — تحقق من اتصال الخادم المحلي ثم أعد المحاولة.'
+          );
+        });
     }, 450);
     return () => clearTimeout(timer);
-  }, [moduleKey, values.opponent_name, values.client_id]);
+  }, [moduleKey, values.opponent_name, values.client_id, conflictRetry]);
 
   const upload = async (file: File) => {
     setUploading(true);
@@ -369,8 +520,20 @@ function FormDialog({
         {moduleKey === 'cases' && conflictChecked && conflicts.length === 0 && (
           <div className="ok small">✓ لا تعارض مصالح ظاهر لهذا الاسم في سجلات المكتب.</div>
         )}
+        {moduleKey === 'cases' && conflictError && (
+          <div className="alert small">
+            <div>⚠ {conflictError}</div>
+            <button
+              type="button"
+              className="btn ghost small"
+              onClick={() => setConflictRetry((n) => n + 1)}
+            >
+              إعادة المحاولة
+            </button>
+          </div>
+        )}
         <div className="form-grid">
-          {Object.entries(def.fields).map(([k, f]: any) => {
+          {Object.entries(fields).map(([k, f]: any) => {
             const type = f[0];
             const value = values[k] ?? '';
             if (type === 'select') {

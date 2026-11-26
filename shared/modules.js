@@ -28,6 +28,20 @@ const RELATIONS = [
   ['nephew', 'ابن أخ'],
 ];
 
+/** قائمة العملات الموحّدة — تُستخدم في الـ API والواجهة والخيارات */
+export const CURRENCIES = [
+  ['YER', 'ريال يمني'],
+  ['USD', 'دولار أمريكي'],
+  ['SAR', 'ريال سعودي'],
+  ['LYD', 'دينار ليبي'],
+];
+
+export const CURRENCY_CODES = CURRENCIES.map(([code]) => code);
+
+export function currencyName(code) {
+  return CURRENCIES.find(([c]) => c === code)?.[1] || String(code || '');
+}
+
 export const MODULES = {
   clients: {
     table: 'clients',
@@ -104,6 +118,10 @@ export const MODULES = {
       circuit_name: ['text', 'الدائرة'],
       clerk_name: ['text', 'أمين السر'],
       decision: ['textarea', 'قرار الجلسة'],
+      prev_decision: ['textarea', 'قرار الجلسة السابقة'],
+      office_commitments: ['textarea', 'التزامات المكتب في هذه الجلسة'],
+      opponent_commitments: ['textarea', 'التزامات الخصم'],
+      manager_instructions: ['textarea', 'تعليمات مدير المكتب'],
       required_action: ['textarea', 'الإجراء المطلوب'],
       next_date: ['date', 'الجلسة القادمة'],
       attendees: ['text', 'الحاضرون'],
@@ -178,7 +196,7 @@ export const MODULES = {
       direction: ['select', 'الاتجاه', ['قبض', 'صرف']],
       kind: ['select', 'البند', ['أتعاب قضية', 'أتعاب استشارة', 'أتعاب اتفاقية', 'رسوم قضائية', 'مصروف إداري', 'أخرى']],
       amount: ['number', 'المبلغ'],
-      currency: ['select', 'العملة', [['YER', 'ريال يمني'], ['USD', 'دولار أمريكي'], ['SAR', 'ريال سعودي'], ['LYD', 'دينار ليبي']]],
+      currency: ['select', 'العملة', CURRENCIES],
       method: ['select', 'طريقة الدفع', ['نقدًا', 'تحويل بنكي', 'محفظة إلكترونية', 'شيك', 'عيني']],
       txn_date: ['date', 'التاريخ'],
       client_id: ['ref', 'الموكل', 'clients'],
@@ -203,7 +221,7 @@ export const MODULES = {
       client_id: ['ref', 'الموكل', 'clients'],
       direction: ['select', 'الاتجاه', ['إيداع', 'صرف']],
       amount: ['number', 'المبلغ'],
-      currency: ['select', 'العملة', [['YER', 'ريال يمني'], ['USD', 'دولار أمريكي'], ['SAR', 'ريال سعودي']]],
+      currency: ['select', 'العملة', CURRENCIES],
       method: ['select', 'طريقة الدفع', ['نقدًا', 'تحويل بنكي', 'محفظة إلكترونية', 'شيك']],
       txn_date: ['date', 'التاريخ'],
       reference: ['text', 'رقم السند / المرجع'],
@@ -403,11 +421,12 @@ export const DEADLINE_KINDS = [
   { kind: 'تنفيذ الحكم', days: 30, basis: 'مهلة التنفيذ الاختياري' },
 ];
 
-export const CURRENCIES = [
-  ['YER', 'ريال يمني'],
-  ['USD', 'دولار أمريكي'],
-  ['SAR', 'ريال سعودي'],
-];
+/** قالب تذكير الموكل الافتراضي — المتغيرات: {client} {case_number} {court} {date} {time} {office} */
+export const DEFAULT_REMINDER_TEMPLATE =
+  'السيد/ة {client} المحترم/ة،\nنذكّركم بموعد جلسة القضية رقم {case_number} أمام {court} يوم {date} الساعة {time}.\nنرجو الحضور قبل الموعد بنصف ساعة ومعكم المستندات المطلوبة.\n{office}';
+
+/** أدوار للقراءة ورفع المسودات فقط — لا تعديل نهائي ولا حذف افتراضي */
+export const READONLY_ROLES = ['trainee'];
 
 export const ROLE_LABELS = {
   admin: 'مدير المكتب',
@@ -419,10 +438,11 @@ export const ROLE_LABELS = {
 
 export const ROLE_PERMS = {
   admin: ['clients', 'cases', 'hearings', 'documents', 'archive', 'finance', 'arbitration', 'estates', 'library', 'tasks', 'staff', 'settings'],
-  lawyer: ['clients', 'cases', 'hearings', 'documents', 'archive', 'finance', 'arbitration', 'estates', 'library', 'tasks'],
+  // البيانات المالية مقصورة على المدير والمحاسب (RBAC صارم)
+  lawyer: ['clients', 'cases', 'hearings', 'documents', 'archive', 'arbitration', 'estates', 'library', 'tasks'],
   trainee: ['clients', 'cases', 'hearings', 'documents', 'library', 'tasks'],
   accountant: ['clients', 'finance'],
-  clerk: ['clients', 'documents', 'archive', 'tasks'],
+  clerk: ['clients', 'documents', 'archive', 'tasks', 'hearings'],
 };
 
 /** الصفحات العشر الأساسية + الإعدادات */
@@ -431,6 +451,7 @@ export const NAV = [
   { path: '/cases', label: 'القضايا', icon: 'folder', perm: 'cases' },
   { path: '/hearings', label: 'الجلسات', icon: 'calendar', perm: 'hearings' },
   { path: '/clients', label: 'الموكلون', icon: 'users', perm: 'clients' },
+  { path: '/documents', label: 'المستندات', icon: 'file', perm: 'documents' },
   { path: '/archive', label: 'الأرشيف', icon: 'archive', perm: 'archive' },
   { path: '/finance', label: 'المحاسبة', icon: 'cash', perm: 'finance' },
   { path: '/arbitration', label: 'التحكيم', icon: 'scale', perm: 'arbitration' },

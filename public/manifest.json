@@ -1,22 +1,23 @@
 {
   "id": "/",
-  "name": "مكتب المحامي وهيب عبده علي الجمالي",
-  "short_name": "مكتب الجمالي",
-  "description": "نظام إدارة مكتب المحامي وهيب عبده علي الجمالي — قضايا، جلسات، موكلون، أرشيف، محاسبة، تحكيم، مواريث ومكتبة قانونية.",
+  "name": "وَهْب ليكس | WHB Lex",
+  "short_name": "WHB Lex",
+  "description": "وَهْب ليكس | WHB Lex — المنظومة الذكية لإدارة مكاتب المحاماة والترافع الميداني: قضايا، جلسات، موكلون، أرشيف، محاسبة، تحكيم، مواريث ومكتبة قانونية.",
   "lang": "ar",
   "dir": "rtl",
-  "start_url": "/",
+  "start_url": "/mobile",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui", "browser"],
   "orientation": "portrait-primary",
-  "background_color": "#f4f6f4",
-  "theme_color": "#0f3b33",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
   "categories": ["business", "productivity", "legal"],
   "icons": [
-    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/brand/whb-lex-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
     { "name": "تطبيق المحامين", "short_name": "المحامون", "url": "/mobile" },

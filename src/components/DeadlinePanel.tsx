@@ -43,6 +43,7 @@ export default function DeadlinePanel({
   title?: string;
 }) {
   const { perms } = useAuth();
+  const canEdit = perms?.canEdit !== false;
   const [rows, setRows] = useState<Row[]>([]);
   const [cases, setCases] = useState<any[]>([]);
   const [open, setOpen] = useState(false);
@@ -132,7 +133,7 @@ export default function DeadlinePanel({
       <header className="module-head">
         <h3>{title}</h3>
         <div className="module-tools">
-          {!compact && (
+          {!compact && canEdit && (
             <button className="btn primary small" onClick={() => setOpen((v) => !v)}>
               {open ? 'إغلاق الحاسبة' : '+ مهلة / طعن'}
             </button>
@@ -278,7 +279,7 @@ export default function DeadlinePanel({
                     </span>
                   </td>
                   <td className="actions">
-                    {r.status !== 'منتهية' && (
+                    {canEdit && r.status !== 'منتهية' && (
                       <button className="btn ghost small" onClick={() => close(r.id)}>
                         إنجاز
                       </button>

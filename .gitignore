@@ -11,3 +11,28 @@ dist/
 tsconfig.tsbuildinfo
 .DS_Store
 *.tsbuildinfo
+
+# بيانات الخادم المحلي
+/data/
+
+# مفتاح توقيع التراخيص الخاص — يبقى عند المطوّر فقط
+/scripts/keys/
+
+# مخرجات تغليف سطح المكتب
+/release/
+
+# أداة المالك لتوليد مفاتيح التفعيل — تحتوي مفتاح التوقيع الخاص
+/admin-tools/
+
+# Capacitor / Android build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/public/
+
+# صفحة التنزيل المؤقتة وملفات تشغيلها
+/downloads/server.log
+/downloads/server.pid
+/downloads-for-user/
+*.deb

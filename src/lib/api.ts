@@ -1,12 +1,23 @@
-const base = '/api';
+import { getDeviceToken, getServerUrl } from './connection';
 
 export type Json = Record<string, any>;
 
+/** في تطبيق أندرويد تُبنى الطلبات على خادم المكتب المحفوظ؛ على الويب تبقى نسبية */
+const apiBase = () => {
+  const server = getServerUrl();
+  return server ? `${server}/api` : '/api';
+};
+
 async function request(path: string, init: RequestInit = {}): Promise<any> {
-  const res = await fetch(base + path, {
-    credentials: 'same-origin',
-    headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
+  const token = getDeviceToken();
+  const headers: Record<string, string> = {
+    ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+  const res = await fetch(apiBase() + path, {
+    credentials: token ? 'omit' : 'same-origin',
     ...init,
+    headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
   });
   const text = await res.text();
   let data: any = null;
@@ -19,6 +30,19 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
   return data;
 }
 
+/**
+ * هل الفشل سببه انقطاع الشبكة (وليس رفضًا من الخادم)؟
+ * يُستخدم للسماح بالعرض من نسخة محفوظة محليًا دون منح أي صلاحية.
+ */
+export function isNetworkError(e: unknown): boolean {
+  const err = e as any;
+  return (
+    (typeof TypeError !== 'undefined' && err instanceof TypeError) ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+    /failed to fetch|networkerror|load failed|network request failed/i.test(String(err?.message || ''))
+  );
+}
+
 export const api = {
   get: (path: string) => request(path),
   post: (path: string, body?: unknown) => request(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
@@ -28,14 +52,21 @@ export const api = {
   upload: async (file: File) => {
     const form = new FormData();
     form.append('file', file);
-    const res = await fetch(base + '/files', { method: 'POST', body: form, credentials: 'same-origin' });
+    const token = getDeviceToken();
+    const res = await fetch(apiBase() + '/files', {
+      method: 'POST',
+      body: form,
+      credentials: token ? 'omit' : 'same-origin',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data?.error || 'فشل رفع الملف');
     return data as { key: string; size: number; mime: string };
   },
 };
 
-export const fileUrl = (key: string) => `${base}/files/${key.split('/').map(encodeURIComponent).join('/')}`;
+export const fileUrl = (key: string) =>
+  `${apiBase()}/files/${key.split('/').map(encodeURIComponent).join('/')}${getDeviceToken() ? `?access_token=${encodeURIComponent(getDeviceToken())}` : ''}`;
 
 export const fmtMoney = (n: number | string | null | undefined) =>
   new Intl.NumberFormat('ar-LY', { maximumFractionDigits: 2 }).format(Number(n || 0));

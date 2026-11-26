@@ -415,6 +415,20 @@ CREATE TABLE IF NOT EXISTS operation_log (
   at TEXT NOT NULL
 );
 
+/* سجل التدقيق القانوني — القيم قبل/بعد لكل تعديل أو حذف في السجلات الحساسة */
+CREATE TABLE IF NOT EXISTS audit_trail (
+  id TEXT PRIMARY KEY,
+  table_name TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  actor_id TEXT,
+  actor_name TEXT,
+  actor_role TEXT,
+  before_json TEXT,
+  after_json TEXT,
+  at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS login_failures (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL,
@@ -473,6 +487,35 @@ CREATE TABLE IF NOT EXISTS case_deadlines (
 );
 
 /* مستندات الموكل (الوكالة، الهوية، الأوليات) — إضافة فقط */
+CREATE TABLE IF NOT EXISTS sync_imports (
+  package_id TEXT PRIMARY KEY,
+  hearing_id TEXT NOT NULL,
+  case_id TEXT NOT NULL,
+  document_id TEXT,
+  pdf_key TEXT,
+  imported_by TEXT,
+  imported_at TEXT NOT NULL
+);
+
+/* تذكيرات الجلسات — صف لكل مستلم (مدير/محامٍ/موكل) ولكل قناة، وتمنع التكرار */
+CREATE TABLE IF NOT EXISTS hearing_reminders (
+  id TEXT PRIMARY KEY,
+  hearing_id TEXT NOT NULL,
+  case_id TEXT,
+  user_id TEXT,
+  recipient TEXT NOT NULL DEFAULT 'lawyer',
+  channel TEXT NOT NULL DEFAULT 'inapp',
+  target TEXT,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  error TEXT,
+  days_before INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  sent_at TEXT,
+  read_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS client_documents (
   id TEXT PRIMARY KEY,
   client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -491,6 +534,8 @@ CREATE TABLE IF NOT EXISTS client_documents (
 export const ADDITIVE_COLUMNS = [
   // عزل القضايا لكل محامٍ — عمود جديد اختياري تمامًا
   ['cases', 'assigned_lawyer_id', 'TEXT'],
+  // من أنشأ الموكّل — يبقى مرئيًا لمن أنشأه قبل فتح أول قضية باسمه
+  ['clients', 'created_by', 'TEXT'],
   // فحص تعارض المصالح — بيانات الخصم (إضافة فقط)
   ['cases', 'opponent_name', 'TEXT'],
   ['cases', 'opponent_capacity', 'TEXT'],
@@ -503,6 +548,11 @@ export const ADDITIVE_COLUMNS = [
   ['case_documents', 'reviewed_by', 'TEXT'],
   ['case_documents', 'reviewed_at', 'TEXT'],
   ['hearings', 'attend_code', 'TEXT'],
+  // حقيبة الجلسة — قرار الجلسة السابقة والالتزامات وتعليمات المدير (إضافة فقط)
+  ['hearings', 'prev_decision', 'TEXT'],
+  ['hearings', 'office_commitments', 'TEXT'],
+  ['hearings', 'opponent_commitments', 'TEXT'],
+  ['hearings', 'manager_instructions', 'TEXT'],
 ];
 
 export const ADDITIVE_INDEXES = [
@@ -510,10 +560,17 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_hearings_case_date ON hearings(case_id, date)',
   'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)',
   'CREATE INDEX IF NOT EXISTS idx_clients_name ON clients(name)',
+  'CREATE INDEX IF NOT EXISTS idx_clients_created_by ON clients(created_by)',
   'CREATE INDEX IF NOT EXISTS idx_cases_client ON cases(client_id)',
   'CREATE INDEX IF NOT EXISTS idx_deadlines_case_due ON case_deadlines(case_id, due_date)',
   'CREATE INDEX IF NOT EXISTS idx_trust_client ON client_trust_transactions(client_id)',
   'CREATE INDEX IF NOT EXISTS idx_hearings_slot ON hearings(date, time)',
   'CREATE INDEX IF NOT EXISTS idx_documents_review ON case_documents(review_status)',
   'CREATE INDEX IF NOT EXISTS idx_client_documents_client ON client_documents(client_id)',
+  // بريد فريد لكل مستخدم (غير حساس لحالة الأحرف) — يفشل بهدوء إن كانت هناك تكرارات قديمة
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(lower(email)) WHERE email IS NOT NULL AND email <> ''",
+  'CREATE INDEX IF NOT EXISTS idx_audit_record ON audit_trail(record_id, at)',
+  'CREATE INDEX IF NOT EXISTS idx_audit_table_at ON audit_trail(table_name, at)',
+  'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_user ON hearing_reminders(user_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_hearing ON hearing_reminders(hearing_id, recipient, channel)',
 ];

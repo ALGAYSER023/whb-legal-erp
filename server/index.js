@@ -1,0 +1,272 @@
+/**
+ * خادم المكتب المحلي — يعمل دون إنترنت على شبكة LAN.
+ * Hono + better-sqlite3 + تخزين ملفات محلي، ويستخدم منطق المسارات نفسه
+ * الموجود في worker/index.js عبر محوّلي D1/R2 المحليين.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { Hono } from 'hono';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import worker, { currentUser, ensureSchema, runHearingReminders } from '../worker/index.js';
+import { LocalD1 } from './d1.js';
+import { LocalBucket } from './files.js';
+import { registerLocalBackupRoutes, isRestoring } from './backup.js';
+import { registerRemoteAccessRoutes, stopRemoteAccess } from './remote-access.js';
+import { CryptoBox } from './crypto.js';
+import { LicenseManager, readOnlyAllows } from './license.js';
+import { BRAND } from '../shared/brand.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const DATA = path.resolve(process.env.WHB_DATA_DIR || path.join(ROOT, 'data'));
+const DIST = path.resolve(process.env.WHB_DIST_DIR || path.join(ROOT, 'dist'));
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '0.0.0.0';
+
+const paths = {
+  data: DATA,
+  db: path.join(DATA, 'whb-legal.db'),
+  storage: path.join(DATA, 'storage'),
+  tmp: path.join(DATA, 'tmp'),
+  safety: path.join(DATA, 'safety'),
+  keys: path.join(DATA, 'keys'),
+};
+for (const dir of [DATA, paths.storage, paths.tmp, paths.safety, paths.keys]) fs.mkdirSync(dir, { recursive: true });
+try {
+  fs.chmodSync(paths.keys, 0o700);
+} catch {
+  /* نظام ملفات لا يدعم الصلاحيات */
+}
+
+const cryptoBox = new CryptoBox({
+  keyFile: process.env.WHB_ENCRYPTION_KEY_FILE || path.join(paths.keys, 'encryption.key'),
+});
+const license = new LicenseManager({ dataDir: DATA });
+const db = new LocalD1(paths.db);
+const bucket = new LocalBucket(paths.storage, { cryptoBox });
+const env = {
+  DB: db,
+  FILES: bucket,
+  ASSETS: {
+    fetch: async () => new Response('Not Found', { status: 404 }),
+  },
+  /** يستخدمه worker لفرض حد المستخدمين في الترخيص */
+  LICENSE: {
+    get maxUsers() {
+      return license.getStatus().max_users ?? null;
+    },
+    get office() {
+      return license.getStatus().office ?? null;
+    },
+  },
+};
+
+const app = new Hono();
+
+app.onError((err, c) => {
+  console.error('server error', err && err.stack ? err.stack : err);
+  return c.json({ error: 'حدث خطأ في الخادم المحلي' }, 500);
+});
+
+/* معلومات الشبكة المحلية — تظهر في الإعدادات ليتصل بها الموظفون والهواتف */
+app.get('/api/server/info', async (c) => {
+  const user = await currentUser(c.req.raw, env).catch(() => null);
+  if (!user) return c.json({ error: 'غير مصرح' }, 401);
+  const addresses = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const info of list || []) {
+      if (info.family === 'IPv4' && !info.internal) {
+        addresses.push({ interface: name, address: info.address, url: `http://${info.address}:${PORT}` });
+      }
+    }
+  }
+  return c.json({
+    mode: 'local',
+    host: HOST,
+    port: PORT,
+    addresses,
+    mobile_urls: addresses.map((a) => `${a.url}/mobile`),
+    data_dir: DATA,
+    offline: true,
+    time: new Date().toISOString(),
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* الترخيص — التحقق والتفعيل                                          */
+/* ------------------------------------------------------------------ */
+async function activeUserCount() {
+  try {
+    const row = await db.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1').first();
+    return Number(row?.n || 0);
+  } catch {
+    return null;
+  }
+}
+
+function sameOriginRequest(c) {
+  const origin = c.req.header('Origin');
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === new URL(c.req.url).host;
+  } catch {
+    return false;
+  }
+}
+
+const licenseAttempts = new Map();
+function licenseAttemptAllowed(ip) {
+  const now = Date.now();
+  const record = licenseAttempts.get(ip);
+  if (!record || now > record.reset) {
+    licenseAttempts.set(ip, { count: 1, reset: now + 10 * 60 * 1000 });
+    return true;
+  }
+  if (record.count >= 10) return false;
+  record.count += 1;
+  return true;
+}
+
+app.get('/api/license', async (c) => {
+  return c.json(license.getStatus(await activeUserCount()));
+});
+
+app.post('/api/license/activate', async (c) => {
+  if (!sameOriginRequest(c)) return c.json({ error: 'طلب غير مسموح' }, 403);
+  // بعد التفعيل لا يُغيّر الترخيص إلا مدير مسجّل — قبل التفعيل يُسمح بالتفعيل الأول
+  if (license.getStatus().licensed) {
+    const user = await currentUser(c.req.raw, env).catch(() => null);
+    if (!user || user.role !== 'admin') return c.json({ error: 'للمدير فقط' }, 403);
+  }
+  const ip = (c.req.header('x-forwarded-for') || '').split(',')[0].trim() || c.req.header('x-real-ip') || 'local';
+  if (!licenseAttemptAllowed(ip)) {
+    return c.json({ error: 'محاولات تفعيل كثيرة — أعد المحاولة بعد 10 دقائق' }, 429);
+  }
+  const body = await c.req.json().catch(() => ({}));
+  try {
+    const status = license.activate(String(body.key || ''));
+    console.log(`✔ تم تفعيل النظام لصالح ${status.office} حتى ${status.perpetual ? 'ترخيص دائم' : status.expires_at}`);
+    return c.json({ ok: true, license: status });
+  } catch (e) {
+    return c.json({ error: e.message || 'مفتاح التفعيل غير صالح' }, 400);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* حراسة بقية المسارات: ترخيص صالح ثم عدم وجود استعادة جارية          */
+/* ------------------------------------------------------------------ */
+app.use('/api/*', async (c, next) => {
+  // طلبات CORS التمهيدية من تطبيق الجوال لا تحتاج ترخيصًا
+  if (c.req.method === 'OPTIONS') return next();
+  if (c.req.path.startsWith('/api/license')) return next();
+  const status = license.getStatus();
+  if (!status.licensed && !status.read_only) {
+    return c.json({ error: status.message || 'النظام غير مفعّل', code: 'LICENSE_REQUIRED', license: status }, 423);
+  }
+  if (status.read_only && !readOnlyAllows(c.req.method, c.req.path)) {
+    return c.json(
+      {
+        error: 'انتهى الاشتراك — النظام في وضع القراءة والنسخ الاحتياطي فقط. أدخل مفتاح التجديد للمتابعة',
+        code: 'LICENSE_READ_ONLY',
+        license: status,
+      },
+      403
+    );
+  }
+  if (isRestoring()) return c.json({ error: 'الخادم يستعيد نسخة احتياطية — أعد المحاولة بعد قليل' }, 503);
+  await next();
+});
+
+registerLocalBackupRoutes(app, { db, bucket, paths, env, port: PORT, cryptoBox });
+registerRemoteAccessRoutes(app, {
+  db,
+  env,
+  port: PORT,
+  serverInfo: { port: PORT, data_dir: DATA, mode: 'local' },
+});
+
+/* كل مسارات /api من المنطق المشترك نفسه */
+app.all('/api/*', (c) => worker.fetch(c.req.raw, env));
+
+/* الواجهة المبنية */
+if (fs.existsSync(DIST)) {
+  app.use('*', serveStatic({ root: DIST }));
+  const indexHtml = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8');
+  app.get('*', (c) => c.html(indexHtml));
+} else {
+  app.get('*', (c) =>
+    c.html(
+      '<!doctype html><html dir="rtl"><body style="font-family:sans-serif;padding:2rem"><h1>الواجهة غير مبنية</h1><p>شغّل <code>npm run build</code> ثم أعد تشغيل الخادم.</p></body></html>',
+      503
+    )
+  );
+}
+
+function lanUrls() {
+  const urls = [`http://localhost:${PORT}`];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const info of list || []) {
+      if (info.family === 'IPv4' && !info.internal) urls.push(`http://${info.address}:${PORT}`);
+    }
+  }
+  return Array.from(new Set(urls));
+}
+
+await ensureSchema(env).catch((e) => console.error('schema init failed', e));
+
+/* محرك إشعارات الجلسات — يعمل تلقائيًا كل ساعة، ولا يكرر ما أُرسل */
+async function reminderTick() {
+  // في وضع القراءة فقط لا نُنشئ تنبيهات ولا نرسل رسائل — لا كتابة إطلاقًا
+  if (!license.getStatus().licensed) return;
+  try {
+    const res = await runHearingReminders(env);
+    if (res.created || res.client_sent || res.client_failed) {
+      console.log(
+        `تنبيهات الجلسات: ${res.created} تنبيهًا داخليًا، ${res.client_sent} تذكير موكل` +
+          (res.client_failed ? `، تعذر ${res.client_failed}` : '')
+      );
+    }
+  } catch (e) {
+    console.error('reminder engine failed:', e?.message || e);
+  }
+}
+setTimeout(reminderTick, 15000).unref?.();
+const reminderTimer = setInterval(reminderTick, 60 * 60 * 1000);
+reminderTimer.unref?.();
+
+const licenseStatus = license.getStatus(await activeUserCount());
+
+const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, (info) => {
+  console.log(`\n${BRAND.full} — الخادم المحلي يعمل على المنفذ ${info.port}`);
+  console.log(`  رقم الجهاز: ${licenseStatus.hardware_id}`);
+  if (licenseStatus.licensed) {
+    console.log(
+      `  الترخيص: ${licenseStatus.office} — ${licenseStatus.perpetual ? 'دائم' : `حتى ${licenseStatus.expires_at}`} — ${licenseStatus.max_users} مستخدمًا`
+    );
+  } else {
+    console.log(`  ⚠ الترخيص غير مفعّل: ${licenseStatus.message}`);
+    console.log(`    افتح النظام وأدخل مفتاح التفعيل المرتبط برقم الجهاز أعلاه.`);
+  }
+  console.log(`  تشفير الملفات: AES-256-GCM (بصمة المفتاح ${cryptoBox.fingerprint})`);
+  for (const url of lanUrls()) console.log(`  ${url}   (${url}/mobile للهواتف)`);
+  console.log(`  قاعدة البيانات: ${paths.db} (WAL)`);
+  console.log(`  الملفات: ${paths.storage} (مشفّرة)\n`);
+});
+
+function shutdown() {
+  console.log('\nإيقاف الخادم…');
+  clearInterval(reminderTimer);
+  stopRemoteAccess();
+  try {
+    db.close();
+  } catch {
+    /* ignore */
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

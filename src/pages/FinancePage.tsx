@@ -103,11 +103,14 @@ export default function FinancePage() {
                 {(summary?.office?.by_currency || []).map((b: any) => (
                   <tr key={b.currency}>
                     <td>{CURRENCIES.find((c) => c[0] === b.currency)?.[1] || b.currency}</td>
-                    <td>{fmtMoney(b.rate)}</td>
+                    <td>{b.rate == null ? '—' : fmtMoney(b.rate)}</td>
                     <td>{fmtMoney(b.income)}</td>
                     <td>{fmtMoney(b.expense)}</td>
                     <td>
-                      {fmtMoney(b.net)} <span className="muted small">≈ {fmtMoney(b.net_yer)} ي</span>
+                      {fmtMoney(b.net)}{' '}
+                      <span className="muted small">
+                        {b.net_yer == null ? '· بلا سعر صرف — لا تحويل' : `≈ ${fmtMoney(b.net_yer)} ي`}
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -173,7 +176,7 @@ export default function FinancePage() {
                   <td>{c.client_name}</td>
                   <td>{CURRENCIES.find((x) => x[0] === c.currency)?.[1] || c.currency}</td>
                   <td>{fmtMoney(c.balance)}</td>
-                  <td className="muted">{fmtMoney(c.balance_yer)}</td>
+                  <td className="muted">{c.balance_yer == null ? '— بلا سعر صرف' : fmtMoney(c.balance_yer)}</td>
                 </tr>
               ))}
             </tbody>

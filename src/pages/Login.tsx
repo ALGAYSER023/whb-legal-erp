@@ -1,6 +1,10 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { getServerUrl, isNativeApp, saveDeviceToken } from '../lib/connection';
+import BrandLogo from '../components/BrandLogo';
+import { BRAND } from '../../shared/brand.js';
 
 export default function Login() {
   const { refresh } = useAuth();
@@ -14,7 +18,12 @@ export default function Login() {
     setBusy(true);
     setError('');
     try {
-      await api.post('/auth/login', { username, password });
+      const res = await api.post('/auth/login', {
+        username,
+        password,
+        ...(isNativeApp() ? { device: true } : {}),
+      });
+      if (res?.token) await saveDeviceToken(res.token);
       await refresh();
     } catch (e: any) {
       setError(e.message || 'تعذر تسجيل الدخول');
@@ -26,9 +35,10 @@ export default function Login() {
   return (
     <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit}>
-        <div className="brand-mark large">و</div>
-        <h1>نظام مكتب المحامي وهيب عبده علي الجمالي</h1>
-        <p className="muted">سجّل الدخول للمتابعة إلى النظام</p>
+        <BrandLogo size={78} />
+        <h1>{BRAND.full}</h1>
+        <p className="muted">{BRAND.tagline}</p>
+        <p className="muted small">سجّل الدخول للمتابعة إلى النظام</p>
         <label>
           اسم الدخول أو البريد
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
@@ -41,6 +51,16 @@ export default function Login() {
         <button className="btn primary" disabled={busy}>
           {busy ? 'جارٍ الدخول…' : 'تسجيل الدخول'}
         </button>
+        {isNativeApp() && (
+          <>
+            <p className="muted small" dir="ltr">
+              {getServerUrl() || 'لم يُضبط خادم المكتب بعد'}
+            </p>
+            <Link className="link" to="/connect">
+              تغيير اتصال خادم المكتب
+            </Link>
+          </>
+        )}
       </form>
     </div>
   );

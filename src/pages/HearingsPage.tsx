@@ -1,7 +1,12 @@
+import { useState } from 'react';
 import ModulePanel from '../components/ModulePanel';
 import DeadlinePanel from '../components/DeadlinePanel';
+import SyncImportCard from '../components/SyncImportCard';
+import HearingBagPanel from '../components/HearingBagPanel';
 
 export default function HearingsPage() {
+  const [refreshKey, setRefreshKey] = useState(0);
+
   return (
     <div className="stack">
       <section className="page-intro">
@@ -11,7 +16,9 @@ export default function HearingsPage() {
         </p>
       </section>
       <DeadlinePanel compact title="تنبيهات قريبة: مهل الطعون والاستئناف" />
-      <ModulePanel moduleKey="hearings" />
+      <HearingBagPanel onChanged={() => setRefreshKey((k) => k + 1)} />
+      <SyncImportCard onImported={() => setRefreshKey((k) => k + 1)} />
+      <ModulePanel key={refreshKey} moduleKey="hearings" />
     </div>
   );
 }

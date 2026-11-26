@@ -3,12 +3,21 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider } from './lib/auth';
 import App from './App';
+import { initConnection, isNativeApp } from './lib/connection';
 import './styles.css';
 
-if ('serviceWorker' in navigator) {
+const nativeApp = isNativeApp();
+
+// تطبيق أندرويد يبدأ دائمًا من مسار الجوال
+if (nativeApp && window.location.pathname === '/') {
+  window.history.replaceState(null, '', '/mobile');
+}
+
+// داخل تطبيق Capacitor الأصول محلية أصلًا، ولا حاجة لـService Worker
+if ('serviceWorker' in navigator && !nativeApp) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js')
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then((reg) => {
         reg.update().catch(() => undefined);
         reg.addEventListener('updatefound', () => {
@@ -25,12 +34,14 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <BrowserRouter>
-      <AuthProvider>
-        <App />
-      </AuthProvider>
-    </BrowserRouter>
-  </React.StrictMode>
-);
+initConnection().finally(() => {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <BrowserRouter>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </BrowserRouter>
+    </React.StrictMode>
+  );
+});

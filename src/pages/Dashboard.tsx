@@ -14,7 +14,8 @@ export default function Dashboard() {
   if (error) return <div className="alert">{error}</div>;
   if (!data) return <div className="muted">جارٍ تحميل لوحة التحكم…</div>;
 
-  const net = Number(data.finance.income) - Number(data.finance.expense);
+  const finance = data.finance;
+  const net = finance ? Number(finance.income) - Number(finance.expense) : 0;
 
   return (
     <div className="stack">
@@ -39,56 +40,60 @@ export default function Dashboard() {
           <strong>{data.estates}</strong>
           <small>ملفات مفتوحة</small>
         </div>
-        <div className="kpi">
-          <span>صافي الشهر (موحّد بالريال اليمني)</span>
-          <strong>{fmtMoney(net)}</strong>
-          <small>
-            قبض {fmtMoney(data.finance.income)} · صرف {fmtMoney(data.finance.expense)}
-          </small>
-        </div>
+        {finance && (
+          <div className="kpi">
+            <span>صافي الشهر (موحّد بالريال اليمني)</span>
+            <strong>{fmtMoney(net)}</strong>
+            <small>
+              قبض {fmtMoney(finance.income)} · صرف {fmtMoney(finance.expense)}
+            </small>
+          </div>
+        )}
       </section>
 
-      <section className="card">
-        <header className="module-head">
-          <h3>الإجمالي المالي موحّدًا بالريال اليمني</h3>
-          <span className="pill">سعر الصرف المحفوظ</span>
-        </header>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>العملة</th>
-                <th>سعر الصرف</th>
-                <th>قبض</th>
-                <th>صرف</th>
-                <th>ما يعادله بالريال اليمني</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(data.finance.by_currency || []).length === 0 && (
+      {finance && (
+        <section className="card">
+          <header className="module-head">
+            <h3>الإجمالي المالي موحّدًا بالريال اليمني</h3>
+            <span className="pill">سعر الصرف المحفوظ</span>
+          </header>
+          <div className="table-wrap">
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={5} className="muted center">
-                    لا حركات مالية هذا الشهر.
-                  </td>
+                  <th>العملة</th>
+                  <th>سعر الصرف</th>
+                  <th>قبض</th>
+                  <th>صرف</th>
+                  <th>ما يعادله بالريال اليمني</th>
                 </tr>
-              )}
-              {(data.finance.by_currency || []).map((b: any) => (
-                <tr key={b.currency}>
-                  <td>{b.currency === 'YER' ? 'ريال يمني' : b.currency === 'USD' ? 'دولار أمريكي' : b.currency === 'SAR' ? 'ريال سعودي' : b.currency}</td>
-                  <td>{fmtMoney(b.rate)}</td>
-                  <td>{fmtMoney(b.income)}</td>
-                  <td>{fmtMoney(b.expense)}</td>
-                  <td>{fmtMoney((b.income - b.expense) * b.rate)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="muted small">
-          حُوّلت جميع المبالغ إلى الريال اليمني بسعر الصرف المحفوظ في صفحة المحاسبة · أمانات الموكلين:{' '}
-          {fmtMoney(data.finance.trust_yer || 0)} (حساب منفصل لا يدخل في الأتعاب).
-        </p>
-      </section>
+              </thead>
+              <tbody>
+                {(finance.by_currency || []).length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="muted center">
+                      لا حركات مالية هذا الشهر.
+                    </td>
+                  </tr>
+                )}
+                {(finance.by_currency || []).map((b: any) => (
+                  <tr key={b.currency}>
+                    <td>{b.currency === 'YER' ? 'ريال يمني' : b.currency === 'USD' ? 'دولار أمريكي' : b.currency === 'SAR' ? 'ريال سعودي' : b.currency}</td>
+                    <td>{b.rate == null ? '—' : fmtMoney(b.rate)}</td>
+                    <td>{fmtMoney(b.income)}</td>
+                    <td>{fmtMoney(b.expense)}</td>
+                    <td>{b.rate == null ? 'بلا سعر صرف' : fmtMoney((b.income - b.expense) * b.rate)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small">
+            حُوّلت جميع المبالغ إلى الريال اليمني بسعر الصرف المحفوظ في صفحة المحاسبة · أمانات الموكلين:{' '}
+            {fmtMoney(finance.trust_yer || 0)} (حساب منفصل لا يدخل في الأتعاب).
+          </p>
+        </section>
+      )}
 
       <section className="grid-2">
         <div className="card">

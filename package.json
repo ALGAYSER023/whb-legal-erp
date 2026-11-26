@@ -1,27 +1,58 @@
 {
-  "name": "whb-legal-erp",
+  "name": "whb-lex",
+  "productName": "WHB Lex",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
-  "description": "نظام مكتب المحامي وهيب عبده علي الجمالي — ERP قانوني متكامل",
+  "description": "وَهْب ليكس | WHB Lex — المنظومة الذكية لإدارة مكاتب المحاماة والترافع الميداني",
   "scripts": {
     "dev": "vite",
+    "server": "node server/index.js",
+    "start": "node server/index.js",
+    "license:generate": "node scripts/generate-license.js",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit false --emitDeclarationOnly false",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "brand:icons": "node scripts/build-brand-icons.mjs",
+    "mobile:sync": "npm run build && cap sync android",
+    "android:apk": "npm run mobile:sync && cd android && ./gradlew assembleDebug && mkdir -p ../release && cp app/build/outputs/apk/debug/app-debug.apk ../release/WHB-Lex-Mobile.apk",
+    "android:release": "npm run mobile:sync && cd android && ./gradlew assembleRelease",
+    "android:open": "cap open android",
+    "electron": "electron .",
+    "electron:dir": "npm run build && electron-builder --dir --win",
+    "dist:win": "npm run build && electron-builder --win nsis"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/camera": "^8.2.6",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/preferences": "^8.0.1",
+    "@hono/node-server": "^2.1.11",
     "@types/qrcode": "^1.5.6",
+    "archiver": "^8.0.0",
+    "better-sqlite3": "^13.2.0",
+    "hono": "^4.13.22",
+    "jsqr": "^1.4.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.26.2"
+    "react-router-dom": "^6.26.2",
+    "unzipper": "^0.12.5"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "@types/react": "^18.3.11",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.2",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "png-to-ico": "^3.0.2",
+    "sharp": "^0.35.5",
     "typescript": "^5.6.2",
     "vite": "^5.4.8"
+  },
+  "main": "electron/main.cjs",
+  "author": {
+    "name": "وَهْب ليكس | WHB Lex"
   }
 }

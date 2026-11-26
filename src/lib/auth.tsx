@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api } from './api';
+import { api, isNetworkError } from './api';
+import { clearDeviceToken } from './connection';
 
 export type Staff = {
   id: string;
@@ -11,21 +12,84 @@ export type Staff = {
   can_delete: number;
 };
 
-type Perms = { modules: string[]; canDelete: boolean };
+export type LicenseStatus = {
+  licensed: boolean;
+  hardware_id: string;
+  office?: string | null;
+  license_id?: string | null;
+  issued_at?: string | null;
+  expires_at?: string | null;
+  perpetual?: boolean;
+  days_left?: number | null;
+  grace_days_left?: number | null;
+  days_since_expiry?: number | null;
+  state?: 'active' | 'grace' | 'read_only';
+  read_only?: boolean;
+  warning?: boolean;
+  max_users?: number | null;
+  active_users?: number | null;
+  reason?: string | null;
+  message?: string | null;
+  detail?: string | null;
+  license_hardware_id?: string | null;
+};
+
+type Perms = { modules: string[]; canDelete: boolean; canEdit: boolean };
 
 type Ctx = {
   user: Staff | null;
   perms: Perms | null;
   needsSetup: boolean;
+  license: LicenseStatus | null;
   loading: boolean;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 };
 
+/**
+ * آخر جلسة ناجحة — تُستخدم لعرض التطبيق دون إنترنت بعد زيارة واحدة.
+ * لا تمنح أي صلاحية: كل طلب API يبقى بحاجة لجلسة صالحة على الخادم،
+ * وفك تشفير/تشفير حزم الجلسات يجري محليًا على الجهاز.
+ */
+const AUTH_CACHE_KEY = 'whb.auth.cache.v1';
+
+type CachedAuth = { user: Staff; perms: Perms; license: LicenseStatus; at: string };
+
+function readAuthCache(): CachedAuth | null {
+  try {
+    const raw = localStorage.getItem(AUTH_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.user?.id || !Array.isArray(parsed?.perms?.modules)) return null;
+    return parsed as CachedAuth;
+  } catch {
+    return null;
+  }
+}
+
+function saveAuthCache(user: Staff, perms: Perms, license: LicenseStatus) {
+  try {
+    localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify({ user, perms, license, at: new Date().toISOString() }));
+  } catch {
+    /* التخزين المحلي قد يكون معطّلًا */
+  }
+}
+
+function clearAuthCache() {
+  try {
+    localStorage.removeItem(AUTH_CACHE_KEY);
+    // بيانات الجوال المحفوظة للعمل دون اتصال تحتوي أسماء موكلين وقضايا — تُمسح مع الخروج
+    localStorage.removeItem('whb.mobile.cache.v1');
+  } catch {
+    /* ignore */
+  }
+}
+
 const AuthContext = createContext<Ctx>({
   user: null,
   perms: null,
   needsSetup: false,
+  license: null,
   loading: true,
   logout: async () => {},
   refresh: async () => {},
@@ -35,22 +99,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<Staff | null>(null);
   const [perms, setPerms] = useState<Perms | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     try {
+      const lic = await api.get('/license');
+      setLicense(lic);
+      if (!lic?.licensed) {
+        // لا تُطلب جلسة قبل التفعيل — شاشة التفعيل هي الأولى
+        setNeedsSetup(false);
+        setUser(null);
+        setPerms(null);
+        return;
+      }
       const status = await api.get('/auth/status');
       setNeedsSetup(Boolean(status.needsSetup));
       if (status.user) {
         const boot = await api.get('/bootstrap');
         setUser(boot.user);
         setPerms(boot.perms);
+        saveAuthCache(boot.user, boot.perms, lic);
       } else {
         setUser(null);
         setPerms(null);
+        clearAuthCache();
       }
-    } catch {
-      setUser(null);
+    } catch (e) {
+      // دون اتصال: يُعرض آخر مستخدم/صلاحيات محفوظة محليًا (قراءة فقط فعليًا)
+      const cached = isNetworkError(e) ? readAuthCache() : null;
+      if (cached) {
+        setUser(cached.user);
+        setPerms(cached.perms);
+        setLicense(cached.license);
+        setNeedsSetup(false);
+      } else {
+        setUser(null);
+        setPerms(null);
+        setLicense(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -61,12 +148,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refresh]);
 
   const logout = useCallback(async () => {
-    await api.post('/auth/logout');
+    await api.post('/auth/logout').catch(() => undefined);
+    await clearDeviceToken();
+    clearAuthCache();
     setUser(null);
     setPerms(null);
   }, []);
 
-  return <AuthContext.Provider value={{ user, perms, needsSetup, loading, logout, refresh }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ user, perms, needsSetup, license, loading, logout, refresh }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export const useAuth = () => useContext(AuthContext);

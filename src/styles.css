@@ -188,6 +188,14 @@ td.actions { display: flex; gap: 6px; justify-content: flex-end; }
   cursor: pointer; font-size: 13px; background: #eef2ef; color: var(--ink);
   transition: filter 0.15s ease;
 }
+a.btn { display: inline-block; text-decoration: none; }
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px 0 2px;
+}
 .btn:hover { filter: brightness(0.97); }
 .btn.primary { background: linear-gradient(160deg, var(--brand-2), var(--brand)); color: #fff; }
 .btn.ghost { background: transparent; border-color: var(--line); }
@@ -321,4 +329,291 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; colo
 .chip {
   display: inline-block; padding: 2px 8px; border-radius: 999px;
   background: var(--gold-soft); color: #6a4f16; font-size: 11.5px; font-weight: 600;
+}
+
+/* ---- الوصول الآمن عن بُعد (نفق الجوال) ---- */
+.remote-modes { display: grid; gap: 10px; }
+.remote-mode {
+  display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line);
+  border-radius: 12px; cursor: pointer; background: #fff;
+}
+.remote-mode input { width: 16px; height: 16px; }
+.remote-mode.active { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+.remote-mode strong { font-size: 14px; }
+.remote-qr { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.remote-qr .qr-image { width: 200px; height: 200px; }
+.pill.ok-pill { background: #e6f3ea; color: var(--ok); }
+
+/* ---- حزم الجلسات المشفرة (.whbsync) ---- */
+.sync-photos { display: grid; gap: 8px; margin: 10px 0; }
+.sync-photo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sync-photo-list li {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12.5px;
+}
+.sync-photo-list li span { direction: ltr; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-card .date-input { width: 100%; }
+.sync-preview, .sync-result { margin-top: 12px; }
+
+/* حقيبة الجلسة والتنبيهات المسبقة */
+.bag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bag-card {
+  border: 1px solid rgba(15, 59, 51, 0.14);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.6);
+  overflow: hidden;
+}
+.bag-card.open {
+  border-color: rgba(15, 59, 51, 0.32);
+}
+.bag-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.bag-toggle {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  background: none;
+  border: 0;
+  text-align: start;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.bag-toggle:hover {
+  background: rgba(15, 59, 51, 0.04);
+}
+.bag-head > .pill {
+  margin-inline-end: 10px;
+}
+.bag-body {
+  padding: 0 12px 12px;
+  border-top: 1px dashed rgba(15, 59, 51, 0.16);
+  padding-top: 10px;
+}
+.bag-row p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+}
+.bag-tasks h4,
+.reminder-inbox h4 {
+  margin: 8px 0 6px;
+  font-size: 0.95rem;
+}
+.reminder-inbox {
+  border: 1px solid rgba(15, 59, 51, 0.14);
+  border-radius: 12px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+.reminder-inbox .list li.unread strong::before {
+  content: '● ';
+  color: #b45309;
+  font-size: 0.7em;
+}
+.mobile-bag .bag-toggle strong {
+  font-size: 0.95rem;
+}
+
+/* غلاف تطبيق أندرويد (WHB Lex Mobile) */
+.native-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #f4f6f3;
+}
+.native-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+  background: #0f3b33;
+  color: #fff;
+}
+.native-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.native-brand .brand-mark.small {
+  width: 32px;
+  height: 32px;
+  font-size: 0.95rem;
+  flex: none;
+}
+.native-brand strong {
+  display: block;
+  font-size: 0.95rem;
+}
+.native-brand .muted {
+  color: rgba(255, 255, 255, 0.72);
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.native-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.native-bar .btn.ghost {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.native-content {
+  flex: 1;
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 10px 12px calc(18px + env(safe-area-inset-bottom));
+}
+.native-user {
+  display: none;
+}
+.connect-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.connect-card {
+  max-width: 520px;
+}
+.connect-card .brand-mark.large {
+  margin: 0 auto 6px;
+}
+
+/* الهوية التجارية — وَهْب ليكس | WHB Lex */
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.brand-lockup svg {
+  flex: none;
+  border-radius: 12px;
+}
+.brand-lockup-text {
+  min-width: 0;
+}
+.brand-lockup-text strong {
+  display: block;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.brand-lockup-en {
+  color: var(--gold, #d4af37);
+  letter-spacing: 0.3px;
+}
+.brand-lockup-text small {
+  display: block;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: #7c8a84;
+}
+.brand .brand-lockup-text strong {
+  color: #fff;
+  font-size: 14.5px;
+}
+.brand .brand-lockup-text small {
+  color: #a9c0b8;
+}
+.auth-card .brand-lockup {
+  flex-direction: column;
+  text-align: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.auth-card .brand-lockup-text strong {
+  font-size: 18px;
+}
+.auth-card .brand-lockup-text small {
+  color: #6b7c74;
+}
+.about-card .brand-lockup {
+  margin: 4px 0 12px;
+}
+.mobile-brand {
+  margin-bottom: 6px;
+}
+.native-brand-en {
+  color: #d4af37;
+  font-weight: 700;
+  font-size: 0.85em;
+}
+
+/* بيانات الدعم الفني */
+.support-contact {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(15, 59, 51, 0.22);
+}
+.support-contact p {
+  margin: 6px 0 10px;
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: inherit;
+}
+.support-contact .support-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.support-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.support-contact.compact {
+  margin-top: 10px;
+}
+.support-contact.compact p {
+  font-size: 12px;
+}
+
+/* تنبيه قرب انتهاء الاشتراك */
+.license-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  background: linear-gradient(135deg, #0f172a, #16233d);
+  color: #f8fafc;
+}
+.license-notice-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #f7e5a6;
+  font-size: 13.5px;
+}
+.license-notice p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.85;
+  color: #cbd5e1;
+}
+.license-notice .support-actions .btn.ghost {
+  color: #f8fafc;
+  border-color: rgba(248, 250, 252, 0.35);
 }

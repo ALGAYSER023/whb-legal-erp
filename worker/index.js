@@ -1,20 +1,40 @@
 /**
  * خادم API — مبني على مخطط D1 الحقيقي للمكتب (مطابقة 2026-11-23).
- * المصادقة: PBKDF2-SHA256 (100000 دورة) بالتنسيق المخزَّن فعليًا في جدول users:
- *   pbkdf2$100000$<salt base64url>$<hash base64>
+ * المصادقة: PBKDF2-SHA256 (600000 دورة للحسابات الجديدة وتغيير كلمة المرور)،
+ * مع دعم التحقق من التجزئات القديمة وإعادة تجزئتها عند الدخول:
+ *   pbkdf2$600000$<salt base64url>$<hash base64>
  * الجلسات: جدول sessions (token_hash = SHA-256 hex للنص السري، user_id، expires_at).
  * كل عمليات المخطط إضافية فقط (CREATE ... IF NOT EXISTS / ADD COLUMN عند النقص).
  */
-import { MODULES, ROLE_PERMS } from '../shared/modules.js';
+import {
+  MODULES,
+  ROLE_PERMS,
+  READONLY_ROLES,
+  ROLE_LABELS,
+  CURRENCIES,
+  DEFAULT_REMINDER_TEMPLATE,
+} from '../shared/modules.js';
 import { SCHEMA_SQL, ADDITIVE_COLUMNS, ADDITIVE_INDEXES } from './schema.js';
+import { buildPdfFromJpegs, jpegSize } from './pdf.js';
+import { BRAND } from '../shared/brand.js';
 
-/** عملات المكتب الافتراضية (سعر الصرف قابل للتعديل من قسم المحاسبة) */
-const DEFAULT_CURRENCY_RATES = [
-  ['YER', 'ريال يمني', 1],
-  ['USD', 'دولار أمريكي', 1600],
-  ['SAR', 'ريال سعودي', 425],
-  ['LYD', 'دينار ليبي', 330],
-];
+/** عملات المكتب الموحّدة — القائمة نفسها المستخدمة في الواجهة */
+/** نافذة معدّل محاولات استيراد حزم الجلسات — لكل مستخدم */
+const syncImportWindow = new Map();
+
+const DEFAULT_RATE_TO_YER = { YER: 1, USD: 1600, SAR: 425, LYD: 330 };
+const DEFAULT_CURRENCY_RATES = CURRENCIES.map(([code, name]) => [code, name, DEFAULT_RATE_TO_YER[code]]).filter(
+  ([code]) => Number.isFinite(DEFAULT_RATE_TO_YER[code])
+);
+const CURRENCY_CODES = CURRENCIES.map(([code]) => code);
+const CURRENCY_NAMES = Object.fromEntries(CURRENCIES);
+
+/** تُصفَّر بعد استعادة قاعدة بيانات خارجية كي تُعاد التهيئة على الملف الجديد */
+export function resetSchemaCache() {
+  schemaReady = null;
+  colCache.clear();
+  libraryFtsReady = false;
+}
 
 /* ------------------------------------------------------------------ */
 /* رؤوس الأمان                                                         */
@@ -88,7 +108,7 @@ function safeEqual(a, b) {
 /* ------------------------------------------------------------------ */
 /* كلمات المرور — مطابقة تنسيق الإنتاج                                 */
 /* ------------------------------------------------------------------ */
-const PBKDF2_ITERATIONS = 100000;
+const PBKDF2_ITERATIONS = 600000;
 const PBKDF2_SCHEME = 'pbkdf2';
 
 async function pbkdf2(password, saltBytes, iterations) {
@@ -152,9 +172,61 @@ async function tableColumns(env, table) {
   }
 }
 
-async function ensureSchema(env) {
-  if (schemaReady) return schemaReady;
-  schemaReady = (async () => {
+/**
+ * فهرس FTS5 للمكتبة القانونية. في حال عدم دعم D1 له يبقى البحث بـ LIKE.
+ * المحتوى خارجي (content=legal_sources) مع مشغّلات مزامنة، وبناء أولي مرة واحدة.
+ */
+let libraryFtsReady = false;
+async function ensureLibraryFts(env) {
+  try {
+    await env.DB.prepare(
+      "CREATE VIRTUAL TABLE IF NOT EXISTS legal_sources_fts USING fts5(reference, law, text, court, source_org, content='legal_sources', content_rowid='rowid')"
+    ).run();
+    await env.DB.prepare(
+      `CREATE TRIGGER IF NOT EXISTS legal_sources_ai AFTER INSERT ON legal_sources BEGIN
+         INSERT INTO legal_sources_fts(rowid, reference, law, text, court, source_org)
+         VALUES (new.rowid, new.reference, new.law, new.text, new.court, new.source_org);
+       END`
+    ).run();
+    await env.DB.prepare(
+      `CREATE TRIGGER IF NOT EXISTS legal_sources_ad AFTER DELETE ON legal_sources BEGIN
+         INSERT INTO legal_sources_fts(legal_sources_fts, rowid, reference, law, text, court, source_org)
+         VALUES ('delete', old.rowid, old.reference, old.law, old.text, old.court, old.source_org);
+       END`
+    ).run();
+    await env.DB.prepare(
+      `CREATE TRIGGER IF NOT EXISTS legal_sources_au AFTER UPDATE ON legal_sources BEGIN
+         INSERT INTO legal_sources_fts(legal_sources_fts, rowid, reference, law, text, court, source_org)
+         VALUES ('delete', old.rowid, old.reference, old.law, old.text, old.court, old.source_org);
+         INSERT INTO legal_sources_fts(rowid, reference, law, text, court, source_org)
+         VALUES (new.rowid, new.reference, new.law, new.text, new.court, new.source_org);
+       END`
+    ).run();
+    const marker = await env.DB.prepare(
+      "SELECT 1 AS ok FROM schema_migrations WHERE version = '2026-11-25-library-fts'"
+    ).first();
+    if (!marker) {
+      await env.DB.prepare("INSERT INTO legal_sources_fts(legal_sources_fts) VALUES('rebuild')").run();
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES ('2026-11-25-library-fts', ?)"
+      )
+        .bind(nowIso())
+        .run();
+    }
+    libraryFtsReady = true;
+  } catch {
+    libraryFtsReady = false;
+  }
+}
+
+const schemaByDb = new WeakMap();
+
+export async function ensureSchema(env) {
+  const db = env.DB;
+  // كل قاعدة بيانات تُهيّأ مرة واحدة — يسمح ببيئات متعددة (اختبارات، خادم محلي)
+  if (db && schemaByDb.has(db)) return schemaByDb.get(db);
+  if (!db && schemaReady) return schemaReady;
+  const pending = (async () => {
     const stmts = SCHEMA_SQL.split(';').map((s) => s.trim()).filter(Boolean);
     for (const sql of stmts) await env.DB.prepare(sql).run();
 
@@ -172,6 +244,7 @@ async function ensureSchema(env) {
         /* فهرس موجود أو غير قابل للإنشاء — لا يوقف العمل */
       }
     }
+    await ensureLibraryFts(env);
     await env.DB.prepare(
       "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES ('2026-11-23-rebuild-v2', ?)"
     )
@@ -201,11 +274,17 @@ async function ensureSchema(env) {
         .bind(nowIso())
         .run();
     }
-  })().catch((e) => {
+  })();
+  if (db) schemaByDb.set(db, pending);
+  schemaReady = pending;
+  try {
+    await pending;
+  } catch (e) {
+    if (db) schemaByDb.delete(db);
     schemaReady = null;
     throw e;
-  });
-  return schemaReady;
+  }
+  return pending;
 }
 
 /* ------------------------------------------------------------------ */
@@ -224,13 +303,54 @@ function readCookie(request, name) {
 }
 
 function cookieHeader(request, token, maxAge) {
-  const host = new URL(request.url).hostname;
-  const secure = host === 'localhost' || host === '127.0.0.1' ? '' : ' Secure;';
+  // Secure فقط على HTTPS — الخادم المحلي على شبكة المكتب يعمل عبر HTTP
+  const secure = new URL(request.url).protocol === 'https:' ? ' Secure;' : '';
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly;${secure} SameSite=Lax; Max-Age=${maxAge}`;
 }
 
-async function currentUser(request, env) {
-  const token = readCookie(request, SESSION_COOKIE);
+/** بادئات تطبيق الجوال الأصلية — تُعامل كأصل موثوق، والمصادقة تبقى برمز الجهاز */
+const APP_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'https://127.0.0.1',
+]);
+
+function appOrigin(request) {
+  const origin = request.headers.get('Origin') || '';
+  return APP_ORIGINS.has(origin) ? origin : '';
+}
+
+/** رؤوس CORS لتطبيق الجوال فقط — لا تُفتح للإنترنت */
+function withCors(request, res) {
+  const origin = appOrigin(request);
+  if (!origin) return res;
+  const out = new Response(res.body, res);
+  out.headers.set('Access-Control-Allow-Origin', origin);
+  out.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  out.headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+  out.headers.set('Access-Control-Max-Age', '600');
+  out.headers.append('Vary', 'Origin');
+  return out;
+}
+
+function bearerToken(request) {
+  const header = request.headers.get('Authorization') || '';
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  return match ? match[1].trim() : null;
+}
+
+export async function currentUser(request, env) {
+  let token = readCookie(request, SESSION_COOKIE) || bearerToken(request);
+  if (!token && request.method === 'GET') {
+    try {
+      const url = new URL(request.url);
+      // معاينة الملفات داخل التطبيق الأصلي لا تستطيع إرسال ترويسة Authorization
+      if (url.pathname.startsWith('/api/files/')) token = url.searchParams.get('access_token') || null;
+    } catch {
+      /* ignore */
+    }
+  }
   if (!token) return null;
   const hash = await sha256hex(token);
   const row = await env.DB.prepare(
@@ -243,9 +363,9 @@ async function currentUser(request, env) {
   return row || null;
 }
 
-async function createSession(request, env, userId) {
+async function createSession(request, env, userId, days = SESSION_DAYS) {
   const token = b64(crypto.getRandomValues(new Uint8Array(32)), true);
-  const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
+  const expires = new Date(Date.now() + days * 864e5).toISOString();
   await env.DB.prepare(
     'INSERT OR REPLACE INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)'
   )
@@ -254,30 +374,107 @@ async function createSession(request, env, userId) {
   return token;
 }
 
+/** تحويل صارم لأعلام JSON — النص "false" لا يُعتبر صلاحية */
+function parseFlag(value) {
+  return value === true || value === 1 || value === '1' || value === 'true';
+}
+
 function parsePermissions(raw) {
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (Array.isArray(parsed)) return parsed.filter((x) => typeof x === 'string');
+    if (parsed && typeof parsed === 'object') {
+      const out = {};
+      for (const key of ['canDelete', 'can_delete', 'delete']) {
+        if (key in parsed) {
+          out.canDelete = parseFlag(parsed[key]);
+          break;
+        }
+      }
+      return out;
+    }
+    return {};
   } catch {
     return {};
   }
 }
 
-function canDelete(user) {
+export function canDelete(user) {
   if (!user) return false;
   if (user.role === 'admin') return true;
   const p = parsePermissions(user.permissions);
   if (Array.isArray(p)) return p.includes('delete') || p.includes('*');
-  return Boolean(p.canDelete ?? p.can_delete ?? p.delete);
+  return parseFlag(p.canDelete);
 }
 
-function permsFor(user) {
+/** ترتيب الاستعادة: الآباء أولًا ثم الأبناء (والحذف بالعكس) */
+const RESTORE_ORDER = [
+  'users',
+  'clients',
+  'cases',
+  'hearings',
+  'case_documents',
+  'client_documents',
+  'case_deadlines',
+  'client_trust_transactions',
+  'finance_agreements',
+  'finance_charges',
+  'finance_transactions',
+  'arbitration_cases',
+  'estate_cases',
+  'estate_heirs',
+  'estate_parcels',
+  'estate_sessions',
+  'estate_documents',
+  'estate_assignments',
+  'estate_audit_log',
+  'archive_documents',
+  'legal_sources',
+  'tasks',
+  'notifications',
+  'operation_log',
+  'login_failures',
+  'office_settings',
+  'currency_rates',
+  'schema_migrations',
+  'sessions',
+];
+
+/** تنفيذ جمل D1 على دفعات صغيرة (حد الـ batch في D1) */
+async function runStatementBatches(env, statements, size = 20) {
+  for (let i = 0; i < statements.length; i += size) {
+    await env.DB.batch(statements.slice(i, i + size));
+  }
+}
+
+/**
+ * صلاحية التعديل النهائي — منفصلة تمامًا عن الحذف.
+ * المتدرب للقراءة ورفع المسودات فقط؛ الحذف يبقى بصلاحيته المستقلة (canDelete).
+ */
+export function canEdit(user) {
+  if (!user) return false;
+  return !READONLY_ROLES.includes(user.role);
+}
+
+/** الأدوار المصرّح لها بالاطلاع على البيانات المالية — المدير والمحاسب فقط */
+export const FINANCE_ROLES = ['admin', 'accountant'];
+
+export function canViewFinance(user) {
+  return Boolean(user) && FINANCE_ROLES.includes(user.role);
+}
+
+/** الأدوار التي لا ترى إلا القضايا المسندة إليها والموكلين المرتبطين بها */
+export function isScopedStaff(staff) {
+  return Boolean(staff) && (staff.role === 'lawyer' || staff.role === 'trainee');
+}
+
+export function permsFor(user) {
   const modules = ROLE_PERMS[user.role] || [];
   return {
     modules,
     canDelete: canDelete(user),
+    canEdit: canEdit(user),
     canWrite: (perm) => modules.includes(perm),
   };
 }
@@ -292,12 +489,48 @@ function publicUser(u) {
     role: u.role,
     active: Number(u.active) || 0,
     can_delete: canDelete(u) ? 1 : 0,
+    can_edit: canEdit(u) ? 1 : 0,
   };
+}
+
+/** عدّ المديرين النشطين (مع استثناء اختياري) — لحماية آخر مدير نشط */
+async function activeAdminCount(env, excludeId) {
+  const row = excludeId
+    ? await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE lower(role) = 'admin' AND active = 1 AND id <> ?")
+        .bind(excludeId)
+        .first()
+    : await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE lower(role) = 'admin' AND active = 1").first();
+  return Number(row?.n) || 0;
+}
+
+/** هل البريد مستخدمًا في حساب آخر؟ (مقارنة غير حساسة لحالة الأحرف) */
+async function emailTaken(env, email, excludeId) {
+  const value = String(email || '').trim();
+  if (!value) return false;
+  const row = excludeId
+    ? await env.DB.prepare('SELECT id FROM users WHERE lower(email) = lower(?) AND id <> ? LIMIT 1')
+        .bind(value, excludeId)
+        .first()
+    : await env.DB.prepare('SELECT id FROM users WHERE lower(email) = lower(?) LIMIT 1').bind(value).first();
+  return Boolean(row);
+}
+
+/** هل يمكن إسناد القضية لهذا العضو؟ (مدير/محامٍ/متدرب نشط) */
+async function isAssignableStaff(env, id) {
+  if (!id) return false;
+  const row = await env.DB.prepare(
+    "SELECT 1 AS ok FROM users WHERE id = ? AND active = 1 AND role IN ('admin','lawyer','trainee')"
+  )
+    .bind(id)
+    .first();
+  return Boolean(row);
 }
 
 function sameOrigin(request) {
   const origin = request.headers.get('Origin');
   if (!origin) return true;
+  // تطبيق الجوال الأصلي (Capacitor) — الحماية تبقى بجلسة الجهاز
+  if (APP_ORIGINS.has(origin)) return true;
   try {
     return new URL(origin).host === new URL(request.url).host;
   } catch {
@@ -334,8 +567,91 @@ async function logOperation(env, staff, request, status) {
 }
 
 /* ------------------------------------------------------------------ */
+/* سجل التدقيق القانوني — قبل/بعد                                      */
+/* ------------------------------------------------------------------ */
+const AUDITED_MODULES = new Set(['cases', 'clients', 'hearings', 'documents', 'transactions']);
+
+function auditJson(value) {
+  if (value === undefined || value === null) return null;
+  try {
+    const text = JSON.stringify(value);
+    return text.length > 20000 ? `${text.slice(0, 20000)}…` : text;
+  } catch {
+    return null;
+  }
+}
+
+/** يسجل التغيير ولا يُفشل الطلب إن تعذّر التسجيل */
+async function auditChange(env, staff, { table, recordId, action, before, after }) {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO audit_trail
+         (id, table_name, record_id, action, actor_id, actor_name, actor_role, before_json, after_json, at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
+    )
+      .bind(
+        uuid(),
+        table,
+        String(recordId),
+        action,
+        staff?.id || null,
+        staff?.name || null,
+        staff?.role || null,
+        auditJson(before),
+        auditJson(after),
+        nowIso()
+      )
+      .run();
+  } catch (e) {
+    console.error('audit log failed', e && e.message ? e.message : e);
+  }
+}
+
+/** يزامن cases.next_hearing مع أقرب جلسة قادمة غير ملغاة */
+async function syncNextHearing(env, caseId) {
+  if (!caseId) return;
+  try {
+    const next = await env.DB.prepare(
+      `SELECT MIN(substr(date, 1, 10)) AS next_date FROM hearings
+        WHERE case_id = ? AND status <> 'ملغاة' AND substr(date, 1, 10) >= ?`
+    )
+      .bind(caseId, today())
+      .first();
+    await env.DB.prepare('UPDATE cases SET next_hearing = ? WHERE id = ?')
+      .bind(next?.next_date || null, caseId)
+      .run();
+  } catch {
+    /* لا نُفشل العملية الأصلية بسبب المزامنة */
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* الحقول والعزل                                                       */
 /* ------------------------------------------------------------------ */
+/**
+ * حدود منطقية للحقول الرقمية الحسّاسة — تمنع Infinity وNaN والمبالغ/الأحجام المستحيلة.
+ * المبالغ بالريال اليمني وأعلى سقف 1e12 (تريليون) لتفادي الأخطاء الواضحة لا للحد من أعمال حقيقية.
+ */
+const NUMERIC_LIMITS = {
+  amount: [0, 1e12, 'المبلغ'],
+  fee_total: [0, 1e12, 'قيمة الأتعاب'],
+  fee_paid: [0, 1e12, 'المدفوع من الأتعاب'],
+  total_amount: [0, 1e12, 'المبلغ الإجمالي'],
+  per_session_amount: [0, 1e12, 'قيمة الجلسة'],
+  estate_value: [0, 1e12, 'قيمة التركة'],
+  debts: [0, 1e12, 'الديون'],
+  size: [0, 25 * 1024 * 1024, 'حجم الملف'],
+  minutes_size: [0, 25 * 1024 * 1024, 'حجم المحضر'],
+  voucher_size: [0, 25 * 1024 * 1024, 'حجم السند'],
+  signed_size: [0, 25 * 1024 * 1024, 'حجم الاتفاقية'],
+  attachment_size: [0, 25 * 1024 * 1024, 'حجم المرفق'],
+  file_size: [0, 25 * 1024 * 1024, 'حجم الملف'],
+  year: [1900, 2100, 'السنة'],
+  weight: [0, 1, 'الوزن الاستدلالي'],
+  pages: [1, 100000, 'عدد الصفحات'],
+  deadline_months: [1, 120, 'مدة التحكيم'],
+};
+
 function cleanBody(module, body, { partial }) {
   const def = MODULES[module];
   const out = {};
@@ -351,7 +667,14 @@ function cleanBody(module, body, { partial }) {
     if (value !== null) {
       if (type === 'number') {
         const n = Number(value);
-        if (Number.isNaN(n)) return { error: `قيمة غير صالحة للحقل «${spec[1]}»` };
+        if (!Number.isFinite(n)) return { error: `قيمة غير صالحة للحقل «${spec[1]}»` };
+        const limit = NUMERIC_LIMITS[key];
+        if (limit && (n < limit[0] || n > limit[1])) {
+          return {
+            error: `قيمة غير منطقية للحقل «${limit[2] || spec[1]}» — المسموح من ${limit[0]} إلى ${limit[1]}`,
+          };
+        }
+        if (!limit && Math.abs(n) > 1e15) return { error: `قيمة خارج النطاق للحقل «${spec[1]}»` };
         value = n;
       } else if (type === 'select') {
         const allowed = (spec[2] || []).map((o) => (Array.isArray(o) ? o[0] : o));
@@ -375,18 +698,40 @@ function cleanBody(module, body, { partial }) {
   return { values: out };
 }
 
-function scopeFor(module, staff) {
-  const elevated = staff.role === 'admin' || staff.role === 'accountant';
-  if (elevated) return { sql: '', params: [] };
-  if (staff.role !== 'lawyer' && staff.role !== 'trainee') return { sql: '', params: [] };
+/** حقول الأتعاب في القضية — للمدير والمحاسب فقط */
+const CASE_FINANCE_FIELDS = ['fee_total', 'fee_paid'];
+
+function stripCaseFinance(row) {
+  if (!row) return row;
+  const out = { ...row };
+  for (const field of CASE_FINANCE_FIELDS) delete out[field];
+  return out;
+}
+
+/** عزل القضية والموكل: المحامي والمتدرب لا يريان إلا ما أُسند إليهما */
+export function scopeFor(module, staff) {
+  if (!isScopedStaff(staff)) return { sql: '', params: [] };
 
   if (module === 'cases') {
-    return { sql: ' AND (assigned_lawyer_id IS NULL OR assigned_lawyer_id = ?)', params: [staff.id] };
+    return { sql: ' AND assigned_lawyer_id = ?', params: [staff.id] };
   }
   if (module === 'hearings' || module === 'documents') {
     return {
-      sql: ' AND case_id IN (SELECT id FROM cases WHERE assigned_lawyer_id IS NULL OR assigned_lawyer_id = ?)',
+      sql: ' AND case_id IN (SELECT id FROM cases WHERE assigned_lawyer_id = ?)',
       params: [staff.id],
+    };
+  }
+  if (module === 'clients') {
+    return {
+      sql: ' AND (id IN (SELECT client_id FROM cases WHERE assigned_lawyer_id = ?) OR created_by = ?)',
+      params: [staff.id, staff.id],
+    };
+  }
+  if (module === 'archive') {
+    // الأرشيف يعكس مستندات القضايا — يُعزل بنفس رقم القضية المسندة أو ما رفعه العضو
+    return {
+      sql: ' AND (court_case_no IN (SELECT case_number FROM cases WHERE assigned_lawyer_id = ?) OR created_by = ?)',
+      params: [staff.id, staff.id],
     };
   }
   if (module === 'tasks') {
@@ -403,6 +748,8 @@ function autofill(module, values, staff) {
   switch (module) {
     case 'clients':
       if (!values.code) values.code = `CL-${year}-${rand(4)}`;
+      // من أنشأ الموكّل يراه حتى قبل فتح قضية باسمه (مع بقاء عزل بقية الموكلين)
+      if (staff?.id) values.created_by = staff.id;
       break;
     case 'cases':
       if (!values.case_number) values.case_number = `WHB-${year}-${rand(5)}`;
@@ -471,11 +818,24 @@ async function readRates(env) {
   const map = {};
   try {
     const rows = await env.DB.prepare('SELECT code, name, rate_to_yer, updated_at FROM currency_rates').all();
-    for (const r of rows.results || []) map[r.code] = { code: r.code, name: r.name, rate: Number(r.rate_to_yer) || 1, updated_at: r.updated_at };
+    for (const r of rows.results || []) {
+      const rate = Number(r.rate_to_yer);
+      map[r.code] = {
+        code: r.code,
+        name: r.name,
+        // سعر مفقود أو غير صالح يبقى null — لا تحويل صامت 1:1
+        rate: Number.isFinite(rate) && rate > 0 ? rate : null,
+        updated_at: r.updated_at,
+      };
+    }
   } catch {
     /* الجدول غير مهيأ بعد */
   }
-  if (!map.YER) map.YER = { code: 'YER', name: 'ريال يمني', rate: 1, updated_at: null };
+  // العملات المعتمدة موجودة دائمًا بأسعارها الافتراضية إن لم تُحفظ بعد
+  for (const [code, name, rate] of DEFAULT_CURRENCY_RATES) {
+    if (!map[code]) map[code] = { code, name, rate, updated_at: null };
+  }
+  if (!map.YER) map.YER = { code: 'YER', name: CURRENCY_NAMES.YER || 'ريال يمني', rate: 1, updated_at: null };
   return map;
 }
 
@@ -561,15 +921,800 @@ async function readOfficeSettings(env) {
   } catch {
     letter = {};
   }
+  const rem = parseReminderSettings(map);
   return {
-    office_name: letter.officeName || 'مكتب المحامي وهيب عبده علي الجمالي',
+    office_name: letter.officeName || BRAND.full,
     department: letter.department || '',
     address: letter.address || '',
     phone: letter.phone || '',
     email: letter.email || '',
-    letterhead: letter.footer || '',
+    letterhead: letter.footer || `${BRAND.full} — ${BRAND.tagline}`,
+    brand_name: BRAND.full,
+    brand_tagline: BRAND.tagline,
     currency: 'YER',
+    reminder_days: reminderDays(rem.days),
+    reminder_template: String(rem.template || DEFAULT_REMINDER_TEMPLATE).slice(0, 4000),
+    sms_enabled: Boolean(rem.sms_enabled),
+    sms_url: String(rem.sms_url || ''),
+    sms_token_set: Boolean(rem.sms_token),
+    auto_client_reminder: Boolean(rem.auto_client_reminder),
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* حقيبة الجلسة وتذكيرات الجلسات                                       */
+/* ------------------------------------------------------------------ */
+const REMINDER_SETTINGS_KEY = 'hearing_reminders';
+const BAG_FIELDS = ['prev_decision', 'office_commitments', 'opponent_commitments', 'manager_instructions'];
+
+export function reminderDays(value) {
+  return Number(value) === 4 ? 4 : 3;
+}
+
+function parseReminderSettings(map) {
+  try {
+    return JSON.parse(map?.[REMINDER_SETTINGS_KEY] || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+async function readReminderConfig(env) {
+  const rows = await env.DB.prepare('SELECT setting_key, setting_value FROM office_settings WHERE setting_key = ?')
+    .bind(REMINDER_SETTINGS_KEY)
+    .all();
+  const map = {};
+  for (const r of rows.results || []) map[r.setting_key] = r.setting_value;
+  const parsed = parseReminderSettings(map);
+  return {
+    days: reminderDays(parsed.days),
+    template: String(parsed.template || DEFAULT_REMINDER_TEMPLATE).slice(0, 4000),
+    sms_enabled: Boolean(parsed.sms_enabled),
+    sms_url: String(parsed.sms_url || '').trim(),
+    sms_token: String(parsed.sms_token || ''),
+    auto_client_reminder: Boolean(parsed.auto_client_reminder),
+  };
+}
+
+export function renderReminderTemplate(template, vars) {
+  return String(template || DEFAULT_REMINDER_TEMPLATE).replace(
+    /\{(client|case_number|court|date|time|office|commitments|next_date)\}/g,
+    (_m, key) => String(vars[key] ?? '')
+  );
+}
+
+/** يرفق مهام المحامي المكلف بكل جلسة (مهام القضية نفسها + المهام العامة) */
+async function attachBagTasks(env, items) {
+  if (!items.length) return items;
+  const lawyerIds = [...new Set(items.map((h) => h.assigned_lawyer_id).filter(Boolean))];
+  if (!lawyerIds.length) return items.map((h) => ({ ...h, tasks: [] }));
+  const rows = await env.DB.prepare(
+    `SELECT id, title, due, priority, done, assignee, case_ref FROM tasks
+      WHERE done = 0 AND assignee IN (${lawyerIds.map(() => '?').join(',')})
+      ORDER BY (due IS NULL), due ASC LIMIT 500`
+  )
+    .bind(...lawyerIds)
+    .all();
+  const tasks = rows.results || [];
+  return items.map((h) => ({
+    ...h,
+    tasks: tasks
+      .filter(
+        (t) =>
+          t.assignee === h.assigned_lawyer_id &&
+          (!t.case_ref || t.case_ref === h.case_number || t.case_ref === h.case_id)
+      )
+      .map((t) => ({ ...t, general: !t.case_ref })),
+  }));
+}
+
+async function hearingBagItems(env, user, { days = 30, limit = 100 } = {}) {
+  const from = today();
+  const to = addDays(from, Math.min(Math.max(Number(days) || 30, 1), 180));
+  const scope = isScopedStaff(user) ? ' AND c.assigned_lawyer_id = ?' : '';
+  const rows = await env.DB.prepare(
+    `SELECT h.id, h.case_id, h.date, h.time, h.status, h.decision, h.next_date,
+            COALESCE(NULLIF(h.prev_decision, ''),
+              (SELECT h2.decision FROM hearings h2
+                WHERE h2.case_id = h.case_id AND h2.date < h.date
+                  AND h2.decision IS NOT NULL AND h2.decision <> ''
+                ORDER BY h2.date DESC, h2.created_at DESC LIMIT 1)) AS prev_decision,
+            h.office_commitments, h.opponent_commitments, h.manager_instructions,
+            h.judge_name, h.circuit_name,
+            c.case_number, c.subject, c.court, c.assigned_lawyer_id, c.next_hearing,
+            cl.id AS client_id, cl.name AS client_name, cl.phone AS client_phone, cl.whatsapp AS client_whatsapp,
+            u.name AS lawyer_name
+       FROM hearings h
+       JOIN cases c ON c.id = h.case_id
+       LEFT JOIN clients cl ON cl.id = c.client_id
+       LEFT JOIN users u ON u.id = c.assigned_lawyer_id
+      WHERE h.date >= ? AND h.date <= ? AND h.status NOT IN ('منعقدة','ملغاة')${scope}
+      ORDER BY h.date ASC, h.time ASC LIMIT ?`
+  )
+    .bind(from, to, ...(isScopedStaff(user) ? [user.id] : []), limit)
+    .all();
+  return attachBagTasks(env, rows.results || []);
+}
+
+function reminderTitle(item, daysLeft) {
+  return `تذكير جلسة بعد ${daysLeft} ${daysLeft === 1 ? 'يوم' : 'أيام'} — قضية ${item.case_number}`;
+}
+
+function reminderBody(item, daysLeft, office) {
+  const lines = [
+    `القضية ${item.case_number}${item.subject ? ` — ${item.subject}` : ''}`,
+    `المحكمة: ${item.court || '—'}${item.circuit_name ? ` / ${item.circuit_name}` : ''}`,
+    `الموعد: ${item.date}${item.time ? ` الساعة ${item.time}` : ''} (بعد ${daysLeft} ${daysLeft === 1 ? 'يوم' : 'أيام'})`,
+    `المحامي المكلف: ${item.lawyer_name || '—'}`,
+  ];
+  if (item.prev_decision) lines.push(`قرار الجلسة السابقة: ${item.prev_decision}`);
+  if (item.office_commitments) lines.push(`التزامات المكتب: ${item.office_commitments}`);
+  if (item.opponent_commitments) lines.push(`التزامات الخصم: ${item.opponent_commitments}`);
+  if (item.manager_instructions) lines.push(`تعليمات مدير المكتب: ${item.manager_instructions}`);
+  if (item.tasks?.length) {
+    lines.push(`المهام المفتوحة (${item.tasks.length}): ${item.tasks.map((t) => t.title).join(' · ')}`);
+  }
+  if (office) lines.push(`— ${office}`);
+  return lines.join('\n').slice(0, 4000);
+}
+
+async function insertReminder(env, row) {
+  await env.DB.prepare(
+    `INSERT INTO hearing_reminders
+       (id, hearing_id, case_id, user_id, recipient, channel, target, title, body, status, error, days_before, created_at, sent_at, read_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+  )
+    .bind(
+      uuid(),
+      row.hearing_id,
+      row.case_id || null,
+      row.user_id || null,
+      row.recipient,
+      row.channel,
+      row.target || null,
+      row.title,
+      row.body,
+      row.status || 'pending',
+      row.error ? String(row.error).slice(0, 300) : null,
+      row.days_before || 0,
+      nowIso(),
+      row.sent_at || null,
+      null
+    )
+    .run();
+}
+
+async function postReminderWebhook(cfg, payload) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(cfg.sms_url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cfg.sms_token ? { Authorization: `Bearer ${cfg.sms_token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const text = await res.text().catch(() => '');
+    return {
+      ok: res.ok,
+      status: res.status,
+      error: res.ok ? null : String(text || `HTTP ${res.status}`).slice(0, 300),
+    };
+  } catch (e) {
+    return { ok: false, status: 0, error: String(e?.message || e).slice(0, 300) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * محرك الإشعارات: ينشئ تنبيهًا داخليًا لمدير المكتب والمحامي المكلف قبل الجلسة
+ * بـ 3 أو 4 أيام (مرة واحدة لكل جلسة ومستلم)، ويرسل تذكير الموكل تلقائيًا عبر
+ * بوابة SMS/Webhook إن فُعّلت. آمن لإعادة التشغيل: لا يكرر ما أُرسل.
+ */
+export async function runHearingReminders(env, options = {}) {
+  const cfg = await readReminderConfig(env);
+  const windowDays = reminderDays(options.days ?? cfg.days);
+  const from = today();
+  const to = addDays(from, windowDays);
+  const office = (await readOfficeSettings(env)).office_name;
+  const rows = await env.DB.prepare(
+    `SELECT h.id, h.case_id, h.date, h.time, h.status, h.decision, h.next_date,
+            COALESCE(NULLIF(h.prev_decision, ''),
+              (SELECT h2.decision FROM hearings h2
+                WHERE h2.case_id = h.case_id AND h2.date < h.date
+                  AND h2.decision IS NOT NULL AND h2.decision <> ''
+                ORDER BY h2.date DESC, h2.created_at DESC LIMIT 1)) AS prev_decision,
+            h.office_commitments, h.opponent_commitments, h.manager_instructions,
+            c.case_number, c.subject, c.court, c.assigned_lawyer_id,
+            cl.name AS client_name, cl.phone AS client_phone, cl.whatsapp AS client_whatsapp,
+            u.name AS lawyer_name
+       FROM hearings h
+       JOIN cases c ON c.id = h.case_id
+       LEFT JOIN clients cl ON cl.id = c.client_id
+       LEFT JOIN users u ON u.id = c.assigned_lawyer_id
+      WHERE h.date >= ? AND h.date <= ? AND h.status NOT IN ('منعقدة','ملغاة')`
+  )
+    .bind(from, to)
+    .all();
+  const items = await attachBagTasks(env, rows.results || []);
+  const admins = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1")
+    .all()
+    .catch(() => ({ results: [] }));
+  const result = { checked: items.length, created: 0, client_sent: 0, client_failed: 0, days: windowDays };
+
+  for (const item of items) {
+    const daysLeft = Math.max(0, daysBetween(from, item.date) ?? windowDays);
+    // تنبيه واحد لكل مستخدم: المحامي المكلف قد يكون مديرًا أيضًا
+    const recipients = new Map();
+    if (item.assigned_lawyer_id) recipients.set(item.assigned_lawyer_id, { userId: item.assigned_lawyer_id, recipient: 'lawyer' });
+    for (const admin of admins.results || []) {
+      if (!recipients.has(admin.id)) recipients.set(admin.id, { userId: admin.id, recipient: 'manager' });
+    }
+
+    for (const target of recipients.values()) {
+      const exists = await env.DB.prepare(
+        "SELECT id FROM hearing_reminders WHERE hearing_id = ? AND user_id = ? AND recipient = ? AND channel = 'inapp' LIMIT 1"
+      )
+        .bind(item.id, target.userId, target.recipient)
+        .first();
+      if (exists) continue;
+      await insertReminder(env, {
+        hearing_id: item.id,
+        case_id: item.case_id,
+        user_id: target.userId,
+        recipient: target.recipient,
+        channel: 'inapp',
+        title: reminderTitle(item, daysLeft),
+        body: reminderBody(item, daysLeft, office),
+        status: 'sent',
+        days_before: daysLeft,
+        sent_at: nowIso(),
+      });
+      result.created += 1;
+    }
+
+    if (!cfg.auto_client_reminder || !cfg.sms_url) continue;
+    const phone = String(item.client_whatsapp || item.client_phone || '').replace(/[^\d]/g, '');
+    if (phone.length < 8) continue;
+    const already = await env.DB.prepare(
+      "SELECT id FROM hearing_reminders WHERE hearing_id = ? AND recipient = 'client' AND channel IN ('webhook','sms') LIMIT 1"
+    )
+      .bind(item.id)
+      .first();
+    if (already) continue;
+    const message = renderReminderTemplate(cfg.template, {
+      client: item.client_name || 'الموكل',
+      case_number: item.case_number,
+      court: item.court || '',
+      date: item.date,
+      time: item.time || '',
+      office,
+      commitments: item.office_commitments || '',
+    });
+    const sent = await postReminderWebhook(cfg, {
+      to: phone,
+      message,
+      client: item.client_name || '',
+      case_number: item.case_number,
+      hearing_date: item.date,
+      hearing_time: item.time || '',
+    });
+    await insertReminder(env, {
+      hearing_id: item.id,
+      case_id: item.case_id,
+      recipient: 'client',
+      channel: 'webhook',
+      target: phone,
+      title: 'تذكير الموكل الآلي',
+      body: message,
+      status: sent.ok ? 'sent' : 'failed',
+      error: sent.error,
+      days_before: daysLeft,
+      sent_at: nowIso(),
+    });
+    if (sent.ok) result.client_sent += 1;
+    else result.client_failed += 1;
+  }
+
+  return result;
+}
+
+/* ------------------------------------------------------------------ */
+/* ربط الملفات بالمستخدم والقضية — تحقق مركزي                         */
+/* كل file_key مرتبط بسجل فعلي (قضية/موكل/رافع) ولا يُفتح إلا لمن يملك */
+/* صلاحية الوصول إلى تلك القضية تحديدًا أو إلى ذلك الموكل.            */
+/* ------------------------------------------------------------------ */
+const FILE_LINK_PERMS = {
+  documents: ['documents', 'cases'],
+  minutes: ['hearings', 'cases'],
+  clients: ['clients'],
+  archive: ['archive'],
+};
+
+/** يحدّد القضية/الموكل/الرافع الذي يملك هذا الملف من جداول الربط */
+async function fileLink(env, key) {
+  if (!key) return null;
+  const doc = await env.DB.prepare(
+    `SELECT d.case_id AS case_id, d.client_id AS client_id, d.uploaded_by AS owner_id, 'documents' AS kind
+       FROM case_documents d WHERE d.file_key = ? LIMIT 1`
+  )
+    .bind(key)
+    .first();
+  if (doc) return doc;
+
+  const minutes = await env.DB.prepare(
+    `SELECT h.case_id AS case_id, c.client_id AS client_id, NULL AS owner_id, 'minutes' AS kind
+       FROM hearings h JOIN cases c ON c.id = h.case_id
+      WHERE h.minutes_key = ? LIMIT 1`
+  )
+    .bind(key)
+    .first();
+  if (minutes) return minutes;
+
+  const clientDoc = await env.DB.prepare(
+    `SELECT NULL AS case_id, cd.client_id AS client_id, cd.uploaded_by AS owner_id, 'clients' AS kind
+       FROM client_documents cd WHERE cd.file_key = ? LIMIT 1`
+  )
+    .bind(key)
+    .first();
+  if (clientDoc) return clientDoc;
+
+  const archive = await env.DB.prepare(
+    `SELECT (SELECT id FROM cases WHERE case_number = a.court_case_no LIMIT 1) AS case_id,
+            NULL AS client_id, a.created_by AS owner_id, 'archive' AS kind
+       FROM archive_documents a WHERE a.file_key = ? LIMIT 1`
+  )
+    .bind(key)
+    .first();
+  if (archive) return archive;
+
+  const agreement = await env.DB.prepare(
+    `SELECT NULL AS case_id, NULL AS client_id, NULL AS owner_id, 'finance' AS kind
+       FROM finance_agreements WHERE signed_key = ? LIMIT 1`
+  )
+    .bind(key)
+    .first();
+  if (agreement) return agreement;
+
+  const voucher = await env.DB.prepare(
+    `SELECT NULL AS case_id, NULL AS client_id, NULL AS owner_id, 'finance' AS kind
+       FROM finance_transactions WHERE voucher_key = ? LIMIT 1`
+  )
+    .bind(key)
+    .first();
+  if (voucher) return voucher;
+
+  const source = await env.DB.prepare(
+    `SELECT NULL AS case_id, NULL AS client_id, NULL AS owner_id, 'library' AS kind
+       FROM legal_sources WHERE attachment_key = ? LIMIT 1`
+  )
+    .bind(key)
+    .first();
+  if (source) return source;
+
+  return null;
+}
+
+async function canAccessCaseRecord(env, user, caseId) {
+  if (!caseId) return false;
+  if (!isScopedStaff(user)) return true;
+  const row = await env.DB.prepare('SELECT 1 AS ok FROM cases WHERE id = ? AND assigned_lawyer_id = ?')
+    .bind(caseId, user.id)
+    .first();
+  return Boolean(row);
+}
+
+async function canAccessClientRecord(env, user, clientId) {
+  if (!clientId) return false;
+  if (!isScopedStaff(user)) return true;
+  const scoped = scopeFor('clients', user);
+  const row = await env.DB.prepare(`SELECT 1 AS ok FROM clients WHERE id = ?${scoped.sql}`)
+    .bind(clientId, ...scoped.params)
+    .first();
+  return Boolean(row);
+}
+
+/** هل يملك المستخدم صلاحية فتح هذا الملف تحديدًا؟ */
+async function canReadFile(env, user, key) {
+  const link = await fileLink(env, key);
+  if (!link) return false;
+
+  const modules = ROLE_PERMS[user.role] || [];
+  const needed = FILE_LINK_PERMS[link.kind];
+  if (needed && !needed.some((p) => modules.includes(p))) return false;
+  if (link.kind === 'finance' && !canViewFinance(user)) return false;
+  if (link.kind === 'library' && !modules.includes('library')) return false;
+
+  // القضية أولًا: صلاحية الوصول لهذه القضية تحديدًا
+  if (link.case_id) return canAccessCaseRecord(env, user, link.case_id);
+  if (link.client_id) return canAccessClientRecord(env, user, link.client_id);
+  if (link.owner_id) return link.owner_id === user.id || user.role === 'admin';
+  return user.role === 'admin';
+}
+
+/** لا يُربط إلا ملف موجود فعليًا في R2 ورفعه المستخدم الحالي (أو المدير) */
+async function fileUploadProblem(env, user, key) {
+  if (typeof key !== 'string' || !key.startsWith('uploads/')) return 'مفتاح ملف غير صالح';
+  if (!env.FILES) return 'مخزن الملفات غير مربوط (FILES)';
+  const obj = await env.FILES.head(key).catch(() => null);
+  if (!obj) return 'الملف غير موجود في المخزن — أعد رفعه';
+  const uploader = obj.customMetadata?.uploadedBy || '';
+  if (uploader !== user.id && user.role !== 'admin') return 'لا تملك صلاحية ربط ملف رفعه غيرك';
+  return '';
+}
+
+/** الملف الواحد يُربط بسجل واحد فقط (نفس القضية/الموكل مسموح) */
+async function fileLinkConflict(env, key, { caseId, clientId } = {}) {
+  const link = await fileLink(env, key);
+  if (!link) return '';
+  if (caseId && link.case_id === caseId) return '';
+  if (clientId && link.client_id === clientId) return '';
+  return 'هذا الملف مرتبط بسجل آخر — لا يمكن إعادة ربطه';
+}
+
+/* ------------------------------------------------------------------ */
+/* النسخ الاحتياطي والاستعادة — تدفّق NDJSON بذاكرة محدودة             */
+/* لا تُجمع قاعدة البيانات في الذاكرة: تصدير صفحة بصفحة، واستعادة أجزاء */
+/* مُخزَّنة في R2 مع نسخة أمان تلقائية وتراجع تلقائي عند الفشل.        */
+/* ------------------------------------------------------------------ */
+const BACKUP_NDJSON = 'whb-legal-backup-ndjson';
+const SAFETY_PREFIX = 'backups/safety';
+const RESTORE_STAGE_PREFIX = 'backups/uploads';
+const RESTORE_PART_LIMIT = 12 * 1024 * 1024;
+const RESTORE_TOTAL_LIMIT = 250 * 1024 * 1024;
+const RESTORE_ROW_LIMIT = 600000;
+let restoreInProgress = false;
+
+async function listLiveTables(env) {
+  const found = await env.DB.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+  ).all();
+  return (found.results || [])
+    .map((r) => String(r.name || ''))
+    .filter((name) => /^[A-Za-z0-9_]+$/.test(name))
+    // جداول FTS5 الظل لا تُنسخ/تُستعاد كجداول عادية — تُبنى تلقائيًا من legal_sources
+    .filter((name) => name !== 'legal_sources_fts' && !name.startsWith('legal_sources_fts_'));
+}
+
+/** ترتيب موحّد: الآباء أولًا حسب RESTORE_ORDER ثم الباقي أبجديًا */
+function orderedTableList(live) {
+  const set = new Set(live);
+  const out = RESTORE_ORDER.filter((t) => set.has(t));
+  for (const name of [...live].sort()) if (!out.includes(name)) out.push(name);
+  return out;
+}
+
+/** توليد نسخة NDJSON: رأس + صفحة صفوف لكل سطر + سطر ختامي */
+async function* backupLines(env) {
+  const live = await listLiveTables(env);
+  const ordered = orderedTableList(live);
+  yield JSON.stringify({ format: BACKUP_NDJSON, version: 2, created_at: nowIso(), tables: ordered }) + '\n';
+  const counts = {};
+  const page = 200;
+  for (const table of ordered) {
+    counts[table] = 0;
+    let offset = 0;
+    for (;;) {
+      let rows = [];
+      let fallback = false;
+      try {
+        rows =
+          (await env.DB.prepare(`SELECT * FROM "${table}" ORDER BY rowid LIMIT ? OFFSET ?`).bind(page, offset).all())
+            .results || [];
+      } catch {
+        fallback = true;
+        if (offset === 0) rows = (await env.DB.prepare(`SELECT * FROM "${table}"`).all()).results || [];
+      }
+      if (!rows.length) break;
+      counts[table] += rows.length;
+      yield JSON.stringify({ table, rows }) + '\n';
+      if (fallback || rows.length < page) break;
+      offset += page;
+      if (offset >= 500000) break;
+    }
+  }
+  yield JSON.stringify({ done: true, counts }) + '\n';
+}
+
+/** يحوّل مولد أسطر إلى تدفّق استجابة بضغط عكسي طبيعي */
+function streamFromLines(lines) {
+  const encoder = new TextEncoder();
+  const iterator = lines[Symbol.asyncIterator]();
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const { value, done } = await iterator.next();
+        if (done) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(encoder.encode(value));
+      } catch (e) {
+        controller.error(e);
+      }
+    },
+  });
+}
+
+/** قراءة أسطر NDJSON من تدفّق واحد دون تجميع الملف كاملًا */
+async function* readLines(stream) {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        yield line;
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) yield buffer;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** قراءة أسطر NDJSON من أجزاء R2 بالترتيب مع الحفاظ على الأسطر العابرة للأجزاء */
+async function* readLinesFromParts(env, keys) {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (const key of keys) {
+    const obj = await env.FILES.get(key);
+    if (!obj) throw new Error('جزء من النسخة مفقود في المخزن');
+    const reader = obj.body.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let index;
+        while ((index = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, index);
+          buffer = buffer.slice(index + 1);
+          yield line;
+        }
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) yield buffer;
+}
+
+/** فحص كامل للنسخة قبل المساس بأي بيانات (بدون تجميعها في الذاكرة) */
+async function validateBackupLines(env, lines) {
+  const live = new Set(await listLiveTables(env));
+  const ordered = orderedTableList([...live]);
+  const colsCache = new Map();
+  let header = null;
+  let rowTotal = 0;
+  let activeAdmin = false;
+  let lastOrder = -1;
+  const headerTables = new Set();
+
+  for await (const raw of lines) {
+    if (!raw.trim()) continue;
+    let obj;
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return { ok: false, error: 'ملف النسخة تالف (سطر JSON غير صالح)', status: 400 };
+    }
+    if (!header) {
+      if (!obj || obj.format !== BACKUP_NDJSON || Number(obj.version) !== 2 || !Array.isArray(obj.tables)) {
+        return { ok: false, error: 'صيغة النسخة غير مدعومة — استخدم نسخة من هذا الإصدار', status: 400 };
+      }
+      for (const rawName of obj.tables) {
+        const name = String(rawName);
+        if (!live.has(name)) return { ok: false, error: `جدول غير موجود: ${name}`, status: 400 };
+        if (headerTables.has(name)) return { ok: false, error: `جدول مكرر في النسخة: ${name}`, status: 400 };
+        headerTables.add(name);
+        const index = ordered.indexOf(name);
+        if (index < 0 || index < lastOrder) {
+          return { ok: false, error: 'ترتيب جداول النسخة غير صالح', status: 400 };
+        }
+        lastOrder = index;
+      }
+      header = obj;
+      continue;
+    }
+    if (obj?.done) continue;
+    const table = String(obj?.table || '');
+    if (!headerTables.has(table)) return { ok: false, error: `جدول غير متوقع في النسخة: ${table}`, status: 400 };
+    if (table === 'sessions' || table === 'login_failures') continue;
+    if (!Array.isArray(obj.rows)) return { ok: false, error: `بيانات غير صالحة للجدول ${table}`, status: 400 };
+    rowTotal += obj.rows.length;
+    if (rowTotal > RESTORE_ROW_LIMIT) {
+      return { ok: false, error: 'عدد الصفوف في النسخة يتجاوز الحد المسموح', status: 413 };
+    }
+    let cols = colsCache.get(table);
+    if (!cols) {
+      cols = await tableColumns(env, table);
+      colsCache.set(table, cols);
+    }
+    for (const row of obj.rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        return { ok: false, error: 'صف غير صالح في النسخة', status: 400 };
+      }
+      for (const key of Object.keys(row)) {
+        if (!/^[A-Za-z0-9_]+$/.test(key) || !cols.includes(key)) {
+          return { ok: false, error: `عمود غير معروف «${key}» في الجدول ${table}`, status: 400 };
+        }
+      }
+      if (table === 'users' && String(row.role).toLowerCase() === 'admin' && Number(row.active) === 1) {
+        activeAdmin = true;
+      }
+    }
+  }
+
+  if (!header) return { ok: false, error: 'النسخة فارغة', status: 400 };
+  if (!activeAdmin) return { ok: false, error: 'النسخة لا تحتوي أي مدير نشط — رُفضت الاستعادة', status: 400 };
+  return { ok: true, tables: [...headerTables], rows: rowTotal };
+}
+
+/**
+ * تطبيق نسخة على قاعدة البيانات: حذف الأبناء قبل الآباء ثم إدراج بالترتيب.
+ * الاستدعاء على نسخة مُتحقَّق منها فقط (المرفوعة أو نسخة الأمان).
+ */
+async function applyBackupLines(env, lines, currentUserId) {
+  const live = await listLiveTables(env);
+  const liveSet = new Set(live);
+  const ordered = orderedTableList(live);
+
+  const first = await lines.next();
+  if (first.done) throw new Error('النسخة فارغة');
+  let header;
+  try {
+    header = JSON.parse(first.value);
+  } catch {
+    throw new Error('رأس النسخة غير صالح');
+  }
+  if (!header || header.format !== BACKUP_NDJSON || Number(header.version) !== 2 || !Array.isArray(header.tables)) {
+    throw new Error('صيغة النسخة غير مدعومة');
+  }
+
+  const tables = [];
+  let lastOrder = -1;
+  for (const rawName of header.tables) {
+    const name = String(rawName);
+    if (!liveSet.has(name)) throw new Error(`جدول غير موجود: ${name}`);
+    const index = ordered.indexOf(name);
+    if (index < 0 || index < lastOrder) throw new Error('ترتيب جداول النسخة غير صالح');
+    lastOrder = index;
+    tables.push(name);
+  }
+
+  const deleteTables = tables.slice().reverse();
+  for (const extra of ['sessions', 'login_failures']) {
+    if (liveSet.has(extra) && !deleteTables.includes(extra)) deleteTables.unshift(extra);
+  }
+  await runStatementBatches(
+    env,
+    deleteTables.map((table) => env.DB.prepare(`DELETE FROM "${table}"`)),
+    20
+  );
+
+  let currentUserRestored = false;
+  let activeTable = null;
+  let statements = [];
+  const flush = async () => {
+    if (!statements.length) return;
+    const chunk = statements;
+    statements = [];
+    await runStatementBatches(env, chunk, 20);
+  };
+
+  for await (const raw of lines) {
+    if (!raw.trim()) continue;
+    let obj;
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      throw new Error('سطر تالف في النسخة أثناء الاستعادة');
+    }
+    if (obj?.done) break;
+    const table = String(obj?.table || '');
+    if (!tables.includes(table)) throw new Error(`جدول غير متوقع أثناء الاستعادة: ${table}`);
+    if (!Array.isArray(obj.rows)) throw new Error(`بيانات غير صالحة للجدول ${table}`);
+    // الجلسات ومحاولات الدخول تُحذف ولا تُستعاد من النسخة أبدًا
+    if (table === 'sessions' || table === 'login_failures') {
+      await flush();
+      activeTable = table;
+      continue;
+    }
+    if (activeTable !== table) {
+      await flush();
+      activeTable = table;
+    }
+    for (const row of obj.rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('صف غير صالح في النسخة');
+      const keys = Object.keys(row);
+      if (!keys.length) continue;
+      for (const key of keys) if (!/^[A-Za-z0-9_]+$/.test(key)) throw new Error(`عمود غير صالح: ${key}`);
+      if (
+        table === 'users' &&
+        row.id === currentUserId &&
+        String(row.role).toLowerCase() === 'admin' &&
+        Number(row.active) === 1
+      ) {
+        currentUserRestored = true;
+      }
+      statements.push(
+        env.DB.prepare(
+          `INSERT OR REPLACE INTO "${table}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys
+            .map(() => '?')
+            .join(', ')})`
+        ).bind(...keys.map((k) => row[k]))
+      );
+      if (statements.length >= 50) await flush();
+    }
+  }
+  await flush();
+  return { currentUserRestored, tables: tables.length };
+}
+
+/** نسخة أمان كاملة إلى R2 قبل أي خطوة مدمّرة (بدون تجميعها في الذاكرة) */
+async function writeSafetyBackup(env) {
+  if (!env.FILES) throw new Error('مخزن الملفات غير مربوط (FILES)');
+  const stamp = nowIso().replace(/[:.]/g, '-');
+  const key = `${SAFETY_PREFIX}/${stamp}-${uuid()}.ndjson`;
+  await env.FILES.put(key, streamFromLines(backupLines(env)), {
+    httpMetadata: { contentType: 'application/x-ndjson' },
+    customMetadata: { kind: 'safety-backup', createdAt: nowIso() },
+  });
+  return key;
+}
+
+/** الاحتفاظ بآخر نسختي أمان فقط لعدم استهلاك حصة R2 */
+async function pruneSafetyBackups(env, keep = 2) {
+  try {
+    const listed = await env.FILES.list({ prefix: `${SAFETY_PREFIX}/`, limit: 100 });
+    const objects = (listed.objects || [])
+      .map((o) => String(o.key))
+      .sort()
+      .reverse();
+    for (const key of objects.slice(keep)) await env.FILES.delete(key);
+  } catch {
+    /* التنظيف لا يوقف الاستعادة */
+  }
+}
+
+async function writeRestoreJournal(env, data) {
+  if (!env.FILES) return;
+  try {
+    await env.FILES.put('backups/restore-journal.json', JSON.stringify({ ...data, at: nowIso() }), {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    });
+  } catch {
+    /* سجل الاستعادة مساعد ولا يوقف العملية */
+  }
+}
+
+function restorePartKey(sessionId, index) {
+  return `${RESTORE_STAGE_PREFIX}/${sessionId}/part-${String(index).padStart(4, '0')}.ndjson`;
+}
+
+function validRestoreSession(id) {
+  return /^[0-9a-fA-F-]{36}$/.test(id);
 }
 
 /* ------------------------------------------------------------------ */
@@ -593,16 +1738,19 @@ async function handleApi(request, env, url) {
 
   if (path === '/api/auth/status' && method === 'GET') {
     const user = await currentUser(request, env);
-    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
-    return json({ needsSetup: (count?.n || 0) === 0, user: user ? publicUser(user) : null });
+    // التهيئة مطلوبة فقط إذا لم يكن هناك أي مدير مسجّل (نشطًا كان أو موقوفًا)
+    const admins = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE lower(role) = 'admin'").first();
+    return json({ needsSetup: (admins?.n || 0) === 0, user: user ? publicUser(user) : null });
   }
 
 
-  /* ---- التهيئة الأولى ---- */
+  /* ---- التهيئة الأولى (مرة واحدة فقط: لا مدير مسجّل مسبقًا) ---- */
   if (path === '/api/auth/setup' && method === 'POST') {
     if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
-    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
-    if ((count?.n || 0) > 0) return err('النظام مُهيأ مسبقًا', 409);
+    const admins = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE lower(role) = 'admin'").first();
+    if ((admins?.n || 0) > 0) {
+      return err('يوجد مدير مسجّل مسبقًا — استخدم تسجيل الدخول بدل التهيئة', 409);
+    }
     const body = await request.json().catch(() => ({}));
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
@@ -610,11 +1758,17 @@ async function handleApi(request, env, url) {
     if (username.length < 3) return err('اسم الدخول قصير جدًا');
     if (password.length < 8) return err('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
     const id = uuid();
-    await env.DB.prepare(
-      'INSERT INTO users (id, name, username, role, password_hash, active, created_at) VALUES (?,?,?,?,?,1,?)'
+    // إدراج ذرّي: يُعاد الفحص داخل الجملة نفسها لمنع سباق إنشاء مديرين متزامنين
+    const inserted = await env.DB.prepare(
+      `INSERT INTO users (id, name, username, role, password_hash, active, created_at)
+       SELECT ?,?,?,'admin',?,1,?
+        WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(role) = 'admin')`
     )
-      .bind(id, name, username, 'admin', await hashPassword(password), nowIso())
+      .bind(id, name, username, await hashPassword(password), nowIso())
       .run();
+    if (!Number(inserted?.meta?.changes)) {
+      return err('يوجد مدير مسجّل مسبقًا — استخدم تسجيل الدخول بدل التهيئة', 409);
+    }
     const token = await createSession(request, env, id);
     return json(
       { ok: true, user: publicUser({ id, name, username, role: 'admin', active: 1, permissions: null }) },
@@ -643,9 +1797,20 @@ async function handleApi(request, env, url) {
       /* الجدول غير متاح — نتجاهل الحد */
     }
 
-    const row = await env.DB.prepare('SELECT * FROM users WHERE (username = ? OR email = ?) AND active = 1')
-      .bind(username, username)
+    // اسم الدخول أولًا، ثم البريد — مع رفض البريد المكرر بدل اختيار أول حساب عشوائيًا
+    let row = await env.DB.prepare('SELECT * FROM users WHERE username = ? AND active = 1')
+      .bind(username)
       .first();
+    if (!row) {
+      const byEmail = await env.DB.prepare(
+        'SELECT * FROM users WHERE lower(email) = lower(?) AND active = 1 LIMIT 2'
+      )
+        .bind(username)
+        .all();
+      const matches = byEmail.results || [];
+      if (matches.length > 1) return err('هذا البريد مرتبط بأكثر من حساب — سجّل باسم الدخول', 409);
+      row = matches[0] || null;
+    }
 
     const ok = row ? await verifyPassword(password, row.password_hash) : false;
     if (!ok) {
@@ -661,14 +1826,31 @@ async function handleApi(request, env, url) {
       return err('بيانات الدخول غير صحيحة', 401);
     }
 
-    const token = await createSession(request, env, row.id);
-    return json({ ok: true, user: publicUser(row) }, 200, {
-      'Set-Cookie': cookieHeader(request, token, SESSION_DAYS * 86400),
-    });
+    // إعادة تجزئة تلقائية للتجزئات القديمة عند أول دخول ناجح
+    const storedIterations = Number(String(row.password_hash || '').split('$')[1]);
+    if (!Number.isFinite(storedIterations) || storedIterations < PBKDF2_ITERATIONS) {
+      try {
+        await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+          .bind(await hashPassword(password), row.id)
+          .run();
+      } catch {
+        /* لا نمنع الدخول إن فشلت إعادة التجزئة */
+      }
+    }
+
+    // تطبيق الجوال يستخدم رمز جهاز طويل العمر بدل كوكي لا يعمل عبر المصادر
+    const device = body.device === true;
+    const days = device ? 30 : SESSION_DAYS;
+    const token = await createSession(request, env, row.id, days);
+    return json(
+      { ok: true, user: publicUser(row), ...(device ? { token, device: true } : {}) },
+      200,
+      { 'Set-Cookie': cookieHeader(request, token, days * 86400) }
+    );
   }
 
   if (path === '/api/auth/logout' && method === 'POST') {
-    const token = readCookie(request, SESSION_COOKIE);
+    const token = readCookie(request, SESSION_COOKIE) || bearerToken(request);
     if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256hex(token)).run();
     return json({ ok: true }, 200, { 'Set-Cookie': cookieHeader(request, '', 0) });
   }
@@ -679,9 +1861,17 @@ async function handleApi(request, env, url) {
   const perms = permsFor(user);
 
   if (path === '/api/auth/password' && method === 'POST') {
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
     const body = await request.json().catch(() => ({}));
+    const currentPassword = String(body.current_password || body.old_password || '');
     const password = String(body.password || '');
+    if (!currentPassword) return err('أدخل كلمة المرور الحالية');
     if (password.length < 8) return err('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+    const account = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
+    if (!account || !(await verifyPassword(currentPassword, account.password_hash))) {
+      return err('كلمة المرور الحالية غير صحيحة', 401);
+    }
+    if (password === currentPassword) return err('كلمة المرور الجديدة يجب أن تختلف عن الحالية');
     await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), user.id).run();
     await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
     const token = await createSession(request, env, user.id);
@@ -691,8 +1881,9 @@ async function handleApi(request, env, url) {
   if (path === '/api/auth/profile' && method === 'PATCH') {
     const body = await request.json().catch(() => ({}));
     const name = String(body.name || '').trim();
-    const email = body.email === '' ? null : body.email ? String(body.email) : null;
+    const email = body.email === '' || body.email == null ? null : String(body.email).trim() || null;
     if (name.length < 3) return err('الاسم قصير جدًا');
+    if (email && (await emailTaken(env, email, user.id))) return err('البريد مستخدم في حساب آخر', 409);
     await env.DB.prepare('UPDATE users SET name = ?, email = ? WHERE id = ?').bind(name, email, user.id).run();
     return json({ ok: true });
   }
@@ -708,6 +1899,9 @@ async function handleApi(request, env, url) {
     if (!perms.canWrite('settings')) return err('لا تملك صلاحية تعديل الإعدادات', 403);
     if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
     const body = await request.json().catch(() => ({}));
+    if ('sms_url' in body && String(body.sms_url || '').trim() && !/^https?:\/\//i.test(String(body.sms_url).trim())) {
+      return err('رابط بوابة SMS يجب أن يبدأ بـ http:// أو https://', 400);
+    }
     const current = await env.DB.prepare("SELECT setting_value FROM office_settings WHERE setting_key = 'minute_letterhead'").first();
     let letter = {};
     try {
@@ -726,6 +1920,34 @@ async function handleApi(request, env, url) {
     )
       .bind(JSON.stringify(letter), user.id, nowIso())
       .run();
+
+    const reminderFields = ['reminder_days', 'reminder_template', 'sms_enabled', 'sms_url', 'sms_token', 'auto_client_reminder'];
+    if (reminderFields.some((key) => key in body)) {
+      const row = await env.DB.prepare('SELECT setting_value FROM office_settings WHERE setting_key = ?')
+        .bind(REMINDER_SETTINGS_KEY)
+        .first();
+      let rem = {};
+      try {
+        rem = JSON.parse(row?.setting_value || '{}') || {};
+      } catch {
+        rem = {};
+      }
+      if ('reminder_days' in body) rem.days = reminderDays(body.reminder_days);
+      if ('reminder_template' in body) rem.template = String(body.reminder_template || '').slice(0, 4000);
+      if ('sms_enabled' in body) rem.sms_enabled = Boolean(body.sms_enabled);
+      if ('sms_url' in body) rem.sms_url = String(body.sms_url || '').trim().slice(0, 500);
+      if ('sms_token' in body && String(body.sms_token || '').trim()) {
+        rem.sms_token = String(body.sms_token).trim().slice(0, 500);
+      }
+      if ('auto_client_reminder' in body) rem.auto_client_reminder = Boolean(body.auto_client_reminder);
+      await env.DB.prepare(
+        `INSERT INTO office_settings (setting_key, setting_value, updated_by, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value,
+           updated_by = excluded.updated_by, updated_at = excluded.updated_at`
+      )
+        .bind(REMINDER_SETTINGS_KEY, JSON.stringify(rem), user.id, nowIso())
+        .run();
+    }
     return json({ ok: true, settings: await readOfficeSettings(env) });
   }
 
@@ -750,11 +1972,21 @@ async function handleApi(request, env, url) {
     const username = String(body.username || '').trim();
     const role = String(body.role || 'lawyer');
     const password = String(body.password || '');
+    const email = body.email ? String(body.email).trim() : null;
     if (name.length < 3) return err('الاسم قصير جدًا');
     if (username.length < 3) return err('اسم الدخول قصير جدًا');
     if (password.length < 8) return err('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+    if (!Object.keys(ROLE_LABELS).includes(role)) return err('دور غير صالح');
+    if (email && (await emailTaken(env, email))) return err('البريد مستخدم في حساب آخر', 409);
     const exists = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
     if (exists) return err('اسم الدخول مستخدم مسبقًا', 409);
+    // حد الترخيص: يُحتسب المستخدمون النشطون فقط
+    if (Number(body.active) !== 0 && env.LICENSE?.maxUsers) {
+      const active = await env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1').first();
+      if ((active?.n || 0) >= env.LICENSE.maxUsers) {
+        return err(`بلغت الحد الأقصى لعدد المستخدمين في الترخيص (${env.LICENSE.maxUsers})`, 403);
+      }
+    }
     const id = uuid();
     await env.DB.prepare(
       'INSERT INTO users (id, name, username, role, password_hash, active, created_at, email, permissions) VALUES (?,?,?,?,?,?,?,?,?)'
@@ -767,7 +1999,7 @@ async function handleApi(request, env, url) {
         await hashPassword(password),
         Number(body.active) === 0 ? 0 : 1,
         nowIso(),
-        body.email ? String(body.email) : null,
+        email,
         JSON.stringify({ canDelete: Number(body.can_delete) === 1 })
       )
       .run();
@@ -783,12 +2015,31 @@ async function handleApi(request, env, url) {
 
     if (method === 'DELETE') {
       if (target.id === user.id) return err('لا يمكنك حذف حسابك الحالي');
+      if (target.role === 'admin' && Number(target.active) === 1 && !(await activeAdminCount(env, target.id))) {
+        return err('لا يمكن حذف آخر مدير نشط في المكتب', 409);
+      }
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
       await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
       return json({ ok: true });
     }
 
     const body = await request.json().catch(() => ({}));
+    const nextRole = 'role' in body && body.role ? String(body.role) : null;
+    if (nextRole && !Object.keys(ROLE_LABELS).includes(nextRole)) return err('دور غير صالح');
+    // إعادة تفعيل حساب موقوف تحتسب ضمن حد الترخيص أيضًا
+    if ('active' in body && Number(body.active) !== 0 && Number(target.active) === 0 && env.LICENSE?.maxUsers) {
+      const active = await env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1').first();
+      if ((active?.n || 0) >= env.LICENSE.maxUsers) {
+        return err(`بلغت الحد الأقصى لعدد المستخدمين في الترخيص (${env.LICENSE.maxUsers})`, 403);
+      }
+    }
+    // حماية آخر مدير نشط: لا تخفيض ولا تعطيل
+    const losesAdmin =
+      target.role === 'admin' &&
+      ((nextRole && nextRole !== 'admin') || ('active' in body && Number(body.active) === 0));
+    if (losesAdmin && Number(target.active) === 1 && !(await activeAdminCount(env, target.id))) {
+      return err('لا يمكن تخفيض صلاحية أو تعطيل آخر مدير نشط في المكتب', 409);
+    }
     const sets = [];
     const params = [];
     if ('name' in body) {
@@ -797,8 +2048,10 @@ async function handleApi(request, env, url) {
       params.push(String(body.name).trim());
     }
     if ('email' in body) {
+      const email = body.email ? String(body.email).trim() || null : null;
+      if (email && (await emailTaken(env, email, id))) return err('البريد مستخدم في حساب آخر', 409);
       sets.push('email = ?');
-      params.push(body.email ? String(body.email) : null);
+      params.push(email);
     }
     if ('role' in body && body.role) {
       sets.push('role = ?');
@@ -835,22 +2088,50 @@ async function handleApi(request, env, url) {
 
   /* ---- تطبيق المحامين / الجوال — حسب الدور ---- */
   if (path === '/api/mobile' && method === 'GET') {
+    if (!['admin', 'lawyer', 'trainee', 'accountant'].includes(user.role)) {
+      return err('تطبيق المحامين غير متاح لهذا الدور', 403);
+    }
     const day = today();
-    const elevatedRole = user.role === 'admin' || user.role === 'accountant';
-    const lawyerScope = elevatedRole ? '' : ' AND (c.assigned_lawyer_id IS NULL OR c.assigned_lawyer_id = ?)';
+    // المدير فقط يرى كل القضايا؛ المحامي والمتدرب والمحاسب محصورون بما أُسند إليهم
+    const elevatedRole = user.role === 'admin';
+    const lawyerScope = elevatedRole ? '' : ' AND c.assigned_lawyer_id = ?';
     const lawyerParams = elevatedRole ? [] : [user.id];
 
+    const bagSelect = `h.id, h.date, h.time, h.status, h.decision, h.next_date,
+              h.attend_code, h.attendees, h.minutes_key, h.minutes_name, h.minutes_uploaded_at,
+              h.office_commitments, h.opponent_commitments, h.manager_instructions,
+              COALESCE(NULLIF(h.prev_decision, ''),
+                (SELECT h2.decision FROM hearings h2
+                  WHERE h2.case_id = h.case_id AND h2.date < h.date
+                    AND h2.decision IS NOT NULL AND h2.decision <> ''
+                  ORDER BY h2.date DESC, h2.created_at DESC LIMIT 1)) AS prev_decision_auto,
+              c.id AS case_id, c.case_number, c.subject, c.court, c.assigned_lawyer_id, c.next_hearing,
+              cl.name AS client_name, cl.phone AS client_phone, cl.whatsapp AS client_whatsapp,
+              u.name AS lawyer_name`;
     const hearings = await env.DB.prepare(
-      `SELECT h.id, h.date, h.time, h.status, h.decision, h.attend_code, h.attendees,
-              h.minutes_key, h.minutes_name, h.minutes_uploaded_at,
-              c.id AS case_id, c.case_number, c.subject, c.court
-         FROM hearings h JOIN cases c ON c.id = h.case_id
+      `SELECT ${bagSelect}
+         FROM hearings h
+         JOIN cases c ON c.id = h.case_id
+         LEFT JOIN clients cl ON cl.id = c.client_id
+         LEFT JOIN users u ON u.id = c.assigned_lawyer_id
         WHERE substr(h.date, 1, 10) = ?${lawyerScope}
         ORDER BY h.time ASC`
     )
       .bind(day, ...lawyerParams)
       .all();
     const todayHearings = hearings.results || [];
+    const upcomingRows = await env.DB.prepare(
+      `SELECT ${bagSelect}
+         FROM hearings h
+         JOIN cases c ON c.id = h.case_id
+         LEFT JOIN clients cl ON cl.id = c.client_id
+         LEFT JOIN users u ON u.id = c.assigned_lawyer_id
+        WHERE substr(h.date, 1, 10) > ? AND substr(h.date, 1, 10) <= ?
+          AND h.status NOT IN ('منعقدة','ملغاة')${lawyerScope}
+        ORDER BY h.date ASC, h.time ASC LIMIT 30`
+    )
+      .bind(day, addDays(day, 14), ...lawyerParams)
+      .all();
     for (const h of todayHearings) {
       if (!h.attend_code) {
         h.attend_code = `WHB-${rand(5)}`;
@@ -878,22 +2159,37 @@ async function handleApi(request, env, url) {
 
     let drafts = [];
     if (user.role === 'admin' || user.role === 'lawyer') {
+      const draftScope = user.role === 'lawyer' ? ' AND c.assigned_lawyer_id = ?' : '';
       const rows = await env.DB.prepare(
         `SELECT d.id, d.title, d.file_key, d.file_name, d.mime, d.created_at, d.review_status,
                 u.name AS author, c.case_number, c.subject
            FROM case_documents d
            LEFT JOIN users u ON u.id = d.uploaded_by
            LEFT JOIN cases c ON c.id = d.case_id
-          WHERE COALESCE(d.review_status, 'معتمد') = 'قيد المراجعة'
+          WHERE COALESCE(d.review_status, 'معتمد') = 'قيد المراجعة'${draftScope}
           ORDER BY d.created_at DESC LIMIT 40`
-      ).all();
+      )
+        .bind(...(user.role === 'lawyer' ? [user.id] : []))
+        .all();
       drafts = rows.results || [];
     }
 
+    const taskList = tasks.results || [];
+    const bagFor = (h) => ({
+      ...h,
+      prev_decision: h.prev_decision_auto || '',
+      tasks: taskList.filter(
+        (t) =>
+          t.assignee &&
+          t.assignee === h.assigned_lawyer_id &&
+          (!t.case_ref || t.case_ref === h.case_number || t.case_ref === h.case_id)
+      ),
+    });
     return json({
       role: user.role,
       today: day,
-      hearings: todayHearings,
+      hearings: todayHearings.map(bagFor),
+      upcoming: (upcomingRows.results || []).map(bagFor),
       cases: cases.results || [],
       tasks: tasks.results || [],
       drafts,
@@ -918,13 +2214,15 @@ async function handleApi(request, env, url) {
       .bind(seg[2])
       .first();
     if (!hearing) return err('الجلسة غير موجودة', 404);
-    if (user.role !== 'admin' && hearing.assigned_lawyer_id && hearing.assigned_lawyer_id !== user.id) {
+    // المحامي والمتدرب لا يرفعان محضرًا إلا لجلسة قضية مسندة إليهما
+    if (user.role !== 'admin' && hearing.assigned_lawyer_id !== user.id) {
       return err('هذه الجلسة ليست ضمن قضاياك', 403);
     }
     const form = await request.formData();
     const file = form.get('file');
     if (!file || typeof file === 'string') return err('لم يتم إرسال ملف المحضر');
     if (file.size > 25 * 1024 * 1024) return err('الحد الأقصى للملف 25 ميجابايت', 413);
+    const beforeHearing = await env.DB.prepare('SELECT * FROM hearings WHERE id = ?').bind(hearing.id).first();
     const name = (file.name || 'محضر').replace(/[^\w.\-\u0600-\u06FF]+/g, '_').slice(-80);
     const key = `minutes/${new Date().getFullYear()}/${uuid()}-${name}`;
     await env.FILES.put(key, await file.arrayBuffer(), {
@@ -940,19 +2238,28 @@ async function handleApi(request, env, url) {
     if (summary && typeof summary === 'string') {
       await env.DB.prepare('UPDATE hearings SET decision = ? WHERE id = ?').bind(summary.slice(0, 2000), hearing.id).run();
     }
+    const afterHearing = await env.DB.prepare('SELECT * FROM hearings WHERE id = ?').bind(hearing.id).first();
+    await auditChange(env, user, {
+      table: 'hearings',
+      recordId: hearing.id,
+      action: 'update',
+      before: beforeHearing,
+      after: afterHearing,
+    });
     return json({ ok: true, key, hearing_id: hearing.id, case_number: hearing.case_number });
   }
 
   /* رمز حضور الجلسة (QR) */
   if (seg[0] === 'api' && seg[1] === 'hearings' && seg[2] && seg[3] === 'attendance' && method === 'GET') {
     if (!perms.modules.includes('hearings')) return err('لا تملك صلاحية هذا القسم', 403);
+    const attendScope = isScopedStaff(user) ? ' AND c.assigned_lawyer_id = ?' : '';
     const hearing = await env.DB.prepare(
       `SELECT h.id, h.attend_code, h.attendees, c.case_number, c.subject FROM hearings h
-         JOIN cases c ON c.id = h.case_id WHERE h.id = ?`
+         JOIN cases c ON c.id = h.case_id WHERE h.id = ?${attendScope}`
     )
-      .bind(seg[2])
+      .bind(seg[2], ...(isScopedStaff(user) ? [user.id] : []))
       .first();
-    if (!hearing) return err('الجلسة غير موجودة', 404);
+    if (!hearing) return err('الجلسة غير موجودة أو خارج نطاق صلاحيتك', 404);
     let code = hearing.attend_code;
     if (!code) {
       code = `WHB-${rand(5)}`;
@@ -968,8 +2275,14 @@ async function handleApi(request, env, url) {
     const hearingId = String(body.hearing_id || '');
     const code = String(body.code || '').trim().toUpperCase();
     if (!hearingId || !code) return err('أدخل رمز الحضور');
-    const hearing = await env.DB.prepare('SELECT id, attend_code, attendees FROM hearings WHERE id = ?').bind(hearingId).first();
-    if (!hearing) return err('الجلسة غير موجودة', 404);
+    const checkinScope = isScopedStaff(user) ? ' AND c.assigned_lawyer_id = ?' : '';
+    const hearing = await env.DB.prepare(
+      `SELECT h.id, h.attend_code, h.attendees FROM hearings h JOIN cases c ON c.id = h.case_id
+        WHERE h.id = ?${checkinScope}`
+    )
+      .bind(hearingId, ...(isScopedStaff(user) ? [user.id] : []))
+      .first();
+    if (!hearing) return err('الجلسة غير موجودة أو خارج نطاق صلاحيتك', 404);
     if (!hearing.attend_code || String(hearing.attend_code).toUpperCase() !== code) return err('رمز الحضور غير صحيح', 400);
     const current = String(hearing.attendees || '');
     if (!current.includes(user.name)) {
@@ -979,6 +2292,269 @@ async function handleApi(request, env, url) {
     return json({ ok: true, hearing_id: hearing.id, attendee: user.name });
   }
 
+  /* ---- استيراد حزمة جلسة مشفّرة (.whbsync) — فُكّ تشفيرها في المتصفح ---- */
+  if (path === '/api/sync/import' && method === 'POST') {
+    // حد بسيط لكل مستخدم يمنع إغراق المخزن بحزم متكررة
+    const nowMs = Date.now();
+    const window = syncImportWindow.get(user.id);
+    if (!window || nowMs > window.reset) {
+      syncImportWindow.set(user.id, { count: 1, reset: nowMs + 10 * 60 * 1000 });
+    } else if (++window.count > 30) {
+      return err('محاولات استيراد كثيرة — أعد المحاولة بعد 10 دقائق', 429);
+    }
+    if (!perms.modules.includes('hearings') && !perms.modules.includes('cases') && !perms.modules.includes('documents')) {
+      return err('لا تملك صلاحية هذا القسم', 403);
+    }
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    if (!env.FILES) return err('مخزن الملفات غير مربوط (FILES)', 500);
+
+    const raw = await request.text();
+    if (raw.length > 32 * 1024 * 1024) return err('حجم الحزمة يتجاوز الحد المسموح (32 ميجابايت)', 413);
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return err('بيانات الحزمة غير صالحة');
+    }
+    const pkg = body && body.package;
+    if (!pkg || pkg.kind !== 'whb-hearing-session' || !pkg.hearing) return err('حزمة الجلسة غير صالحة');
+
+    const packageId = String(pkg.id || '');
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(packageId)) return err('معرّف الحزمة غير صالح');
+    const caseNumber = String(pkg.hearing.case_number || '').trim().slice(0, 60);
+    if (!caseNumber) return err('الحزمة لا تحدد رقم القضية');
+    const decision = String(pkg.hearing.decision || '').trim().slice(0, 4000);
+    if (!decision) return err('الحزمة لا تحوي إجراء/قرار الجلسة');
+    // تواريخ منطقية فقط: صيغة ISO وسنة بين 2000 و2100، والقادم ليس قبل الجلسة
+    const isoDate = (v) => {
+      const s = String(v || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+      const year = Number(s.slice(0, 4));
+      if (year < 2000 || year > 2100) return null;
+      return Number.isNaN(new Date(`${s}T00:00:00Z`).getTime()) ? null : s;
+    };
+    const hearingDate = isoDate(pkg.hearing.date) || today();
+    const nextDate = isoDate(pkg.hearing.next_date);
+    if (pkg.hearing.date && !isoDate(pkg.hearing.date)) return err('تاريخ الجلسة في الحزمة غير صالح');
+    if (pkg.hearing.next_date && !nextDate) return err('تاريخ الجلسة القادمة في الحزمة غير صالح');
+    if (nextDate && nextDate < hearingDate) return err('تاريخ الجلسة القادمة يسبق تاريخ الجلسة');
+
+    const images = Array.isArray(pkg.images) ? pkg.images.slice(0, 15) : [];
+    const jpegs = [];
+    let totalBytes = 0;
+    for (const img of images) {
+      if (!img || typeof img.data !== 'string' || !img.data) continue;
+      if (String(img.mime || '').toLowerCase() !== 'image/jpeg') return err('صور الحزمة يجب أن تكون JPEG');
+      let bytes;
+      try {
+        bytes = unb64(img.data);
+      } catch {
+        return err('إحدى صور الحزمة غير صالحة');
+      }
+      if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return err('إحدى صور الحزمة ليست JPEG صالحة');
+      if (bytes.length > 6 * 1024 * 1024) return err('إحدى صور الحزمة أكبر من 6 ميجابايت');
+      const dims = jpegSize(bytes);
+      if (!dims) return err('أبعاد إحدى الصور غير صالحة');
+      if (dims.width > 20000 || dims.height > 20000) return err('أبعاد إحدى الصور أكبر من الحد المسموح');
+      totalBytes += bytes.length;
+      jpegs.push(bytes);
+    }
+    if (totalBytes > 25 * 1024 * 1024) return err('مجموع صور الحزمة يتجاوز 25 ميجابايت', 413);
+
+    const already = await env.DB.prepare(
+      'SELECT package_id, hearing_id, imported_at FROM sync_imports WHERE package_id = ?'
+    )
+      .bind(packageId)
+      .first();
+    if (already) {
+      return json(
+        { error: 'سبق استيراد هذه الحزمة', imported_at: already.imported_at, hearing_id: already.hearing_id },
+        409
+      );
+    }
+
+    const caseRow = await env.DB.prepare(
+      'SELECT id, client_id, case_number, subject, court, assigned_lawyer_id FROM cases WHERE case_number = ?'
+    )
+      .bind(caseNumber)
+      .first();
+    if (!caseRow) return err('القضية غير موجودة في هذا المكتب', 404);
+    if (isScopedStaff(user) && caseRow.assigned_lawyer_id !== user.id) {
+      return err('القضية خارج نطاق صلاحيتك', 403);
+    }
+
+    let hearing = null;
+    if (pkg.hearing.id) {
+      hearing = await env.DB.prepare('SELECT * FROM hearings WHERE id = ? AND case_id = ?')
+        .bind(String(pkg.hearing.id).slice(0, 64), caseRow.id)
+        .first();
+    }
+    if (!hearing) {
+      hearing = await env.DB.prepare(
+        'SELECT * FROM hearings WHERE case_id = ? AND substr(date, 1, 10) = ? ORDER BY created_at DESC LIMIT 1'
+      )
+        .bind(caseRow.id, hearingDate)
+        .first();
+    }
+    let hearingCreated = false;
+    if (!hearing) {
+      if (!perms.modules.includes('hearings')) return err('لا تملك صلاحية إنشاء جلسة', 403);
+      const newId = uuid();
+      await env.DB.prepare(
+        "INSERT INTO hearings (id, case_id, date, time, decision, status, created_at) VALUES (?,?,?,?,?,'منعقدة',?)"
+      )
+        .bind(
+          newId,
+          caseRow.id,
+          hearingDate,
+          String(pkg.hearing.time || '').slice(0, 20) || null,
+          decision,
+          nowIso()
+        )
+        .run();
+      hearing = await env.DB.prepare('SELECT * FROM hearings WHERE id = ?').bind(newId).first();
+      hearingCreated = true;
+    }
+    if (!hearing) return err('تعذر تحديد جلسة للحزمة', 500);
+
+    /* دمج صور المحاضر في PDF واحد وحفظه في مخزن المكتب المشفّر */
+    let pdfKey = null;
+    let pdfName = null;
+    let pdfSize = 0;
+    let pdfHash = null;
+    let pdf = null;
+    if (jpegs.length) {
+      pdf = buildPdfFromJpegs(jpegs, { title: `محضر جلسة ${caseRow.case_number}` });
+      if (!pdf) return err('تعذر تجهيز صور المحضر في ملف PDF');
+      if (pdf.length > 25 * 1024 * 1024) return err('المحضر الناتج يتجاوز 25 ميجابايت', 413);
+    }
+
+    /* حجز معرّف الحزمة قبل أي كتابة: نفس الحزمة لا تُستورد مرتين حتى مع تزامن الطلبات */
+    const claimed = await env.DB.prepare(
+      'INSERT OR IGNORE INTO sync_imports (package_id, hearing_id, case_id, imported_by, imported_at) VALUES (?,?,?,?,?)'
+    )
+      .bind(packageId, hearing.id, caseRow.id, user.id, nowIso())
+      .run();
+    if (!Number(claimed?.meta?.changes)) {
+      const existing = await env.DB.prepare('SELECT imported_at FROM sync_imports WHERE package_id = ?')
+        .bind(packageId)
+        .first();
+      return json({ error: 'سبق استيراد هذه الحزمة', imported_at: existing?.imported_at || null }, 409);
+    }
+
+    if (pdf) {
+      pdfKey = `minutes/${new Date().getFullYear()}/${uuid()}-whbsync.pdf`;
+      pdfName = `محضر-جلسة-${caseRow.case_number}-${hearingDate}.pdf`;
+      pdfSize = pdf.length;
+      const digest = await crypto.subtle.digest('SHA-256', pdf);
+      pdfHash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+      await env.FILES.put(pdfKey, pdf, {
+        httpMetadata: { contentType: 'application/pdf' },
+        customMetadata: { uploadedBy: user.id, hearingId: hearing.id, source: 'whbsync', packageId },
+      });
+    }
+
+    const beforeHearing = { ...hearing };
+    const sets = ['decision = ?', "status = CASE WHEN status = 'مجدولة' THEN 'منعقدة' ELSE status END"];
+    const params = [decision];
+    if (nextDate) {
+      sets.push('next_date = ?');
+      params.push(nextDate);
+    }
+    if (pdfKey) {
+      sets.push(
+        'minutes_key = ?',
+        'minutes_name = ?',
+        'minutes_mime = ?',
+        'minutes_size = ?',
+        'minutes_hash = ?',
+        'minutes_uploaded_at = ?'
+      );
+      params.push(pdfKey, pdfName, 'application/pdf', pdfSize, pdfHash, nowIso());
+    }
+    await env.DB.prepare(`UPDATE hearings SET ${sets.join(', ')} WHERE id = ?`).bind(...params, hearing.id).run();
+    const afterHearing = await env.DB.prepare('SELECT * FROM hearings WHERE id = ?').bind(hearing.id).first();
+
+    /* ربط المحضر بملف الموكل والقضية */
+    let documentId = null;
+    if (pdfKey) {
+      documentId = uuid();
+      await env.DB.prepare(
+        `INSERT INTO case_documents
+           (id, case_id, client_id, category, title, description, file_key, file_name, mime, size, file_hash, uploaded_by, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(
+          documentId,
+          caseRow.id,
+          caseRow.client_id,
+          'محضر',
+          `محضر جلسة ${hearingDate} — ${caseRow.case_number}`.slice(0, 200),
+          `مستورد من حزمة جلسة مشفّرة (.whbsync) — معرّف الحزمة ${packageId}`.slice(0, 500),
+          pdfKey,
+          pdfName,
+          'application/pdf',
+          pdfSize,
+          pdfHash,
+          user.id,
+          nowIso()
+        )
+        .run();
+    }
+
+    /* تحديث تاريخ الجلسة القادمة للقضية */
+    await syncNextHearing(env, caseRow.id);
+    if (nextDate && nextDate >= today()) {
+      const current = await env.DB.prepare('SELECT next_hearing FROM cases WHERE id = ?').bind(caseRow.id).first();
+      if (!current?.next_hearing || nextDate < String(current.next_hearing)) {
+        await env.DB.prepare('UPDATE cases SET next_hearing = ? WHERE id = ?').bind(nextDate, caseRow.id).run();
+      }
+    }
+
+    await env.DB.prepare('UPDATE sync_imports SET document_id = ?, pdf_key = ? WHERE package_id = ?')
+      .bind(documentId, pdfKey, packageId)
+      .run();
+
+    await auditChange(env, user, {
+      table: 'hearings',
+      recordId: hearing.id,
+      action: hearingCreated ? 'create' : 'update',
+      before: hearingCreated ? null : beforeHearing,
+      after: afterHearing,
+    });
+    if (documentId) {
+      const docRow = await env.DB.prepare('SELECT * FROM case_documents WHERE id = ?').bind(documentId).first();
+      await auditChange(env, user, {
+        table: 'case_documents',
+        recordId: documentId,
+        action: 'create',
+        before: null,
+        after: docRow,
+      });
+    }
+    await auditChange(env, user, {
+      table: 'sync_imports',
+      recordId: packageId,
+      action: 'create',
+      before: null,
+      after: { package_id: packageId, hearing_id: hearing.id, case_id: caseRow.id, pdf_key: pdfKey },
+    });
+
+    return json({
+      ok: true,
+      package_id: packageId,
+      hearing_id: hearing.id,
+      hearing_created: hearingCreated,
+      document_id: documentId,
+      pdf_key: pdfKey,
+      case_id: caseRow.id,
+      case_number: caseRow.case_number,
+      next_hearing: afterHearing?.next_date || nextDate || null,
+      images: jpegs.length,
+      imported_at: nowIso(),
+    });
+  }
+
   /* اعتماد/رفض مسودة المتدرب */
   if (seg[0] === 'api' && seg[1] === 'documents' && seg[2] && seg[3] === 'review' && method === 'POST') {
     if (user.role !== 'admin' && user.role !== 'lawyer') return err('الاعتماد للمحامي أو المدير فقط', 403);
@@ -986,19 +2562,34 @@ async function handleApi(request, env, url) {
     const body = await request.json().catch(() => ({}));
     const status = String(body.status || 'معتمد');
     if (!['معتمد', 'مرفوض', 'قيد المراجعة'].includes(status)) return err('حالة مراجعة غير صالحة');
-    const doc = await env.DB.prepare('SELECT id FROM case_documents WHERE id = ?').bind(seg[2]).first();
-    if (!doc) return err('المستند غير موجود', 404);
+    const reviewScope = isScopedStaff(user) ? ' AND c.assigned_lawyer_id = ?' : '';
+    const doc = await env.DB.prepare(
+      `SELECT d.* FROM case_documents d JOIN cases c ON c.id = d.case_id
+        WHERE d.id = ?${reviewScope}`
+    )
+      .bind(seg[2], ...(isScopedStaff(user) ? [user.id] : []))
+      .first();
+    if (!doc) return err('المستند غير موجود أو خارج نطاق صلاحيتك', 404);
     await env.DB.prepare(
       'UPDATE case_documents SET review_status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?'
     )
       .bind(status, body.note ? String(body.note).slice(0, 500) : null, user.id, nowIso(), seg[2])
       .run();
+    const reviewedDoc = await env.DB.prepare('SELECT * FROM case_documents WHERE id = ?').bind(seg[2]).first();
+    await auditChange(env, user, {
+      table: 'case_documents',
+      recordId: seg[2],
+      action: 'update',
+      before: doc,
+      after: reviewedDoc,
+    });
     return json({ ok: true, status });
   }
 
   /* ---- فحص تعارض المصالح ---- */
   if (path === '/api/conflicts' && method === 'GET') {
     if (!perms.modules.includes('cases')) return err('لا تملك صلاحية هذا القسم', 403);
+    if (!perms.canEdit) return err('فحص تعارض المصالح متاح للمحامي والمدير فقط', 403);
     const name = (url.searchParams.get('name') || '').trim();
     const clientId = url.searchParams.get('client_id') || '';
     let candidates = name ? [name] : [];
@@ -1023,11 +2614,14 @@ async function handleApi(request, env, url) {
   /* ---- المهل النظامية ومواعيد الطعون ---- */
   if (path === '/api/deadlines' && method === 'GET') {
     if (!perms.modules.includes('cases') && !perms.modules.includes('hearings')) return err('لا تملك صلاحية هذا القسم', 403);
+    const deadlineScope = isScopedStaff(user) ? ' WHERE c.assigned_lawyer_id = ?' : '';
     const rows = await env.DB.prepare(
       `SELECT d.*, c.case_number, c.subject, c.court, c.assigned_lawyer_id
-         FROM case_deadlines d LEFT JOIN cases c ON c.id = d.case_id
+         FROM case_deadlines d LEFT JOIN cases c ON c.id = d.case_id${deadlineScope}
         ORDER BY d.due_date ASC LIMIT 300`
-    ).all();
+    )
+      .bind(...(isScopedStaff(user) ? [user.id] : []))
+      .all();
     const items = (rows.results || []).map((r) => {
       const left = daysBetween(today(), r.due_date);
       return {
@@ -1041,6 +2635,7 @@ async function handleApi(request, env, url) {
 
   if (path === '/api/deadlines' && method === 'POST') {
     if (!perms.modules.includes('cases')) return err('لا تملك صلاحية هذا القسم', 403);
+    if (!perms.canEdit) return err('صلاحيتك للقراءة ورفع المسودات فقط', 403);
     if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
     const body = await request.json().catch(() => ({}));
     const caseId = String(body.case_id || '');
@@ -1049,8 +2644,11 @@ async function handleApi(request, env, url) {
     const days = Math.max(1, Math.min(Number(body.days) || 15, 3650));
     if (!caseId) return err('اختر القضية');
     if (!kind) return err('اختر نوع الطعن أو المهلة');
-    const c = await env.DB.prepare('SELECT id FROM cases WHERE id = ?').bind(caseId).first();
-    if (!c) return err('القضية غير موجودة', 404);
+    const own = isScopedStaff(user) ? ' AND assigned_lawyer_id = ?' : '';
+    const c = await env.DB.prepare(`SELECT id FROM cases WHERE id = ?${own}`)
+      .bind(caseId, ...(isScopedStaff(user) ? [user.id] : []))
+      .first();
+    if (!c) return err('القضية غير موجودة أو خارج نطاق صلاحيتك', 404);
     const id = uuid();
     const due = addDays(startDate, days);
     await env.DB.prepare(
@@ -1088,8 +2686,15 @@ async function handleApi(request, env, url) {
     if (!perms.modules.includes('cases')) return err('لا تملك صلاحية هذا القسم', 403);
     if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
     const id = seg[2];
+    if (method === 'PATCH' && !perms.canEdit) return err('صلاحيتك للقراءة ورفع المسودات فقط', 403);
     const row = await env.DB.prepare('SELECT * FROM case_deadlines WHERE id = ?').bind(id).first();
     if (!row) return err('غير موجود', 404);
+    if (isScopedStaff(user)) {
+      const ownCase = await env.DB.prepare('SELECT id FROM cases WHERE id = ? AND assigned_lawyer_id = ?')
+        .bind(row.case_id, user.id)
+        .first();
+      if (!ownCase) return err('المهلة خارج نطاق صلاحيتك', 404);
+    }
     if (method === 'DELETE') {
       if (!perms.canDelete) return err('لا تملك صلاحية الحذف', 403);
       await env.DB.prepare('DELETE FROM case_deadlines WHERE id = ?').bind(id).run();
@@ -1121,20 +2726,20 @@ async function handleApi(request, env, url) {
 
   /* ---- أسعار الصرف وحسابات الأمانات ---- */
   if (path === '/api/finance/rates' && method === 'GET') {
+    if (!canViewFinance(user)) return err('البيانات المالية للمدير والمحاسب فقط', 403);
     return json({ rates: await readRates(env), default: true });
   }
 
   if (path === '/api/finance/rates' && method === 'PUT') {
-    if (!perms.modules.includes('finance')) return err('لا تملك صلاحية المحاسبة', 403);
+    if (!canViewFinance(user) || !perms.modules.includes('finance')) return err('البيانات المالية للمدير والمحاسب فقط', 403);
     if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
     const body = await request.json().catch(() => ({}));
     const provided = body.rates && typeof body.rates === 'object' ? body.rates : body;
-    const known = ['YER', 'USD', 'SAR', 'LYD'];
-    for (const code of known) {
+    for (const code of CURRENCY_CODES) {
       if (!(code in provided)) continue;
       const rate = Number(provided[code]);
-      if (!Number.isFinite(rate) || rate <= 0) return err(`سعر صرف غير صالح للعملة ${code}`);
-      const name = (DEFAULT_CURRENCY_RATES.find((r) => r[0] === code) || [code, code])[1];
+      if (!Number.isFinite(rate) || rate <= 0 || rate > 1e9) return err(`سعر صرف غير صالح للعملة ${code}`);
+      const name = CURRENCY_NAMES[code] || code;
       await env.DB.prepare(
         `INSERT INTO currency_rates (code, name, rate_to_yer, updated_at) VALUES (?,?,?,?)
          ON CONFLICT(code) DO UPDATE SET rate_to_yer = excluded.rate_to_yer, updated_at = excluded.updated_at`
@@ -1146,9 +2751,12 @@ async function handleApi(request, env, url) {
   }
 
   if (path === '/api/finance/summary' && method === 'GET') {
-    if (!perms.modules.includes('finance')) return err('لا تملك صلاحية المحاسبة', 403);
+    if (!canViewFinance(user) || !perms.modules.includes('finance')) {
+      return err('البيانات المالية للمدير والمحاسب فقط', 403);
+    }
     const rates = await readRates(env);
-    const rateOf = (code) => (rates[code]?.rate || (String(code) === 'YER' ? 1 : 1));
+    // لا تحويل صامت 1:1: العملة غير المعروفة تُترك بلا مقابل باليمني
+    const rateOf = (code) => (String(code) === 'YER' ? 1 : Number.isFinite(rates[code]?.rate) ? rates[code].rate : null);
     const monthStart = today().slice(0, 8) + '01';
 
     const officeRows = await env.DB.prepare(
@@ -1172,10 +2780,13 @@ async function handleApi(request, env, url) {
     for (const b of Object.values(officeByCurrency)) {
       const rate = rateOf(b.currency);
       b.net = b.income - b.expense;
-      b.net_yer = b.net * rate;
       b.rate = rate;
-      officeIncomeYer += b.income * rate;
-      officeExpenseYer += b.expense * rate;
+      b.net_yer = rate === null ? null : b.net * rate;
+      b.unconverted = rate === null;
+      if (rate !== null) {
+        officeIncomeYer += b.income * rate;
+        officeExpenseYer += b.expense * rate;
+      }
     }
 
     const trustRows = await env.DB.prepare(
@@ -1202,11 +2813,15 @@ async function handleApi(request, env, url) {
     let trustTotalYer = 0;
     for (const b of Object.values(trustByCurrency)) {
       b.rate = rateOf(b.currency);
-      b.balance_yer = b.balance * b.rate;
-      trustTotalYer += b.balance_yer;
+      b.balance_yer = b.rate === null ? null : b.balance * b.rate;
+      b.unconverted = b.rate === null;
+      if (b.rate !== null) trustTotalYer += b.balance_yer;
     }
     const clients = Object.values(perClient)
-      .map((c) => ({ ...c, rate: rateOf(c.currency), balance_yer: c.balance * rateOf(c.currency) }))
+      .map((c) => {
+        const rate = rateOf(c.currency);
+        return { ...c, rate, balance_yer: rate === null ? null : c.balance * rate, unconverted: rate === null };
+      })
       .sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
 
     return json({
@@ -1237,15 +2852,24 @@ async function handleApi(request, env, url) {
     )
       .bind(...scoped.params)
       .first();
-    const clients = await env.DB.prepare('SELECT COUNT(*) AS total FROM clients').first();
+    const clientScope = scopeFor('clients', user);
+    const clients = await env.DB.prepare(`SELECT COUNT(*) AS total FROM clients WHERE 1=1${clientScope.sql}`)
+      .bind(...clientScope.params)
+      .first();
+    const dashScope = isScopedStaff(user) ? ' AND c.assigned_lawyer_id = ?' : '';
     const hearings = await env.DB.prepare(
       `SELECT h.id, h.date, h.time, h.status, h.decision,
               c.subject AS case_subject, c.case_number, c.court
          FROM hearings h LEFT JOIN cases c ON c.id = h.case_id
-        WHERE h.date >= date('now') ORDER BY h.date ASC LIMIT 8`
-    ).all();
+        WHERE h.date >= date('now')${dashScope} ORDER BY h.date ASC LIMIT 8`
+    )
+      .bind(...(isScopedStaff(user) ? [user.id] : []))
+      .all();
+    const showFinance = canViewFinance(user);
+    let finance = null;
+    if (showFinance) {
     const rates = await readRates(env);
-    const rateOf = (code) => (String(code) === 'YER' ? 1 : rates[code]?.rate || 1);
+    const rateOf = (code) => (String(code) === 'YER' ? 1 : Number.isFinite(rates[code]?.rate) ? rates[code].rate : null);
     const financeRows = await env.DB.prepare(
       `SELECT direction, currency, COALESCE(SUM(amount), 0) AS total
          FROM finance_transactions WHERE txn_date >= date('now','start of month')
@@ -1257,14 +2881,20 @@ async function handleApi(request, env, url) {
     for (const r of financeRows.results || []) {
       const code = r.currency || 'YER';
       const rate = rateOf(code);
-      const bucket = (byCurrency[code] = byCurrency[code] || { currency: code, rate, income: 0, expense: 0 });
+      const bucket = (byCurrency[code] = byCurrency[code] || {
+        currency: code,
+        rate,
+        income: 0,
+        expense: 0,
+        unconverted: rate === null,
+      });
       const total = Number(r.total) || 0;
       if (r.direction === 'قبض') {
         bucket.income += total;
-        incomeYer += total * rate;
+        if (rate !== null) incomeYer += total * rate;
       } else {
         bucket.expense += total;
-        expenseYer += total * rate;
+        if (rate !== null) expenseYer += total * rate;
       }
     }
     const trustTotals = await env.DB.prepare(
@@ -1275,11 +2905,26 @@ async function handleApi(request, env, url) {
     let trustYer = 0;
     for (const r of trustTotals.results || []) {
       const amount = (Number(r.total) || 0) * (r.direction === 'صرف' ? -1 : 1);
-      trustYer += amount * rateOf(r.currency);
+      const rate = rateOf(r.currency);
+      if (rate !== null) trustYer += amount * rate;
     }
+    finance = {
+      income: incomeYer,
+      expense: expenseYer,
+      income_yer: incomeYer,
+      expense_yer: expenseYer,
+      base_currency: 'YER',
+      by_currency: Object.values(byCurrency),
+      trust_yer: trustYer,
+      rates: Object.values(rates),
+    };
+    }
+    const dashTaskScope = isScopedStaff(user) ? ' AND (assignee = ? OR assignee IS NULL)' : '';
     const tasks = await env.DB.prepare(
-      `SELECT id, title, due, priority, done FROM tasks WHERE done = 0 ORDER BY (due IS NULL), due ASC LIMIT 8`
-    ).all();
+      `SELECT id, title, due, priority, done FROM tasks WHERE done = 0${dashTaskScope} ORDER BY (due IS NULL), due ASC LIMIT 8`
+    )
+      .bind(...(isScopedStaff(user) ? [user.id] : []))
+      .all();
     const estates = await env.DB.prepare(
       `SELECT COUNT(*) AS total FROM estate_cases WHERE status != 'منتهي'`
     ).first();
@@ -1288,16 +2933,7 @@ async function handleApi(request, env, url) {
       cases: { total: cases?.total || 0, active: cases?.active || 0 },
       clients: clients?.total || 0,
       hearings: hearings.results || [],
-      finance: {
-        income: incomeYer,
-        expense: expenseYer,
-        income_yer: incomeYer,
-        expense_yer: expenseYer,
-        base_currency: 'YER',
-        by_currency: Object.values(byCurrency),
-        trust_yer: trustYer,
-        rates: Object.values(rates),
-      },
+      ...(finance ? { finance } : {}),
       tasks: tasks.results || [],
       estates: estates?.total || 0,
     });
@@ -1326,6 +2962,15 @@ async function handleApi(request, env, url) {
     const key = decodeURIComponent(seg.slice(2).join('/'));
     const obj = await env.FILES.get(key);
     if (!obj) return err('الملف غير موجود', 404);
+    // كل ملف مرتبط بقضية/موكل: التحقق من صلاحية الوصول لتلك القضية تحديدًا.
+    // الملف غير المرتبط بعد يراه رافعه فقط (أو مدير المكتب).
+    const uploader = obj.customMetadata?.uploadedBy || '';
+    const link = await fileLink(env, key);
+    if (link) {
+      if (!(await canReadFile(env, user, key))) return err('لا تملك صلاحية عرض هذا الملف', 403);
+    } else if (uploader !== user.id && user.role !== 'admin') {
+      return err('لا تملك صلاحية عرض هذا الملف', 403);
+    }
     const headers = new Headers();
     obj.writeHttpMetadata(headers);
     headers.set('ETag', obj.httpEtag);
@@ -1346,12 +2991,17 @@ async function handleApi(request, env, url) {
       kind === 'cases'
         ? await env.DB.prepare(
             `SELECT c.id, c.case_number, c.court, c.opponent_name, c.client_id, cl.name AS client_name
-               FROM cases c LEFT JOIN clients cl ON cl.id = c.client_id WHERE c.id = ?`
+               FROM cases c LEFT JOIN clients cl ON cl.id = c.client_id
+              WHERE c.id = ?${isScopedStaff(user) ? ' AND c.assigned_lawyer_id = ?' : ''}`
           )
-            .bind(ownerId)
+            .bind(ownerId, ...(isScopedStaff(user) ? [user.id] : []))
             .first()
-        : await env.DB.prepare('SELECT id, name, code FROM clients WHERE id = ?').bind(ownerId).first();
-    if (!owner) return err(kind === 'cases' ? 'القضية غير موجودة' : 'الموكل غير موجود', 404);
+        : await env.DB.prepare(
+            `SELECT id, name, code FROM clients WHERE id = ?${scopeFor('clients', user).sql}`
+          )
+            .bind(ownerId, ...scopeFor('clients', user).params)
+            .first();
+    if (!owner) return err(kind === 'cases' ? 'القضية غير موجودة أو خارج نطاق صلاحيتك' : 'الموكل غير موجود أو خارج نطاق صلاحيتك', 404);
 
     if (method === 'GET') {
       const table = kind === 'cases' ? 'case_documents' : 'client_documents';
@@ -1382,6 +3032,14 @@ async function handleApi(request, env, url) {
         const key = typeof f?.key === 'string' ? f.key : '';
         // لا تُقبل إلا مفاتيح رفعها النظام نفسه إلى مخزن الملفات
         if (!key.startsWith('uploads/')) continue;
+        // التحقق من وجود الملف ومن أنه رفعه المستخدم الحالي ومن عدم ربطه بسجل آخر
+        const uploadProblem = await fileUploadProblem(env, user, key);
+        if (uploadProblem) return err(uploadProblem, 403);
+        const linkProblem = await fileLinkConflict(env, key, {
+          caseId: kind === 'cases' ? owner.id : null,
+          clientId: kind === 'cases' ? owner.client_id : owner.id,
+        });
+        if (linkProblem) return err(linkProblem, 409);
         const name = String(f.name || 'مستند').slice(0, 160);
         const mime = String(f.mime || 'application/octet-stream').slice(0, 120);
         const size = Number(f.size) || 0;
@@ -1455,6 +3113,28 @@ async function handleApi(request, env, url) {
             .run();
         }
 
+        if (kind === 'cases') {
+          await auditChange(env, user, {
+            table: 'case_documents',
+            recordId: id,
+            action: 'create',
+            before: null,
+            after: {
+              id,
+              case_id: owner.id,
+              client_id: owner.client_id,
+              category,
+              title,
+              file_key: key,
+              file_name: name,
+              mime,
+              size,
+              uploaded_by: user.id,
+              review_status: user.role === 'trainee' ? 'قيد المراجعة' : 'معتمد',
+              created_at: createdAt,
+            },
+          });
+        }
         saved.push({ id, title, category, file_key: key, file_name: name, mime, size, created_at: createdAt });
       }
 
@@ -1481,11 +3161,434 @@ async function handleApi(request, env, url) {
     return json({ tables: tables.results || [], counts });
   }
 
+  /* ---- النسخ الاحتياطي الكامل (تدفّق NDJSON) واستعادة على أجزاء ---- */
+  if (path === '/api/admin/backup' && method === 'GET') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    return new Response(streamFromLines(backupLines(env)), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Content-Disposition': `attachment; filename="whb-backup-${today()}.ndjson"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  /* تنزيل نسخة أمان محفوظة في R2 (بعد استعادة أو قبلها) */
+  if (path === '/api/admin/backup/stored' && method === 'GET') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!env.FILES) return err('مخزن الملفات غير مربوط (FILES)', 500);
+    const key = String(url.searchParams.get('key') || '');
+    if (!key.startsWith(`${SAFETY_PREFIX}/`) || !/^backups\/safety\/[A-Za-z0-9._-]+$/.test(key)) {
+      return err('مفتاح نسخة غير مسموح', 403);
+    }
+    const obj = await env.FILES.get(key);
+    if (!obj) return err('النسخة غير موجودة', 404);
+    return new Response(obj.body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${key.split('/').pop()}"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (path === '/api/admin/restore/begin' && method === 'POST') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    if (!env.FILES) return err('مخزن الملفات غير مربوط (FILES)', 500);
+    if (restoreInProgress) return err('هناك عملية استعادة قيد التنفيذ', 409);
+    const sessionId = uuid();
+    await writeRestoreJournal(env, { state: 'uploading', session_id: sessionId, user_id: user.id });
+    return json({ ok: true, session_id: sessionId, part_limit: RESTORE_PART_LIMIT }, 201);
+  }
+
+  if (path === '/api/admin/restore/part' && method === 'PUT') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    if (!env.FILES) return err('مخزن الملفات غير مربوط (FILES)', 500);
+    const sessionId = String(url.searchParams.get('session') || '');
+    const index = Number(url.searchParams.get('index'));
+    if (!validRestoreSession(sessionId)) return err('جلسة استعادة غير صالحة');
+    if (!Number.isInteger(index) || index < 0 || index > 999) return err('رقم الجزء غير صالح');
+    if (!request.body) return err('لا توجد بيانات في الجزء');
+    const declared = Number(request.headers.get('Content-Length') || 0);
+    if (declared > RESTORE_PART_LIMIT) return err('حجم الجزء يتجاوز الحد المسموح (12 ميجابايت)', 413);
+    const key = restorePartKey(sessionId, index);
+    await env.FILES.put(key, request.body, {
+      httpMetadata: { contentType: 'application/x-ndjson' },
+      customMetadata: { kind: 'restore-part', sessionId, uploadedBy: user.id },
+    });
+    const stored = await env.FILES.head(key).catch(() => null);
+    if (!stored || Number(stored.size) > RESTORE_PART_LIMIT) {
+      await env.FILES.delete(key).catch(() => {});
+      return err('حجم الجزء يتجاوز الحد المسموح (12 ميجابايت)', 413);
+    }
+    return json({ ok: true, index });
+  }
+
+  if (path === '/api/admin/restore/cancel' && method === 'POST') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    if (!env.FILES) return err('مخزن الملفات غير مربوط (FILES)', 500);
+    const body = await request.json().catch(() => ({}));
+    const sessionId = String(body.session_id || '');
+    const parts = Number(body.parts);
+    if (!validRestoreSession(sessionId)) return err('جلسة استعادة غير صالحة');
+    const count = Number.isInteger(parts) && parts > 0 && parts <= 999 ? parts : 0;
+    for (let i = 0; i < count; i++) await env.FILES.delete(restorePartKey(sessionId, i)).catch(() => {});
+    await writeRestoreJournal(env, { state: 'cancelled', session_id: sessionId, user_id: user.id });
+    return json({ ok: true });
+  }
+
+  if (path === '/api/admin/restore/commit' && method === 'POST') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    if (!env.FILES) return err('مخزن الملفات غير مربوط (FILES)', 500);
+    if (restoreInProgress) return err('هناك عملية استعادة قيد التنفيذ', 409);
+
+    const body = await request.json().catch(() => ({}));
+    const sessionId = String(body.session_id || '');
+    const parts = Number(body.parts);
+    if (!validRestoreSession(sessionId)) return err('جلسة استعادة غير صالحة');
+    if (!Number.isInteger(parts) || parts < 1 || parts > 999) return err('عدد الأجزاء غير صالح');
+
+    const keys = Array.from({ length: parts }, (_, i) => restorePartKey(sessionId, i));
+    const cleanup = async () => {
+      for (const key of keys) await env.FILES.delete(key).catch(() => {});
+    };
+
+    restoreInProgress = true;
+    try {
+      let total = 0;
+      for (const key of keys) {
+        const head = await env.FILES.head(key).catch(() => null);
+        if (!head) {
+          await cleanup();
+          return err('جزء من النسخة مفقود — أعد رفع الملف من البداية');
+        }
+        total += Number(head.size) || 0;
+        if (total > RESTORE_TOTAL_LIMIT) {
+          await cleanup();
+          return err('حجم النسخة يتجاوز الحد المسموح (250 ميجابايت)', 413);
+        }
+      }
+
+      // 1) تحقق كامل قبل أي تعديل
+      const checked = await validateBackupLines(env, readLinesFromParts(env, keys));
+      if (!checked.ok) {
+        await cleanup();
+        return err(checked.error, checked.status || 400);
+      }
+
+      // 2) نسخة أمان إلزامية إلى R2 قبل المساس بأي صف (تدفّق بلا تجميع في الذاكرة)
+      let safetyKey;
+      try {
+        safetyKey = await writeSafetyBackup(env);
+        await pruneSafetyBackups(env, 2);
+      } catch (e) {
+        await cleanup();
+        return err('تعذّر إنشاء نسخة الأمان قبل الاستعادة — أُلغيت العملية دون تغيير البيانات', 500);
+      }
+
+      await writeRestoreJournal(env, {
+        state: 'applying',
+        safety_key: safetyKey,
+        user_id: user.id,
+        rows: checked.rows,
+        session_id: sessionId,
+      });
+
+      // 3) التطبيق بترتيب يحترم المفاتيح الأجنبية، مع تراجع تلقائي عند الفشل
+      try {
+        const applied = await applyBackupLines(env, readLinesFromParts(env, keys), user.id);
+        await writeRestoreJournal(env, {
+          state: 'done',
+          safety_key: safetyKey,
+          user_id: user.id,
+          rows: checked.rows,
+          tables: applied.tables,
+        });
+        await cleanup();
+        if (applied.currentUserRestored) {
+          const token = await createSession(request, env, user.id);
+          return json(
+            { ok: true, restored: true, rows: checked.rows, safety_key: safetyKey },
+            200,
+            { 'Set-Cookie': cookieHeader(request, token, SESSION_DAYS * 86400) }
+          );
+        }
+        return json(
+          { ok: true, restored: true, reauth_required: true, rows: checked.rows, safety_key: safetyKey },
+          200,
+          { 'Set-Cookie': cookieHeader(request, '', 0) }
+        );
+      } catch (applyError) {
+        const detail = String(applyError?.message || applyError).slice(0, 300);
+        try {
+          const safety = await env.FILES.get(safetyKey);
+          if (!safety) throw new Error('نسخة الأمان غير قابلة للقراءة');
+          await applyBackupLines(env, readLines(safety.body), user.id);
+          await writeRestoreJournal(env, {
+            state: 'rolled_back',
+            safety_key: safetyKey,
+            user_id: user.id,
+            error: detail,
+          });
+          await cleanup();
+          const token = await createSession(request, env, user.id);
+          return json(
+            {
+              error: 'فشلت الاستعادة وتم التراجع تلقائيًا إلى نسخة الأمان قبل الاستعادة',
+              safety_key: safetyKey,
+              details: detail,
+            },
+            500,
+            { 'Set-Cookie': cookieHeader(request, token, SESSION_DAYS * 86400) }
+          );
+        } catch (rollbackError) {
+          await writeRestoreJournal(env, {
+            state: 'failed',
+            safety_key: safetyKey,
+            user_id: user.id,
+            error: detail,
+            rollback_error: String(rollbackError?.message || rollbackError).slice(0, 300),
+          });
+          await cleanup();
+          return json(
+            {
+              error: 'فشلت الاستعادة وتعذّر التراجع التلقائي — استخدم نسخة الأمان للاستعادة اليدوية',
+              safety_key: safetyKey,
+              details: detail,
+            },
+            500,
+            { 'Set-Cookie': cookieHeader(request, '', 0) }
+          );
+        }
+      }
+    } finally {
+      restoreInProgress = false;
+    }
+  }
+
+  /* ---- حقيبة الجلسة — عرض وتعديل الالتزامات والتعليمات ---- */
+  if (path === '/api/hearing-bags' && method === 'GET') {
+    if (!perms.modules.includes('hearings')) return err('لا تملك صلاحية هذا القسم', 403);
+    const daysParam = Number(url.searchParams.get('days'));
+    const days = Number.isFinite(daysParam) && daysParam > 0 ? Math.min(daysParam, 180) : 30;
+    const items = await hearingBagItems(env, user, { days });
+    return json({
+      items,
+      days,
+      today: today(),
+      is_admin: user.role === 'admin',
+      can_remind: user.role === 'admin' || user.role === 'clerk',
+    });
+  }
+
+  if (seg[1] === 'hearing-bags' && seg[2] && method === 'PATCH') {
+    if (!perms.modules.includes('hearings')) return err('لا تملك صلاحية هذا القسم', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const hearingId = seg[2];
+    const body = await request.json().catch(() => ({}));
+    const existing = await env.DB.prepare(
+      'SELECT h.*, c.assigned_lawyer_id FROM hearings h JOIN cases c ON c.id = h.case_id WHERE h.id = ?'
+    )
+      .bind(hearingId)
+      .first();
+    if (!existing) return err('الجلسة غير موجودة', 404);
+    const isAdmin = user.role === 'admin';
+    const isAssigned = existing.assigned_lawyer_id === user.id;
+    if (!isAdmin && !isAssigned) return err('لا تملك صلاحية تعديل حقيبة هذه الجلسة', 403);
+    const sets = [];
+    const params = [];
+    for (const key of BAG_FIELDS) {
+      if (!(key in body)) continue;
+      if (key === 'manager_instructions' && !isAdmin) {
+        return err('تعليمات مدير المكتب يعدّلها المدير فقط', 403);
+      }
+      sets.push(`"${key}" = ?`);
+      params.push(String(body[key] ?? '').slice(0, 4000));
+    }
+    if (!sets.length) return err('لا يوجد ما يُحدَّث');
+    await env.DB.prepare(`UPDATE hearings SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...params, hearingId)
+      .run();
+    const after = await env.DB.prepare('SELECT * FROM hearings WHERE id = ?').bind(hearingId).first();
+    await auditChange(env, user, {
+      table: 'hearings',
+      recordId: hearingId,
+      action: 'update',
+      before: existing,
+      after,
+    });
+    return json({ ok: true, item: after });
+  }
+
+  /* ---- تذكير الموكل (واتساب/بوابة SMS) — للسكرتير والمدير ---- */
+  if (seg[1] === 'hearings' && seg[2] && seg[3] === 'client-reminder' && method === 'POST') {
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const body = await request.json().catch(() => ({}));
+    const channel = body.channel === 'sms' ? 'sms' : 'whatsapp';
+    const hearing = await env.DB.prepare(
+      `SELECT h.id, h.case_id, h.date, h.time, h.decision, h.office_commitments, h.opponent_commitments,
+              c.case_number, c.subject, c.court, c.assigned_lawyer_id,
+              cl.name AS client_name, cl.phone AS client_phone, cl.whatsapp AS client_whatsapp
+         FROM hearings h
+         JOIN cases c ON c.id = h.case_id
+         LEFT JOIN clients cl ON cl.id = c.client_id
+        WHERE h.id = ?`
+    )
+      .bind(seg[2])
+      .first();
+    if (!hearing) return err('الجلسة غير موجودة', 404);
+    const canRemind =
+      user.role === 'admin' || user.role === 'clerk' || hearing.assigned_lawyer_id === user.id;
+    if (!canRemind) {
+      return err('تذكير الموكل متاح لمدير المكتب والسكرتير والمحامي المكلف فقط', 403);
+    }
+    const phone = String(hearing.client_whatsapp || hearing.client_phone || '').replace(/[^\d]/g, '');
+    if (phone.length < 8) {
+      return err('رقم هاتف الموكل غير صالح أو غير مسجّل — حدّث رقمه في ملف الموكل أولًا', 400);
+    }
+    const cfg = await readReminderConfig(env);
+    const office = (await readOfficeSettings(env)).office_name;
+    const message = renderReminderTemplate(cfg.template, {
+      client: hearing.client_name || 'الموكل',
+      case_number: hearing.case_number,
+      court: hearing.court || '',
+      date: String(hearing.date || '').slice(0, 10),
+      time: hearing.time || '',
+      office,
+      commitments: hearing.office_commitments || '',
+    });
+    const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+    let status = 'opened';
+    let error = null;
+    if (channel === 'sms') {
+      if (!cfg.sms_url) {
+        return err('بوابة SMS غير مضبوطة — أضف رابط Webhook في الإعدادات ← التنبيهات المسبقة', 409);
+      }
+      const sent = await postReminderWebhook(cfg, {
+        to: phone,
+        message,
+        client: hearing.client_name || '',
+        case_number: hearing.case_number,
+        hearing_date: String(hearing.date || '').slice(0, 10),
+        hearing_time: hearing.time || '',
+      });
+      status = sent.ok ? 'sent' : 'failed';
+      error = sent.error;
+      await insertReminder(env, {
+        hearing_id: hearing.id,
+        case_id: hearing.case_id,
+        user_id: user.id,
+        recipient: 'client',
+        channel: 'sms',
+        target: phone,
+        title: 'تذكير الموكل عبر SMS',
+        body: message,
+        status,
+        error,
+        days_before: Math.max(0, daysBetween(today(), String(hearing.date).slice(0, 10)) ?? 0),
+        sent_at: nowIso(),
+      });
+    } else {
+      await insertReminder(env, {
+        hearing_id: hearing.id,
+        case_id: hearing.case_id,
+        user_id: user.id,
+        recipient: 'client',
+        channel: 'whatsapp',
+        target: phone,
+        title: 'تذكير الموكل عبر واتساب',
+        body: message,
+        status,
+        days_before: Math.max(0, daysBetween(today(), String(hearing.date).slice(0, 10)) ?? 0),
+        sent_at: nowIso(),
+      });
+    }
+    await auditChange(env, user, {
+      table: 'cases',
+      recordId: hearing.case_id,
+      action: channel === 'sms' ? 'sms_reminder' : 'whatsapp_reminder',
+      before: null,
+      after: {
+        hearing_id: hearing.id,
+        channel,
+        phone,
+        status,
+        message: message.slice(0, 1000),
+      },
+    });
+    if (channel === 'sms' && status !== 'sent') {
+      return err(`تعذّر إرسال الرسالة عبر بوابة SMS: ${error || 'خطأ غير معروف'}`, 502);
+    }
+    return json({
+      ok: true,
+      channel,
+      phone,
+      message,
+      url: channel === 'whatsapp' ? waUrl : null,
+      logged: true,
+    });
+  }
+
+  /* ---- صندوق تنبيهات الجلسات ---- */
+  if (path === '/api/hearing-reminders' && method === 'GET') {
+    const isAdmin = user.role === 'admin';
+    const rows = await env.DB.prepare(
+      `SELECT r.id, r.hearing_id, r.case_id, r.recipient, r.channel, r.title, r.body, r.status, r.error,
+              r.days_before, r.created_at, r.sent_at, r.read_at,
+              h.date AS hearing_date, h.time AS hearing_time,
+              c.case_number, c.subject, c.court
+         FROM hearing_reminders r
+         LEFT JOIN hearings h ON h.id = r.hearing_id
+         LEFT JOIN cases c ON c.id = r.case_id
+        WHERE r.channel = 'inapp' AND (r.user_id = ?${isAdmin ? " OR r.recipient = 'manager'" : ''})
+        ORDER BY r.created_at DESC LIMIT 100`
+    )
+      .bind(user.id)
+      .all();
+    const items = rows.results || [];
+    return json({ items, unread: items.filter((i) => !i.read_at).length });
+  }
+
+  if (path === '/api/hearing-reminders/run' && method === 'POST') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const result = await runHearingReminders(env);
+    return json({ ok: true, ...result });
+  }
+
+  if (seg[1] === 'hearing-reminders' && seg[2] && seg[3] === 'read' && method === 'POST') {
+    const row = await env.DB.prepare('SELECT id, user_id, recipient FROM hearing_reminders WHERE id = ?')
+      .bind(seg[2])
+      .first();
+    if (!row) return err('غير موجود', 404);
+    if (user.role !== 'admin' && row.user_id !== user.id) return err('غير مصرح', 403);
+    await env.DB.prepare('UPDATE hearing_reminders SET read_at = ? WHERE id = ? AND read_at IS NULL')
+      .bind(nowIso(), seg[2])
+      .run();
+    return json({ ok: true });
+  }
+
   /* ---- الموارد العامة (CRUD) ---- */
   const moduleKey = seg[1];
   if (moduleKey && MODULES[moduleKey] && moduleKey !== 'staff') {
     const def = MODULES[moduleKey];
     if (!perms.canWrite(def.perm)) return err('لا تملك صلاحية الوصول إلى هذا القسم', 403);
+
+    // المتدرب: قراءة ورفع مسودات فقط — لا تعديل نهائي، والحذف يبقى بصلاحيته المستقلة
+    if (method !== 'GET' && !perms.canEdit) {
+      const draftUpload = moduleKey === 'documents' && method === 'POST';
+      const taskDone = moduleKey === 'tasks' && method === 'PATCH';
+      const grantedDelete = method === 'DELETE' && perms.canDelete;
+      if (!draftUpload && !taskDone && !grantedDelete) {
+        return err('صلاحيتك للقراءة ورفع المسودات فقط — لا تعديل نهائي ولا حذف', 403);
+      }
+    }
 
     const table = def.table;
     const cols = await tableColumns(env, table);
@@ -1495,22 +3598,82 @@ async function handleApi(request, env, url) {
 
     if (method === 'GET' && !id) {
       const search = (url.searchParams.get('q') || '').trim();
-      const limit = Math.min(Number(url.searchParams.get('limit') || 500), 500);
+      // صفحة/حد صارم: 1..100 — الافتراضي 50 عند غياب الحد أو قيمته غير الصالحة
+      // (Number(null) = 0 كان يجعل الحد 1 عند عدم تمرير limit)
+      const limitParam = url.searchParams.get('limit');
+      const parsedLimit = Number(limitParam);
+      const limit =
+        limitParam === null || limitParam.trim() === '' || !Number.isFinite(parsedLimit)
+          ? 50
+          : Math.min(Math.max(Math.trunc(parsedLimit) || 1, 1), 100);
+      const rawPage = Number(url.searchParams.get('page'));
+      const page = Number.isFinite(rawPage) ? Math.max(Math.trunc(rawPage) || 1, 1) : 1;
+      const offset = (page - 1) * limit;
       const searchCols = (def.search || []).filter((c) => cols.includes(c));
-      const clauses = [];
-      const params = [];
-      if (search && searchCols.length) {
-        clauses.push('(' + searchCols.map((c) => `"${c}" LIKE ?`).join(' OR ') + ')');
-        for (const _ of searchCols) params.push(`%${search}%`);
+
+      const buildWhere = (useFts) => {
+        const clauses = [];
+        const params = [];
+        if (search && searchCols.length) {
+          if (useFts) {
+            const match = search
+              .split(/\s+/)
+              .filter(Boolean)
+              .slice(0, 12)
+              .map((t) => `"${t.replace(/"/g, '""')}"`)
+              .join(' ');
+            clauses.push('rowid IN (SELECT rowid FROM legal_sources_fts WHERE legal_sources_fts MATCH ?)');
+            params.push(match);
+          } else {
+            clauses.push('(' + searchCols.map((c) => `"${c}" LIKE ?`).join(' OR ') + ')');
+            for (const _ of searchCols) params.push(`%${search}%`);
+          }
+        }
+        const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : ' WHERE 1=1';
+        return { where: `${where}${scoped.sql}`, params: [...params, ...scoped.params] };
+      };
+
+      let filter = buildWhere(false);
+      let libraryTotal = null;
+      if (search && moduleKey === 'library' && libraryFtsReady) {
+        // نجرب FTS5 أولًا؛ أي خطأ في استعلام البحث يعود إلى LIKE بدل تعطيل المكتبة
+        const ftsFilter = buildWhere(true);
+        try {
+          const probe = await env.DB.prepare(
+            `SELECT COUNT(*) AS total FROM "${table}"${ftsFilter.where}`
+          )
+            .bind(...ftsFilter.params)
+            .first();
+          filter = ftsFilter;
+          libraryTotal = Number(probe?.total) || 0;
+        } catch {
+          libraryFtsReady = false;
+        }
       }
-      const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : ' WHERE 1=1';
-      params.push(...scoped.params, limit);
-      const rows = await env.DB.prepare(
-        `SELECT * FROM "${table}"${where}${scoped.sql} ORDER BY ${def.order} LIMIT ?`
+
+      const countRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS total FROM "${table}"${filter.where}`
       )
-        .bind(...params)
+        .bind(...filter.params)
+        .first();
+      const total = libraryTotal ?? (Number(countRow?.total) || 0);
+
+      const rows = await env.DB.prepare(
+        `SELECT * FROM "${table}"${filter.where} ORDER BY ${def.order} LIMIT ? OFFSET ?`
+      )
+        .bind(...filter.params, limit, offset)
         .all();
-      return json({ items: rows.results || [], module: moduleKey, count: (rows.results || []).length, limit });
+      const items = rows.results || [];
+      const visible = moduleKey === 'cases' && !canViewFinance(user) ? items.map(stripCaseFinance) : items;
+      return json({
+        items: visible,
+        module: moduleKey,
+        count: visible.length,
+        total,
+        page,
+        limit,
+        pages: Math.max(1, Math.ceil(total / limit)),
+      });
     }
 
     if (method === 'GET' && id) {
@@ -1518,7 +3681,7 @@ async function handleApi(request, env, url) {
         .bind(id, ...scoped.params)
         .first();
       if (!row) return err('غير موجود', 404);
-      return json({ item: row });
+      return json({ item: moduleKey === 'cases' && !canViewFinance(user) ? stripCaseFinance(row) : row });
     }
 
     if (method === 'POST') {
@@ -1526,13 +3689,73 @@ async function handleApi(request, env, url) {
       const body = await request.json().catch(() => ({}));
       const { values, error } = cleanBody(moduleKey, body, { partial: false });
       if (error) return err(error);
+
+      // تحقق صريح من نوع القضية: غيابه كان يصطدم بقيد القاعدة فيُعيد 500
+      if (moduleKey === 'cases') {
+        const allowedTypes = (MODULES.cases.fields.type?.[2] || []).map((o) =>
+          Array.isArray(o) ? o[0] : o
+        );
+        const rawType = body.type === undefined || body.type === null ? '' : String(body.type).trim();
+        if (!rawType) {
+          return err('الحقل «نوع القضية» مطلوب — اختر نوعًا من القائمة المعتمدة', 400);
+        }
+        if (!allowedTypes.includes(rawType)) {
+          return err(
+            `نوع القضية «${rawType}» غير معتمد — الأنواع المسموحة: ${allowedTypes.join('، ')}`,
+            400
+          );
+        }
+      }
+
       autofill(moduleKey, values, user);
 
-      if (moduleKey === 'documents') {
-        const c = await env.DB.prepare('SELECT client_id FROM cases WHERE id = ?').bind(values.case_id).first();
-        if (!c) return err('القضية غير موجودة', 404);
-        values.client_id = c.client_id;
-        values.uploaded_by = user.id;
+      // الأتعاب محجوبة عن غير المدير/المحاسب — لا تُقرأ ولا تُكتب
+      if (moduleKey === 'cases' && !canViewFinance(user)) {
+        for (const field of CASE_FINANCE_FIELDS) delete values[field];
+      }
+
+      if (
+        moduleKey === 'cases' &&
+        values.assigned_lawyer_id &&
+        user.role === 'admin' &&
+        !(await isAssignableStaff(env, values.assigned_lawyer_id))
+      ) {
+        return err('المحامي المسؤول غير موجود أو غير نشط');
+      }
+
+      if (moduleKey === 'cases' && isScopedStaff(user)) {
+        // القضية التي يفتحها المحامي تُسند إليه دائمًا فلا تختفي عن نطاقه
+        values.assigned_lawyer_id = user.id;
+        if (values.client_id) {
+          const clientScope = scopeFor('clients', user);
+          const ownClient = await env.DB.prepare(`SELECT id FROM clients WHERE id = ?${clientScope.sql}`)
+            .bind(values.client_id, ...clientScope.params)
+            .first();
+          if (!ownClient) return err('الموكل خارج نطاق صلاحيتك', 403);
+        }
+      }
+
+      if (moduleKey === 'documents' || moduleKey === 'hearings') {
+        const own = isScopedStaff(user) ? ' AND assigned_lawyer_id = ?' : '';
+        const c = await env.DB.prepare(`SELECT id, client_id FROM cases WHERE id = ?${own}`)
+          .bind(values.case_id, ...(isScopedStaff(user) ? [user.id] : []))
+          .first();
+        if (!c) return err('القضية غير موجودة أو خارج نطاق صلاحيتك', 404);
+        if (moduleKey === 'documents') {
+          values.client_id = c.client_id;
+          values.uploaded_by = user.id;
+        }
+      }
+
+      if (
+        (moduleKey === 'documents' || moduleKey === 'archive' || moduleKey === 'library') &&
+        typeof values.file_key === 'string' &&
+        values.file_key.startsWith('uploads/')
+      ) {
+        const uploadProblem = await fileUploadProblem(env, user, values.file_key);
+        if (uploadProblem) return err(uploadProblem, 403);
+        const linkProblem = await fileLinkConflict(env, values.file_key, { caseId: values.case_id || null });
+        if (linkProblem) return err(linkProblem, 409);
       }
 
       if (moduleKey === 'hearings') {
@@ -1540,11 +3763,16 @@ async function handleApi(request, env, url) {
         if (clash) return err(clash.message, 409);
       }
 
-      if (moduleKey === 'transactions') {
+      if (moduleKey === 'transactions' || moduleKey === 'trust') {
         const rates = await readRates(env);
         const code = values.currency || 'YER';
-        values.rate = rates[code]?.rate || 1;
-        values.base_amount = Number(values.amount || 0) * values.rate;
+        if (!CURRENCY_CODES.includes(code)) return err('العملة غير معرفة — اختر عملة من القائمة المعتمدة');
+        const rate = code === 'YER' ? 1 : rates[code]?.rate;
+        if (!Number.isFinite(rate) || rate <= 0) return err(`سعر صرف العملة ${code} غير محدد — حدّده في المحاسبة أولًا`);
+        if (moduleKey === 'transactions') {
+          values.rate = rate;
+          values.base_amount = Number(values.amount || 0) * rate;
+        }
       }
 
       const leak = moduleKey === 'cases' && values.opponent_name ? await findConflicts(env, values.opponent_name) : [];
@@ -1567,7 +3795,18 @@ async function handleApi(request, env, url) {
         .run();
 
       const created = await env.DB.prepare(`SELECT * FROM "${table}" WHERE id = ?`).bind(payload.id).first();
-      return json({ ok: true, item: created, warnings: leak }, 201);
+      if (AUDITED_MODULES.has(moduleKey)) {
+        await auditChange(env, user, {
+          table,
+          recordId: payload.id,
+          action: 'create',
+          before: null,
+          after: created,
+        });
+      }
+      if (moduleKey === 'hearings') await syncNextHearing(env, payload.case_id);
+      const createdItem = moduleKey === 'cases' && !canViewFinance(user) ? stripCaseFinance(created) : created;
+      return json({ ok: true, item: createdItem, warnings: leak }, 201);
     }
 
     if (method === 'PATCH' && id) {
@@ -1575,6 +3814,46 @@ async function handleApi(request, env, url) {
       const body = await request.json().catch(() => ({}));
       const { values, error } = cleanBody(moduleKey, body, { partial: true });
       if (error) return err(error);
+      // الأتعاب محجوبة عن غير المدير/المحاسب — لا تُقرأ ولا تُكتب
+      if (moduleKey === 'cases' && !canViewFinance(user)) {
+        for (const field of CASE_FINANCE_FIELDS) delete values[field];
+      }
+      // الإسناد حقل إداري: مدير المكتب فقط يغيّره (لا محامٍ ولا متدرب)
+      if (moduleKey === 'cases' && 'assigned_lawyer_id' in body && user.role !== 'admin') {
+        return err('تعديل إسناد القضية متاح لمدير المكتب فقط', 403);
+      }
+      if (
+        (moduleKey === 'documents' || moduleKey === 'archive' || moduleKey === 'library') &&
+        typeof values.file_key === 'string' &&
+        values.file_key.startsWith('uploads/')
+      ) {
+        const uploadProblem = await fileUploadProblem(env, user, values.file_key);
+        if (uploadProblem) return err(uploadProblem, 403);
+      }
+      if (!perms.canEdit && moduleKey === 'tasks' && Object.keys(body).some((k) => k !== 'done')) {
+        return err('يمكنك إنجاز المهمة فقط', 403);
+      }
+      if ((moduleKey === 'documents' || moduleKey === 'hearings') && values.case_id && isScopedStaff(user)) {
+        const ownCase = await env.DB.prepare('SELECT id FROM cases WHERE id = ? AND assigned_lawyer_id = ?')
+          .bind(values.case_id, user.id)
+          .first();
+        if (!ownCase) return err('القضية خارج نطاق صلاحيتك', 403);
+      }
+      if (
+        moduleKey === 'cases' &&
+        values.assigned_lawyer_id &&
+        user.role === 'admin' &&
+        !(await isAssignableStaff(env, values.assigned_lawyer_id))
+      ) {
+        return err('المحامي المسؤول غير موجود أو غير نشط');
+      }
+      if (moduleKey === 'cases' && values.client_id && isScopedStaff(user)) {
+        const clientScope = scopeFor('clients', user);
+        const ownClient = await env.DB.prepare(`SELECT id FROM clients WHERE id = ?${clientScope.sql}`)
+          .bind(values.client_id, ...clientScope.params)
+          .first();
+        if (!ownClient) return err('الموكل خارج نطاق صلاحيتك', 403);
+      }
       if (moduleKey === 'documents') {
         delete values.review_status;
         delete values.reviewed_by;
@@ -1596,16 +3875,20 @@ async function handleApi(request, env, url) {
         const current = await env.DB.prepare('SELECT amount, currency FROM finance_transactions WHERE id = ?').bind(id).first();
         const rates = await readRates(env);
         const code = values.currency || current?.currency || 'YER';
+        if (!CURRENCY_CODES.includes(code)) return err('العملة غير معرفة — اختر عملة من القائمة المعتمدة');
+        const rate = code === 'YER' ? 1 : rates[code]?.rate;
+        if (!Number.isFinite(rate) || rate <= 0) return err(`سعر صرف العملة ${code} غير محدد — حدّده في المحاسبة أولًا`);
         const amount = Number(values.amount ?? current?.amount ?? 0);
-        values.rate = rates[code]?.rate || 1;
-        values.base_amount = amount * values.rate;
+        values.rate = rate;
+        values.base_amount = amount * rate;
       }
       const payload = existingOnly(cols, values);
       delete payload.id;
       if (!Object.keys(payload).length) return err('لا يوجد ما يُحدَّث');
       if (cols.includes('updated_at')) payload.updated_at = nowIso();
 
-      const existing = await env.DB.prepare(`SELECT id FROM "${table}" WHERE id = ?${scoped.sql}`)
+      // القيم القديمة مطلوبة للتدقيق — تُقرأ من نفس نطاق الصلاحية قبل التعديل
+      const existing = await env.DB.prepare(`SELECT * FROM "${table}" WHERE id = ?${scoped.sql}`)
         .bind(id, ...scoped.params)
         .first();
       if (!existing) return err('غير موجود أو خارج نطاق صلاحيتك', 404);
@@ -1615,18 +3898,42 @@ async function handleApi(request, env, url) {
         .bind(...Object.values(payload), id)
         .run();
       const row = await env.DB.prepare(`SELECT * FROM "${table}" WHERE id = ?`).bind(id).first();
-      return json({ ok: true, item: row });
+      if (AUDITED_MODULES.has(moduleKey)) {
+        await auditChange(env, user, {
+          table,
+          recordId: id,
+          action: 'update',
+          before: existing,
+          after: row,
+        });
+      }
+      if (moduleKey === 'hearings') {
+        await syncNextHearing(env, row?.case_id);
+        if (existing.case_id && existing.case_id !== row?.case_id) await syncNextHearing(env, existing.case_id);
+      }
+      const updatedItem = moduleKey === 'cases' && !canViewFinance(user) ? stripCaseFinance(row) : row;
+      return json({ ok: true, item: updatedItem });
     }
 
     if (method === 'DELETE' && id) {
       // صلاحية الحذف منفصلة عن صلاحية التعديل
       if (!perms.canDelete) return err('لا تملك صلاحية الحذف — تواصل مع مدير المكتب', 403);
       if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
-      const existing = await env.DB.prepare(`SELECT id FROM "${table}" WHERE id = ?${scoped.sql}`)
+      const existing = await env.DB.prepare(`SELECT * FROM "${table}" WHERE id = ?${scoped.sql}`)
         .bind(id, ...scoped.params)
         .first();
       if (!existing) return err('غير موجود أو خارج نطاق صلاحيتك', 404);
       await env.DB.prepare(`DELETE FROM "${table}" WHERE id = ?`).bind(id).run();
+      if (AUDITED_MODULES.has(moduleKey)) {
+        await auditChange(env, user, {
+          table,
+          recordId: id,
+          action: 'delete',
+          before: existing,
+          after: null,
+        });
+      }
+      if (moduleKey === 'hearings') await syncNextHearing(env, existing.case_id);
       return json({ ok: true });
     }
   }
@@ -1642,13 +3949,14 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname.startsWith('/api/')) {
+        if (request.method === 'OPTIONS') return withCors(request, new Response(null, { status: 204 }));
         const res = await handleApi(request, env, url);
         if (request.method !== 'GET' && url.pathname !== '/api/auth/login' && url.pathname !== '/api/auth/status') {
           const user = await currentUser(request, env).catch(() => null);
           if (user) await logOperation(env, user, request, res.status);
         }
         const isFileView = request.method === 'GET' && url.pathname.startsWith('/api/files/');
-        return secured(res, { allowFrame: isFileView });
+        return withCors(request, secured(res, { allowFrame: isFileView }));
       }
       let res = await env.ASSETS.fetch(request);
       if (res.status === 404 && !/\.[a-zA-Z0-9]+$/.test(url.pathname)) {

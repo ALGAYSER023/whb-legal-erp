@@ -3,6 +3,8 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import ModulePanel from '../components/ModulePanel';
 import { ROLE_LABELS } from '../../shared/modules.js';
+import BrandLogo, { SupportContact } from '../components/BrandLogo';
+import { BRAND } from '../../shared/brand.js';
 
 export default function Settings() {
   const { user, refresh } = useAuth();
@@ -10,10 +12,26 @@ export default function Settings() {
   const [settings, setSettings] = useState<any>({});
   const [saved, setSaved] = useState('');
   const [error, setError] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [password, setPassword] = useState('');
   const [pwMsg, setPwMsg] = useState('');
   const [schema, setSchema] = useState<any>(null);
-  const [tab, setTab] = useState<'office' | 'staff' | 'security' | 'db'>('office');
+  const [tab, setTab] = useState<'office' | 'staff' | 'security' | 'reminders' | 'remote' | 'db' | 'about'>('office');
+  const [smsToken, setSmsToken] = useState('');
+  const [remote, setRemote] = useState<any>(null);
+  const [remoteMode, setRemoteMode] = useState<'cloudflared' | 'tailscale'>('cloudflared');
+  const [remoteMsg, setRemoteMsg] = useState('');
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [backupMsg, setBackupMsg] = useState('');
+  const [restoring, setRestoring] = useState(false);
+  const [safetyKey, setSafetyKey] = useState('');
+  const [serverInfo, setServerInfo] = useState<any>(null);
+  const [zipMsg, setZipMsg] = useState('');
+  const [zipBusy, setZipBusy] = useState(false);
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [licenseInfo, setLicenseInfo] = useState<any>(null);
+  const [licenseKey, setLicenseKey] = useState('');
+  const [licenseMsg, setLicenseMsg] = useState('');
 
   useEffect(() => {
     api
@@ -21,6 +39,145 @@ export default function Settings() {
       .then((b) => setSettings(b.settings || {}))
       .catch((e) => setError(e.message));
   }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    api
+      .get('/server/info')
+      .then(setServerInfo)
+      .catch(() => setServerInfo(null));
+    api
+      .get('/license')
+      .then(setLicenseInfo)
+      .catch(() => setLicenseInfo(null));
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin || tab !== 'remote') return;
+    api
+      .get('/admin/remote-access')
+      .then(setRemote)
+      .catch((e) => setRemoteMsg(e.message));
+  }, [isAdmin, tab]);
+
+  const loadRemote = async () => {
+    try {
+      setRemote(await api.get('/admin/remote-access'));
+    } catch (e: any) {
+      setRemoteMsg(e.message);
+    }
+  };
+
+  const startRemote = async () => {
+    if (
+      !window.confirm(
+        'سيُنشأ رابط خارجي مؤقت يصل إلى نظام المكتب من الإنترنت، محميًا بتسجيل الدخول فقط. أوقفه فور انتهاء الجلسات. هل تريد المتابعة؟'
+      )
+    )
+      return;
+    setRemoteBusy(true);
+    setRemoteMsg('جارٍ تشغيل النفق الآمن… قد يستغرق حتى 30 ثانية.');
+    try {
+      const res = await api.post('/admin/remote-access/start', { mode: remoteMode });
+      setRemote(res);
+      setRemoteMsg('✔ النفق يعمل — شارك رمز QR أو الرابط مع المحامين.');
+    } catch (e: any) {
+      setRemoteMsg(e.message);
+      loadRemote();
+    } finally {
+      setRemoteBusy(false);
+    }
+  };
+
+  const stopRemote = async () => {
+    setRemoteBusy(true);
+    setRemoteMsg('جارٍ إيقاف النفق…');
+    try {
+      const res = await api.post('/admin/remote-access/stop');
+      setRemote(res);
+      setRemoteMsg('تم إيقاف النفق — لم يعد النظام متاحًا من خارج المكتب.');
+    } catch (e: any) {
+      setRemoteMsg(e.message);
+    } finally {
+      setRemoteBusy(false);
+    }
+  };
+
+  const renewLicense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLicenseMsg('');
+    try {
+      const res = await api.post('/license/activate', { key: licenseKey });
+      setLicenseInfo(res.license);
+      setLicenseKey('');
+      setLicenseMsg('✔ تم تفعيل المفتاح بنجاح');
+    } catch (e: any) {
+      setLicenseMsg(e.message || 'تعذر تفعيل المفتاح');
+    }
+  };
+
+  const downloadZip = async () => {
+    if (backupPassphrase && backupPassphrase.length < 8) {
+      setZipMsg('كلمة سر النسخة يجب أن تكون 8 أحرف على الأقل');
+      return;
+    }
+    setZipBusy(true);
+    setZipMsg('جارٍ تجهيز النسخة المشفّرة…');
+    try {
+      const res = await fetch('/api/admin/backup/zip', {
+        credentials: 'same-origin',
+        headers: backupPassphrase ? { 'X-Backup-Passphrase': backupPassphrase } : undefined,
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.error || 'تعذر تجهيز النسخة');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `whb-legal-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setZipMsg('تم تنزيل نسخة مشفّرة AES-256. احفظ كلمة السر في مكان آمن — بدونها لا يمكن فتح النسخة.');
+    } catch (e: any) {
+      setZipMsg(e.message);
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
+  const restoreZip = async (file: File | null) => {
+    if (!file) return;
+    if (
+      !window.confirm(
+        'سيتم استبدال قاعدة البيانات ومجلد الملفات بالكامل بمنتك هذه النسخة. تُحفظ نسخة أمان تلقائية قبل الاستبدال. هل أنت متأكد؟'
+      )
+    )
+      return;
+    setZipBusy(true);
+    setZipMsg('جارٍ رفع النسخة وفحصها واستعادتها… قد يستغرق هذا دقائق.');
+    try {
+      const res = await fetch('/api/admin/restore/zip?confirm=replace-local-data', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/zip',
+          ...(backupPassphrase ? { 'X-Backup-Passphrase': backupPassphrase } : {}),
+        },
+        body: file,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'فشلت الاستعادة');
+      setZipMsg(`تمت الاستعادة بنجاح. ${data.note || ''}`);
+      setTimeout(() => window.location.reload(), 1800);
+    } catch (e: any) {
+      setZipMsg(e.message);
+      setZipBusy(false);
+    }
+  };
 
   const saveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,11 +192,33 @@ export default function Settings() {
     }
   };
 
+  const saveReminderSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaved('');
+    setError('');
+    try {
+      const res = await api.patch('/settings', {
+        reminder_days: Number(settings.reminder_days) === 4 ? 4 : 3,
+        reminder_template: settings.reminder_template ?? '',
+        sms_enabled: Boolean(settings.sms_enabled),
+        sms_url: String(settings.sms_url || '').trim(),
+        auto_client_reminder: Boolean(settings.auto_client_reminder),
+        ...(smsToken.trim() ? { sms_token: smsToken.trim() } : {}),
+      });
+      if (res.settings) setSettings(res.settings);
+      setSmsToken('');
+      setSaved('حُفظت إعدادات التنبيهات المسبقة.');
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
   const changePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwMsg('');
     try {
-      await api.post('/auth/password', { password });
+      await api.post('/auth/password', { current_password: currentPassword, password });
+      setCurrentPassword('');
       setPassword('');
       setPwMsg('تم تغيير كلمة المرور وتسجيل الخروج من الجلسات الأخرى.');
       await refresh();
@@ -53,6 +232,92 @@ export default function Settings() {
       setSchema(await api.get('/admin/schema'));
     } catch (e: any) {
       setError(e.message);
+    }
+  };
+
+  const downloadBackup = async () => {
+    setBackupMsg('جارٍ تجهيز النسخة الاحتياطية الكاملة…');
+    try {
+      const res = await fetch('/api/admin/backup', { credentials: 'same-origin' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.error || 'فشل إنشاء النسخة الاحتياطية');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `whb-backup-${new Date().toISOString().slice(0, 10)}.ndjson`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setBackupMsg('تم تنزيل نسخة كاملة من قاعدة البيانات.');
+    } catch (e: any) {
+      setBackupMsg(e.message);
+    }
+  };
+
+  const PART_SIZE = 8 * 1024 * 1024;
+
+  const restoreBackup = async (file: File | null) => {
+    if (!file) return;
+    if (
+      !window.confirm(
+        'سيتم استبدال بيانات قاعدة البيانات بالنسخة المختارة. تُنشأ نسخة أمان تلقائية في المخزن قبل البدء، ويُتراجع إليها تلقائيًا إن فشلت الاستعادة. هل أنت متأكد؟'
+      )
+    )
+      return;
+
+    setRestoring(true);
+    setBackupMsg('إنشاء جلسة استعادة…');
+    let session = '';
+    let parts = 0;
+    try {
+      const begin = await api.post('/admin/restore/begin');
+      session = begin.session_id;
+      parts = Math.max(1, Math.ceil(file.size / PART_SIZE));
+      for (let i = 0; i < parts; i++) {
+        setBackupMsg(`رفع الجزء ${i + 1} من ${parts}… (${Math.round(file.size / 1024 / 1024)} م.ب)`);
+        const part = file.slice(i * PART_SIZE, Math.min(file.size, (i + 1) * PART_SIZE));
+        const res = await fetch(
+          `/api/admin/restore/part?session=${encodeURIComponent(session)}&index=${i}`,
+          { method: 'PUT', credentials: 'same-origin', body: part }
+        );
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data?.error || `فشل رفع الجزء ${i + 1}`);
+        }
+      }
+      setBackupMsg('التحقق من النسخة، إنشاء نسخة الأمان، ثم الاستعادة…');
+      const res = await fetch('/api/admin/restore/commit', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: session, parts }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const key = data?.safety_key ? ` — نسخة الأمان: ${data.safety_key}` : '';
+        throw new Error(`${data?.error || 'فشلت الاستعادة'}${key}`);
+      }
+      setBackupMsg(
+        `تمت الاستعادة (${data.rows || 0} صفًا). نسخة الأمان: ${data.safety_key || '—'}` +
+          (data.reauth_required ? ' — سجّل الدخول من جديد ببيانات مدير النسخة.' : '')
+      );
+      await refresh();
+    } catch (e: any) {
+      if (session) {
+        fetch('/api/admin/restore/cancel', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session_id: session, parts }),
+        }).catch(() => {});
+      }
+      setBackupMsg(e.message);
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -75,7 +340,10 @@ export default function Settings() {
           ['office', 'بيانات المكتب'],
           ['staff', 'الفريق والصلاحيات'],
           ['security', 'الأمان'],
+          ...(isAdmin ? [['reminders', 'التنبيهات المسبقة'] as [string, string]] : []),
+          ...(isAdmin ? [['remote', 'الشبكة والوصول عن بُعد'] as [string, string]] : []),
           ...(isAdmin ? [['db', 'قاعدة البيانات'] as [string, string]] : []),
+          ['about', 'حول النظام'] as [string, string],
         ].map(([key, label]) => (
           <button key={key} className={`tab${tab === key ? ' active' : ''}`} onClick={() => setTab(key as any)}>
             {label}
@@ -144,8 +412,25 @@ export default function Settings() {
           <h3>تغيير كلمة المرور</h3>
           <div className="form-grid">
             <label>
+              كلمة المرور الحالية
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+              />
+            </label>
+            <label>
               كلمة المرور الجديدة
-              <input type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required />
+              <input
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
             </label>
           </div>
           {pwMsg && <div className="ok">{pwMsg}</div>}
@@ -155,7 +440,551 @@ export default function Settings() {
         </form>
       )}
 
+      {tab === 'reminders' && isAdmin && (
+        <form className="card" onSubmit={saveReminderSettings}>
+          <header className="module-head">
+            <h3>التنبيهات المسبقة قبل الجلسات</h3>
+            <span className="pill">المدير والمحامي والموكل</span>
+          </header>
+          <p className="muted">
+            يُنشئ الخادم المحلي تنبيهًا تلقائيًا لمدير المكتب والمحامي المكلف قبل الجلسة بعدد الأيام المحدد، ويعرضه في
+            &#171;حقيبة الجلسة&#187; داخل شاشة الجلسات. ويبقى زر تذكير الموكل عبر واتساب متاحًا للسكرتير والمدير في كل وقت.
+          </p>
+          <div className="form-grid">
+            <label>
+              أيام التنبيه قبل الجلسة
+              <select
+                value={String(Number(settings.reminder_days) === 4 ? 4 : 3)}
+                onChange={(e) => setSettings({ ...settings, reminder_days: Number(e.target.value) })}
+              >
+                <option value="3">3 أيام قبل الجلسة</option>
+                <option value="4">4 أيام قبل الجلسة</option>
+              </select>
+            </label>
+            <label>
+              استخدام بوابة SMS / Webhook
+              <select
+                value={settings.sms_enabled ? '1' : '0'}
+                onChange={(e) => setSettings({ ...settings, sms_enabled: e.target.value === '1' })}
+              >
+                <option value="0">معطّلة (واتساب يدوي فقط)</option>
+                <option value="1">مفعّلة</option>
+              </select>
+            </label>
+            <label>
+              تذكير الموكل الآلي عند التنبيه
+              <select
+                value={settings.auto_client_reminder ? '1' : '0'}
+                onChange={(e) => setSettings({ ...settings, auto_client_reminder: e.target.value === '1' })}
+              >
+                <option value="0">لا — يدوي من حقيبة الجلسة</option>
+                <option value="1">نعم — عبر البوابة تلقائيًا</option>
+              </select>
+            </label>
+            <label className="span-2">
+              رابط بوابة SMS / Webhook (اختياري)
+              <input
+                dir="ltr"
+                value={settings.sms_url ?? ''}
+                onChange={(e) => setSettings({ ...settings, sms_url: e.target.value })}
+                placeholder="https://provider.example.com/api/send"
+              />
+            </label>
+            <label className="span-2">
+              رمز بوابة الرسائل (Authorization: Bearer)
+              <input
+                dir="ltr"
+                type="password"
+                value={smsToken}
+                autoComplete="new-password"
+                onChange={(e) => setSmsToken(e.target.value)}
+                placeholder={settings.sms_token_set ? 'محفوظ بالفعل — اتركه فارغًا للإبقاء عليه' : 'اختياري'}
+              />
+            </label>
+            <label className="span-2">
+              قالب رسالة تذكير الموكل
+              <textarea
+                rows={4}
+                value={settings.reminder_template ?? ''}
+                onChange={(e) => setSettings({ ...settings, reminder_template: e.target.value })}
+              />
+            </label>
+          </div>
+          <p className="muted small">
+            المتغيرات المتاحة في القالب: <code dir="ltr">{'{client}'}</code> اسم الموكل، <code dir="ltr">{'{case_number}'}</code>{' '}
+            رقم القضية، <code dir="ltr">{'{court}'}</code> المحكمة، <code dir="ltr">{'{date}'}</code> التاريخ،{' '}
+            <code dir="ltr">{'{time}'}</code> الوقت، <code dir="ltr">{'{office}'}</code> اسم المكتب.
+          </p>
+          {saved && <div className="ok">{saved}</div>}
+          <footer className="modal-foot">
+            <button className="btn primary">حفظ إعدادات التنبيهات</button>
+          </footer>
+        </form>
+      )}
+
+      {tab === 'remote' && isAdmin && (
+        <div className="stack">
+          <div className="card">
+            <header className="module-head">
+              <h3>بوابة الوصول الآمن عن بُعد</h3>
+              <span className={`pill${remote?.running ? ' ok-pill' : ''}`}>
+                {remote?.running ? 'نفق يعمل' : 'متوقف'}
+              </span>
+            </header>
+            <p className="muted">
+              نفق مشفّر مؤقت يتيح للمحاميات والمحامين فتح <code dir="ltr">/mobile</code> من المحكمة أو المنزل بحساباتهم
+              نفسها، ورفع المحاضر مباشرة إلى ملف الموكل والقضية. لا يفتح النفق أي باب بلا تسجيل دخول، ويتوقف بمجرد
+              إيقافه من هنا.
+            </p>
+
+            {remoteMsg && (
+              <div className={remoteMsg.startsWith('✔') || remoteMsg.includes('تم إيقاف') ? 'ok' : 'alert'}>
+                {remoteMsg}
+              </div>
+            )}
+
+            {remote?.running ? (
+              <div className="stack">
+                <div className="form-grid">
+                  <label className="span-2">
+                    رابط الوصول الخارجي (HTTPS)
+                    <input dir="ltr" readOnly value={remote.running.url} onFocus={(e) => e.currentTarget.select()} />
+                  </label>
+                  <label className="span-2">
+                    رابط الجوال
+                    <input
+                      dir="ltr"
+                      readOnly
+                      value={remote.running.mobile_url}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  </label>
+                </div>
+                <p className="muted small">{remote.running.note}</p>
+                {remote.qr && (
+                  <div className="remote-qr">
+                    <img className="qr-image" src={remote.qr} alt="رمز QR للوصول إلى تطبيق الجوال" />
+                    <div className="muted small">
+                      يمسحه المحامي بكاميرا الجوال فيفتح تطبيق المكتب عليه ويسجّل دخوله بحسابه.
+                    </div>
+                  </div>
+                )}
+                <footer className="modal-foot wrap">
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => navigator.clipboard?.writeText(remote.running.mobile_url)}
+                  >
+                    نسخ رابط الجوال
+                  </button>
+                  <a className="btn primary small" href={remote.running.mobile_url} target="_blank" rel="noreferrer">
+                    فتح /mobile
+                  </a>
+                  <button type="button" className="btn danger small" onClick={stopRemote} disabled={remoteBusy}>
+                    {remoteBusy ? 'جارٍ الإيقاف…' : 'إيقاف النفق الآن'}
+                  </button>
+                </footer>
+                <p className="muted small">
+                  بدأ في {new Date(remote.running.started_at).toLocaleString('ar-LY')} — الوضع:{' '}
+                  {remote.running.mode === 'tailscale' ? 'Tailscale' : 'Cloudflare Tunnel'}.
+                </p>
+              </div>
+            ) : (
+              <div className="stack">
+                <div className="remote-modes">
+                  <label className={`remote-mode${remoteMode === 'cloudflared' ? ' active' : ''}`}>
+                    <input
+                      type="radio"
+                      name="remote-mode"
+                      checked={remoteMode === 'cloudflared'}
+                      onChange={() => setRemoteMode('cloudflared')}
+                    />
+                    <strong>Cloudflare Tunnel</strong>
+                    <span className="muted small">
+                      رابط HTTPS عشوائي مؤقت (trycloudflare.com) يعمل من أي شبكة — يتطلب إنترنت على جهاز المكتب
+                      وأداة cloudflared.
+                    </span>
+                  </label>
+                  <label className={`remote-mode${remoteMode === 'tailscale' ? ' active' : ''}`}>
+                    <input
+                      type="radio"
+                      name="remote-mode"
+                      checked={remoteMode === 'tailscale'}
+                      onChange={() => setRemoteMode('tailscale')}
+                    />
+                    <strong>Tailscale (شبكة المكتب الخاصة)</strong>
+                    <span className="muted small">
+                      عنوان داخل شبكة الـtailnet المشفّرة (WireGuard) — الوصول لأجهزة المكتب المسجّلة فقط، ويمكن تفعيل
+                      HTTPS عبر Tailscale Serve.
+                    </span>
+                  </label>
+                </div>
+                <footer className="modal-foot wrap">
+                  <button type="button" className="btn primary" onClick={startRemote} disabled={remoteBusy}>
+                    {remoteBusy ? 'جارٍ التشغيل…' : 'تشغيل النفق الآمن'}
+                  </button>
+                  <button type="button" className="btn ghost small" onClick={loadRemote} disabled={remoteBusy}>
+                    تحديث الحالة
+                  </button>
+                </footer>
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <h3>جاهزية أدوات النفق على جهاز المكتب</h3>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>الأداة</th>
+                    <th>الحالة</th>
+                    <th>تفاصيل</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>cloudflared</td>
+                    <td>{remote?.available?.cloudflared?.installed ? 'مثبّتة' : 'غير مثبّتة'}</td>
+                    <td dir="ltr" className="small">
+                      {remote?.available?.cloudflared?.version || '—'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>tailscale</td>
+                    <td>{remote?.available?.tailscale?.installed ? 'مثبّتة' : 'غير مثبّتة'}</td>
+                    <td dir="ltr" className="small">
+                      {remote?.available?.tailscale?.ip || remote?.available?.tailscale?.dns_name || '—'}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="muted small">
+              تثبيت cloudflared: <code dir="ltr">winget install --id Cloudflare.cloudflared</code> — أو Tailscale:{' '}
+              <code dir="ltr">winget install --id Tailscale.Tailscale</code> (ويندوز). بعد التثبيت أعد تشغيل الخادم ثم
+              حدّث الحالة.
+            </p>
+          </div>
+
+          <div className="card">
+            <h3>ضوابط الأمان في هذه البوابة</h3>
+            <ul className="list">
+              <li>
+                <div>
+                  <strong>تسجيل دخول إلزامي</strong>
+                  <span className="muted small">لا توجد صفحات عامة — كل طلب يمر بجلسة مستخدم نشط وصلاحياته.</span>
+                </div>
+                <span className="pill">مفعّل</span>
+              </li>
+              <li>
+                <div>
+                  <strong>نفق مؤقت لا دائم</strong>
+                  <span className="muted small">
+                    لا يُشغَّل النفق تلقائيًا ولا يبقى بعد إيقافه أو إغلاق الخادم؛ ويُسجَّل التشغيل والإيقاف في سجل
+                    التدقيق.
+                  </span>
+                </div>
+                <span className="pill">مفعّل</span>
+              </li>
+              <li>
+                <div>
+                  <strong>تشفير النقل</strong>
+                  <span className="muted small">
+                    Cloudflare Tunnel يقدّم HTTPS، وTailscale يشفّر عبر WireGuard؛ ملفات المكتب مشفّرة ساكنًا
+                    AES-256-GCM.
+                  </span>
+                </div>
+                <span className="pill">مفعّل</span>
+              </li>
+            </ul>
+            <p className="muted small">
+              أوقف النفق فور انتهاء الجلسات، ولا تشارك رابط الجوال خارج فريق المكتب. الرابط المؤقت لـCloudflare مفتوح
+              لمن يعرفه، والحماية الفعلية هي حساب المستخدم وكلمة مروره.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {tab === 'about' && (
+        <div className="stack">
+          <div className="card about-card">
+            <header className="module-head">
+              <h3>حول النظام</h3>
+              <span className="pill">الإصدار 0.1.0</span>
+            </header>
+            <BrandLogo size={88} />
+            <p className="muted">{BRAND.tagline}</p>
+            <div className="table-wrap">
+              <table>
+                <tbody>
+                  <tr>
+                    <th>اسم النظام</th>
+                    <td>{BRAND.full}</td>
+                  </tr>
+                  <tr>
+                    <th>العبارة التعريفية</th>
+                    <td>{BRAND.tagline}</td>
+                  </tr>
+                  <tr>
+                    <th>الترخيص</th>
+                    <td>
+                      {licenseInfo?.licensed
+                        ? licenseInfo.perpetual
+                          ? `مفعّل — ترخيص دائم (${licenseInfo.office || '—'})`
+                          : `مفعّل حتى ${licenseInfo.expires_at} — متبقٍ ${licenseInfo.days_left} يومًا`
+                        : licenseInfo?.message || 'غير مفعّل'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>تطبيق الجوال</th>
+                    <td>WHB Lex Mobile — يعمل على /mobile</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <SupportContact />
+          </div>
+        </div>
+      )}
+
       {tab === 'db' && isAdmin && (
+        <div className="stack">
+        <div className="card">
+          <header className="module-head">
+            <h3>الترخيص وحماية النسخة</h3>
+            <span className="pill">{licenseInfo?.licensed ? 'مفعّل' : 'غير مفعّل'}</span>
+          </header>
+          <div className="table-wrap">
+            <table>
+              <tbody>
+                <tr>
+                  <th>المكتب</th>
+                  <td>{licenseInfo?.office || '—'}</td>
+                </tr>
+                <tr>
+                  <th>رقم الجهاز</th>
+                  <td dir="ltr">{licenseInfo?.hardware_id || '—'}</td>
+                </tr>
+                <tr>
+                  <th>الاشتراك</th>
+                  <td>
+                    {licenseInfo?.licensed
+                      ? licenseInfo.perpetual
+                        ? 'دائم'
+                        : `ينتهي ${licenseInfo.expires_at} — متبقٍ ${licenseInfo.days_left} يومًا`
+                      : licenseInfo?.message || '—'}
+                  </td>
+                </tr>
+                <tr>
+                  <th>المستخدمون النشطون</th>
+                  <td>
+                    {licenseInfo?.active_users ?? '—'} / {licenseInfo?.max_users ?? '—'}
+                  </td>
+                </tr>
+                <tr>
+                  <th>تشفير الملفات والنسخ</th>
+                  <td>AES-256-GCM</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <form onSubmit={renewLicense} className="stack">
+            <label>
+              تجديد أو تغيير مفتاح التفعيل
+              <textarea
+                value={licenseKey}
+                onChange={(e) => setLicenseKey(e.target.value)}
+                rows={3}
+                dir="ltr"
+                placeholder="WHB1.…"
+              />
+            </label>
+            <footer className="modal-foot wrap">
+              <button className="btn primary" disabled={!licenseKey.trim()}>
+                تفعيل المفتاح
+              </button>
+            </footer>
+          </form>
+          {licenseMsg && <div className={licenseMsg.includes('✔') ? 'ok' : 'alert'}>{licenseMsg}</div>}
+          <p className="muted small">
+            الترخيص مرتبط برقم هذا الجهاز. عند تغيير الجهاز الرئيسي اطلب ترخيصًا جديدًا برقم الجهاز الجديد.
+          </p>
+          <SupportContact compact />
+        </div>
+
+        {serverInfo && (
+          <div className="card">
+            <header className="module-head">
+              <h3>الخادم المحلي — اتصال الشبكة</h3>
+              <span className="pill">يعمل دون إنترنت</span>
+            </header>
+            <p className="muted">
+              شغّل الخادم على جهاز المكتب، واتركه يعمل. يتصل الموظفون والأجهزة من نفس شبكة الواي فاي عبر العناوين
+              التالية — لا حاجة إلى إنترنت.
+            </p>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>الواجهة</th>
+                    <th>العنوان</th>
+                    <th>الهواتف (/mobile)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(serverInfo.addresses || []).length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="muted center">
+                        لم يُعثر على عنوان شبكة محلية — تحقق من اتصال الجهاز بالراوتر.
+                      </td>
+                    </tr>
+                  )}
+                  {(serverInfo.addresses || []).map((a: any) => (
+                    <tr key={a.address}>
+                      <td>{a.interface}</td>
+                      <td>
+                        <a className="link" href={`${a.url}/`} target="_blank" rel="noreferrer">
+                          {a.url}
+                        </a>
+                      </td>
+                      <td>
+                        <a className="link" href={`${a.url}/mobile`} target="_blank" rel="noreferrer">
+                          {a.url}/mobile
+                        </a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="muted small">
+              المنفذ {serverInfo.port} · مجلد البيانات: {serverInfo.data_dir}
+            </p>
+          </div>
+        )}
+
+        <div className="card">
+          <header className="module-head">
+            <h3>نسخة مضغوطة ZIP (قاعدة البيانات + الملفات)</h3>
+          </header>
+          <p className="muted">
+            تُنشأ نسخة متسقة من قاعدة SQLite وتُضم إليها كل الملفات في <code>data/storage/</code> دفعة واحدة، ثم تُشفّر
+            بالكامل AES-256-GCM. الاستعادة تفحص سلامة القاعدة ووجود مدير نشط، وتحفظ نسخة أمان تلقائية قبل الاستبدال.
+          </p>
+          <label>
+            كلمة سر النسخة (اختيارية لكن موصى بها — تسمح بالاستعادة على جهاز آخر)
+            <input
+              type="password"
+              value={backupPassphrase}
+              onChange={(e) => setBackupPassphrase(e.target.value)}
+              placeholder="8 أحرف على الأقل"
+              autoComplete="new-password"
+            />
+          </label>
+          <footer className="modal-foot wrap">
+            <button type="button" className="btn primary" onClick={downloadZip} disabled={zipBusy}>
+              {zipBusy ? 'جارٍ التجهيز…' : 'تنزيل نسخة مشفّرة'}
+            </button>
+            <label className="btn ghost">
+              استعادة من ZIP
+              <input
+                type="file"
+                accept=".zip,application/zip"
+                disabled={zipBusy}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0] || null;
+                  e.target.value = '';
+                  restoreZip(f);
+                }}
+              />
+            </label>
+          </footer>
+          {zipMsg && <div className={zipMsg.startsWith('تم') ? 'ok' : 'alert'}>{zipMsg}</div>}
+          <p className="muted small">
+            بعد الاستعادة قد تحتاج إلى تسجيل الدخول من جديد. لا تغلق الخادم أثناء العملية. للنسخ القديمة غير المشفّرة
+            تُقبل الاستعادة كما هي.
+          </p>
+        </div>
+
+        <div className="card">
+          <header className="module-head">
+            <h3>التقارير الفنية</h3>
+            <span className="pill">PDF</span>
+          </header>
+          <p className="muted">
+            تقرير الفحص الشامل للنظام: البنية والتقنيات، الوحدات والميزات، الأمان وسجل الرقابة، العمل المحلي والشبكة
+            الداخلية، التراخيص والحماية التجارية، وجاهزية نسخة سطح المكتب — مع الأدلة وأسماء الملفات والنواقص
+            المتبقية.
+          </p>
+          <footer className="modal-foot wrap">
+            <a
+              className="btn primary"
+              href="/FULL_SYSTEM_REPORT.pdf"
+              download="FULL_SYSTEM_REPORT.pdf"
+              rel="noreferrer"
+            >
+              تنزيل FULL_SYSTEM_REPORT.pdf
+            </a>
+            <a className="btn ghost small" href="/AUDIT_REPORT.pdf" download="AUDIT_REPORT.pdf" rel="noreferrer">
+              AUDIT_REPORT.pdf (الفحص التقني)
+            </a>
+          </footer>
+        </div>
+
+        <div className="card">
+          <header className="module-head">
+            <h3>النسخ الاحتياطي والاستعادة</h3>
+          </header>
+          <p className="muted">
+            تصدير كامل لكل الجداول إلى ملف NDJSON يُنزَّل مباشرة بذاكرة محدودة، واستعادة تدريجية على أجزاء تناسب قاعدة
+            بحجم 70 ميجابايت. تُنشأ نسخة أمان تلقائية في المخزن قبل الاستعادة، ويُتراجع إليها تلقائيًا إن فشلت العملية.
+            الاستعادة تتطلب حساب مدير نشط داخل النسخة.
+          </p>
+          <footer className="modal-foot wrap">
+            <button className="btn primary" onClick={downloadBackup}>
+              تنزيل نسخة احتياطية كاملة
+            </button>
+            <label className="btn ghost">
+              {restoring ? 'جارٍ الاستعادة…' : 'استعادة من ملف'}
+              <input
+                type="file"
+                accept=".ndjson,.json,application/x-ndjson,application/json"
+                disabled={restoring}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  restoreBackup(e.target.files?.[0] || null);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </footer>
+          {backupMsg && <div className="ok">{backupMsg}</div>}
+          <div className="form-grid" style={{ marginTop: 10 }}>
+            <label className="span-2">
+              مفتاح نسخة أمان محفوظة (يظهر في نتيجة الاستعادة)
+              <input
+                value={safetyKey}
+                onChange={(e) => setSafetyKey(e.target.value)}
+                placeholder="backups/safety/…"
+              />
+            </label>
+          </div>
+          <footer className="modal-foot">
+            <button
+              type="button"
+              className="btn ghost small"
+              disabled={!safetyKey.trim().startsWith('backups/safety/')}
+              onClick={() => {
+                window.location.href = `/api/admin/backup/stored?key=${encodeURIComponent(safetyKey.trim())}`;
+              }}
+            >
+              تنزيل نسخة الأمان
+            </button>
+          </footer>
+        </div>
+
         <div className="card">
           <header className="module-head">
             <h3>فحص قاعدة البيانات (قراءة فقط)</h3>
@@ -184,6 +1013,7 @@ export default function Settings() {
               </table>
             </div>
           )}
+        </div>
         </div>
       )}
     </div>

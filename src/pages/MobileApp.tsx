@@ -1,16 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { api, fmtDate } from '../lib/api';
+import { api, fmtDate, isNetworkError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import FilePreview from '../components/FilePreview';
+import MobileHearingBag from '../components/MobileHearingBag';
+import BrandLogo from '../components/BrandLogo';
+import { BRAND } from '../../shared/brand.js';
 import { ROLE_LABELS } from '../../shared/modules.js';
+import { packSession, fileToJpegBase64, newPackageId, type SyncPackage, type SyncImage } from '../lib/whbsync';
 
 const CATEGORIES = ['محضر', 'صورة', 'لائحة', 'مذكرة', 'عقد', 'حكم', 'وكالة', 'إثبات', 'أخرى'];
+
+/**
+ * آخر نسخة من بيانات الجوال — تتيح تصدير حزمة جلسة حتى دون اتصال.
+ * تُحفظ محليًا على الجهاز، وتنتهي صلاحيتها بعد 7 أيام، وتُمسح عند تسجيل الخروج.
+ */
+const MOBILE_CACHE_KEY = 'whb.mobile.cache.v1';
+const MOBILE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function readMobileCache(): MobileData | null {
+  try {
+    const raw = localStorage.getItem(MOBILE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const at = Date.parse(parsed?.saved_at || '');
+    if (!at || Date.now() - at > MOBILE_CACHE_TTL_MS) {
+      localStorage.removeItem(MOBILE_CACHE_KEY);
+      return null;
+    }
+    const data = parsed?.data;
+    return data && Array.isArray(data.hearings) ? (data as MobileData) : null;
+  } catch {
+    return null;
+  }
+}
 
 type MobileData = {
   role: string;
   today: string;
   hearings: any[];
+  upcoming?: any[];
   cases: any[];
   tasks: any[];
   drafts: any[];
@@ -42,8 +71,22 @@ export default function MobileApp() {
       .then((d) => {
         setData(d);
         setError('');
+        try {
+          localStorage.setItem(MOBILE_CACHE_KEY, JSON.stringify({ saved_at: new Date().toISOString(), data: d }));
+        } catch {
+          /* التخزين المحلي قد يكون ممتلئًا أو معطّلًا — لا نُفشل الصفحة */
+        }
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => {
+        // العرض من النسخة المحفوظة فقط عند انقطاع الشبكة — لا عند رفض الخادم (401/403)
+        const cached = isNetworkError(e) ? readMobileCache() : null;
+        if (cached) {
+          setData(cached);
+          setError('');
+        } else {
+          setError(e.message);
+        }
+      });
   }, []);
 
   useEffect(load, [load]);
@@ -61,7 +104,9 @@ export default function MobileApp() {
   return (
     <div className="stack mobile-page">
       <section className="page-intro">
-        <h2>تطبيق المحامين والمتدربين</h2>
+        <BrandLogo size={44} className="mobile-brand" />
+        <h2>{BRAND.full} — تطبيق المحامين</h2>
+        <p className="muted">{BRAND.tagline}</p>
         <p className="muted">
           واجهة حسب دورك: <span className="role-badge">{ROLE_LABELS[role as keyof typeof ROLE_LABELS] || role}</span>{' '}
           — جلسات اليوم، المحاضر، مسودات المتدربين ورمز الحضور.
@@ -115,7 +160,11 @@ export default function MobileApp() {
             </>
           )}
 
+          <MobileHearingBag hearings={data.hearings} upcoming={data.upcoming} />
+
           <CaptureCard cases={data.cases} onRefresh={load} flash={flash} defaultCategory={isTraineeView ? 'محضر' : 'صورة'} />
+
+          <SessionPackageCard hearings={data.hearings} flash={flash} />
 
           <section className="card">
             <h3>{isTraineeView ? 'قضايا المكتب في نطاقي' : 'قضاياي المسندة'}</h3>
@@ -227,7 +276,8 @@ function HearingsToday({
   const [qr, setQr] = useState<{ code: string; image: string; hearing: any } | null>(null);
   const [preview, setPreview] = useState<any | null>(null);
   const [decision, setDecision] = useState<Record<string, string>>({});
-  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const cameraRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const showQr = async (hearing: any) => {
     try {
@@ -244,6 +294,10 @@ function HearingsToday({
   };
 
   const uploadMinutes = async (hearing: any, file: File) => {
+    if (file.size > 25 * 1024 * 1024) {
+      flash('الحد الأقصى للمحضر 25 ميجابايت — اضغط الملف أو صوّر صفحاته.');
+      return;
+    }
     setBusy(hearing.id);
     try {
       const form = new FormData();
@@ -291,16 +345,40 @@ function HearingsToday({
               onChange={(e) => setDecision((d) => ({ ...d, [h.id]: e.target.value }))}
             />
             <div className="row-actions">
-              <button className="btn primary small" onClick={() => inputRefs.current[h.id]?.click()} disabled={busy === h.id}>
-                {busy === h.id ? 'جارٍ الرفع…' : 'تسجيل المحضر'}
+              <button
+                className="btn primary small"
+                onClick={() => cameraRefs.current[h.id]?.click()}
+                disabled={busy === h.id}
+              >
+                {busy === h.id ? 'جارٍ الرفع…' : '📷 مسح المحضر'}
               </button>
               <input
                 ref={(el) => {
-                  inputRefs.current[h.id] = el;
+                  cameraRefs.current[h.id] = el;
+                }}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden-input"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) uploadMinutes(h, f);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                className="btn ghost small"
+                onClick={() => fileRefs.current[h.id]?.click()}
+                disabled={busy === h.id}
+              >
+                رفع ملف المحضر
+              </button>
+              <input
+                ref={(el) => {
+                  fileRefs.current[h.id] = el;
                 }}
                 type="file"
                 accept="image/*,application/pdf"
-                capture="environment"
                 className="hidden-input"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -631,6 +709,273 @@ function CaptureCard({
       <button className="btn primary wide" onClick={submit} disabled={uploading}>
         {uploading ? 'جارٍ الرفع…' : 'رفع المستند'}
       </button>
+    </section>
+  );
+}
+
+/* --------------------- حزمة جلسة مشفرة (.whbsync) --------------------- */
+function SessionPackageCard({ hearings, flash }: { hearings: any[]; flash: (t: string) => void }) {
+  const [hearingId, setHearingId] = useState(hearings[0]?.id || '');
+  const [caseNumber, setCaseNumber] = useState(hearings[0]?.case_number || '');
+  const [decision, setDecision] = useState('');
+  const [nextDate, setNextDate] = useState('');
+  const [images, setImages] = useState<SyncImage[]>([]);
+  const [passphrase, setPassphrase] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState('');
+  const [status, setStatus] = useState('');
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const hearing = hearings.find((h) => h.id === hearingId);
+    if (hearing) {
+      setCaseNumber(hearing.case_number || '');
+      setDecision(hearing.decision || '');
+    }
+  }, [hearingId, hearings]);
+
+  const addPhotos = async (list: FileList | null) => {
+    if (!list || !list.length) return;
+    const room = 12 - images.length;
+    if (room <= 0) return flash('الحد الأقصى 12 صورة للحزمة الواحدة.');
+    const picked = Array.from(list).slice(0, room);
+    setBusy('photos');
+    try {
+      const next: SyncImage[] = [];
+      for (let i = 0; i < picked.length; i++) {
+        setStatus(`جارٍ تجهيز الصورة ${i + 1} من ${picked.length}…`);
+        next.push(await fileToJpegBase64(picked[i]));
+      }
+      setImages((prev) => [...prev, ...next]);
+      setStatus(`أُضيفت ${next.length} صورة إلى الحزمة.`);
+    } catch (e: any) {
+      flash(e.message || 'تعذر تجهيز الصورة');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const buildPackage = (): SyncPackage | null => {
+    if (!caseNumber.trim()) {
+      flash('اختر جلسة أو أدخل رقم القضية.');
+      return null;
+    }
+    if (!decision.trim()) {
+      flash('اكتب ما تم في الجلسة أولًا.');
+      return null;
+    }
+    const hearing = hearings.find((h) => h.id === hearingId);
+    return {
+      v: 1,
+      kind: 'whb-hearing-session',
+      id: newPackageId(),
+      exported_at: new Date().toISOString(),
+      hearing: {
+        id: hearing?.id,
+        case_number: caseNumber.trim(),
+        subject: hearing?.subject,
+        court: hearing?.court,
+        date: hearing?.date ? String(hearing.date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+        time: hearing?.time || undefined,
+        status: hearing?.status || undefined,
+        decision: decision.trim(),
+        next_date: nextDate || null,
+      },
+      images,
+    };
+  };
+
+  const uploadDirect = async () => {
+    const pkg = buildPackage();
+    if (!pkg) return;
+    setBusy('direct');
+    setStatus('جارٍ رفع المحضر ودمجه في ملف القضية…');
+    try {
+      const res = await api.post('/sync/import', { package: pkg });
+      setStatus(
+        `✓ حُفظ المحضر في ملف القضية (${res.images || 0} صورة مدمجة)${
+          res.next_hearing ? ` · الجلسة القادمة ${res.next_hearing}` : ''
+        }`
+      );
+    } catch (e: any) {
+      setStatus('');
+      flash(e.message || 'تعذّر الحفظ المباشر — جرّب تصدير الحزمة.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const exportPackage = async () => {
+    if (!caseNumber.trim()) return flash('اختر جلسة أو أدخل رقم القضية.');
+    if (!decision.trim()) return flash('اكتب ما تم في الجلسة قبل التصدير.');
+    if (passphrase.length < 8) return flash('كلمة سر الحزمة يجب أن تكون 8 أحرف على الأقل.');
+    if (passphrase !== confirm) return flash('تأكيد كلمة السر غير مطابق.');
+    const pkg = buildPackage();
+    if (!pkg) return;
+    setBusy('export');
+    setStatus('جارٍ تشفير الحزمة محليًا…');
+    try {
+      const text = await packSession(pkg, passphrase);
+      const blob = new Blob([text], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `WHB-${caseNumber.trim().replace(/[^\w-]+/g, '_')}-${pkg.hearing.date}.whbsync`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setStatus(`✓ تم إخراج الحزمة المشفرة (${(blob.size / 1024).toFixed(0)} كيلوبايت) — احفظ كلمة السر لتسليمها للمكتب.`);
+      setPassphrase('');
+      setConfirm('');
+    } catch (e: any) {
+      setStatus('');
+      flash(e.message || 'تعذر تصدير الحزمة');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const totalKb = images.reduce((n, img) => n + Math.round((img.data.length * 3) / 4 / 1024), 0);
+
+  return (
+    <section className="card sync-card">
+      <header className="module-head">
+        <h3>حزمة جلسة مشفرة (.whbsync)</h3>
+        <span className="pill">تعمل دون إنترنت</span>
+      </header>
+      <p className="muted small">
+        سجّل إجراء الجلسة والتاريخ القادم وصوّر المحاضر، ثم صدّرها في ملف مشفر واحد بكلمة سر. يفتحها المكتب على سطح
+        المكتب ويستوردها في ملف الموكل والقضية وسجل التدقيق — دون أي اتصال شبكي من الجوال.
+      </p>
+
+      <label>
+        الجلسة
+        <select value={hearingId} onChange={(e) => setHearingId(e.target.value)}>
+          <option value="">— إدخال يدوي لرقم القضية —</option>
+          {hearings.map((h) => (
+            <option key={h.id} value={h.id}>
+              {(h.date ? String(h.date).slice(0, 10) : '')} {h.time || ''} — {h.case_number} ({h.subject})
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="form-grid">
+        <label>
+          رقم القضية
+          <input value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="WHB-2026-00001" />
+        </label>
+        <label>
+          تاريخ الجلسة القادمة
+          <input className="date-input" type="date" value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
+        </label>
+        <label className="span-2">
+          إجراء الجلسة / ما تم فيها
+          <textarea
+            rows={3}
+            value={decision}
+            onChange={(e) => setDecision(e.target.value)}
+            placeholder="مثال: تأجيل الإجابة، تقديم مذكرة الخصم، حجز للحكم…"
+          />
+        </label>
+      </div>
+
+      <div className="sync-photos">
+        <div className="row-actions">
+          <button type="button" className="btn primary small" onClick={() => cameraRef.current?.click()} disabled={busy === 'photos'}>
+            📷 تصوير المحضر
+          </button>
+          <button type="button" className="btn ghost small" onClick={() => fileRef.current?.click()} disabled={busy === 'photos'}>
+            إضافة صور من الجهاز
+          </button>
+          <span className="muted small">
+            {images.length} صورة · ~{totalKb} كيلوبايت
+          </span>
+        </div>
+        <input
+          ref={cameraRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          multiple
+          className="hidden-input"
+          onChange={(e) => {
+            addPhotos(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden-input"
+          onChange={(e) => {
+            addPhotos(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        {images.length > 0 && (
+          <ul className="sync-photo-list">
+            {images.map((img, i) => (
+              <li key={`${img.name}-${i}`}>
+                <span>{img.name}</span>
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
+                >
+                  حذف
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="form-grid">
+        <label>
+          كلمة سر الحزمة
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            placeholder="8 أحرف على الأقل"
+          />
+        </label>
+        <label>
+          تأكيد كلمة السر
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            placeholder="أعد كتابتها"
+          />
+        </label>
+      </div>
+
+      {status && <div className="ok">{status}</div>}
+      <button
+        className="btn primary wide"
+        onClick={uploadDirect}
+        disabled={busy === 'direct' || busy === 'photos' || busy === 'export'}
+      >
+        {busy === 'direct' ? 'جارٍ الرفع والدمج…' : 'حفظ مباشر في ملف القضية (يتطلب اتصالًا)'}
+      </button>
+      <button
+        className="btn ghost wide"
+        onClick={exportPackage}
+        disabled={busy === 'export' || busy === 'photos' || busy === 'direct'}
+      >
+        {busy === 'export' ? 'جارٍ التشفير…' : 'تصدير حزمة جلسة مشفرة (.whbsync)'}
+      </button>
+      <p className="muted small">
+        التشفير يتم على الجوال (AES-256-GCM + PBKDF2). لا تُرسل الحزمة إلى أي خادم، وبدون كلمة السر لا يمكن فتحها.
+      </p>
     </section>
   );
 }
