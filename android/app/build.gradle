@@ -5,6 +5,11 @@ apply plugin: 'com.android.application'
 // وتُمرَّر في GitHub Actions من الـ Secrets عبر متغيرات ORG_GRADLE_PROJECT_*.
 def hasReleaseSigning = project.hasProperty('WHB_RELEASE_STORE_FILE')
 
+// رقم الإصدار: يُمرَّر من الـworkflow كخاصية Gradle (WHB_VERSION_CODE/WHB_VERSION_NAME)
+// مع قيم افتراضية حتى تعمل البناءات المحلية بلا إعداد إضافي
+def whbVersionCode = (project.findProperty('WHB_VERSION_CODE') ?: '1').toString().toInteger()
+def whbVersionName = (project.findProperty('WHB_VERSION_NAME') ?: '1.0').toString()
+
 android {
     namespace = "ly.whb.lexmobile"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -12,8 +17,8 @@ android {
         applicationId "ly.whb.lexmobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode whbVersionCode
+        versionName whbVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
