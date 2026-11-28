@@ -1,0 +1,62 @@
+name: Build Windows Installer (WHB Lex)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# بناء فقط: لا حاجة لأي صلاحية كتابة
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # مثبّت غير موقّع رقميًا: نمنع electron-builder من البحث عن شهادة توقيع
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+jobs:
+  build-windows:
+    name: بناء مثبّت Windows (NSIS x64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: جلب المستودع
+        uses: actions/checkout@v4
+
+      - name: تهيئة Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: تثبيت الاعتماديات
+        run: npm ci
+
+      # better-sqlite3 v13 يعتمد Node-API ويشحن prebuilds جاهزة لـ win32-x64
+      # (لذلك electron-builder.yml يضبط npmRebuild: false) — هذه الخطوة احتياطية
+      # ولا تُفشل البناء إن تعذّر التجميع من المصدر.
+      - name: إعادة بناء better-sqlite3 ليتوافق مع Electron
+        continue-on-error: true
+        run: npx --yes @electron/rebuild -f -w better-sqlite3
+
+      - name: بناء واجهة الويب
+        run: npm run build
+
+      - name: بناء حزمة التثبيت للويندوز
+        run: npx electron-builder --win nsis --publish never
+
+      - name: عرض ملفات المخرجات
+        run: Get-ChildItem -Path release -Filter *.exe | Format-Table Name, Length
+
+      - name: رفع مثبّت الويندوز إلى Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WHB-Lex-Windows-Setup
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 90
