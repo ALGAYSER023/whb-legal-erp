@@ -4,17 +4,31 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "نوع الحزمة: release (موقّعة) أو debug (غير موقّعة)"
+        type: choice
+        required: true
+        default: release
+        options:
+          - release
+          - debug
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-apk-${{ github.ref }}
+  group: build-apk-${{ github.ref }}-${{ inputs.variant || 'release' }}
   cancel-in-progress: true
+
+env:
+  BUILD_VARIANT: ${{ inputs.variant || 'release' }}
+  KEYSTORE_PATH: ${{ github.workspace }}/android/app/whb-release.jks
 
 jobs:
   build-apk:
-    name: بناء حزمة WHB-Lex-Mobile.apk
+    name: بناء حزمة WHB-Lex-Mobile (${{ inputs.variant || 'release' }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
@@ -37,6 +51,9 @@ jobs:
 
       - name: تهيئة Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # حزمة "tools" القديمة أُزيلت من مستودع Google وتُفشل الإجراء الافتراضي
+          packages: platform-tools
 
       - name: تثبيت منصة Android 36
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
@@ -50,17 +67,63 @@ jobs:
       - name: مزامنة Capacitor مع مشروع أندرويد
         run: npx cap sync android
 
+      - name: التحقق من توفر أسرار التوقيع
+        if: ${{ env.BUILD_VARIANT == 'release' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::السر $name غير مضبوط في Settings → Secrets and variables → Actions"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: استخراج مفتاح التوقيع من الـ Secrets
+        if: ${{ env.BUILD_VARIANT == 'release' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+      - name: بناء APK موقّع (Release)
+        if: ${{ env.BUILD_VARIANT == 'release' }}
+        working-directory: android
+        env:
+          ORG_GRADLE_PROJECT_WHB_RELEASE_STORE_FILE: ${{ env.KEYSTORE_PATH }}
+          ORG_GRADLE_PROJECT_WHB_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_WHB_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_WHB_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
       - name: بناء APK (Debug)
+        if: ${{ env.BUILD_VARIANT == 'debug' }}
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: تجهيز الملف باسم WHB-Lex-Mobile.apk
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk WHB-Lex-Mobile.apk
+      - name: تجهيز الملف النهائي
+        run: |
+          if [ "$BUILD_VARIANT" = "release" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk WHB-Lex-Mobile.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk WHB-Lex-Mobile.apk
+          fi
+          ls -lh WHB-Lex-Mobile.apk
 
       - name: رفع الـ APK إلى Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: WHB-Lex-Mobile.apk
+          name: WHB-Lex-Mobile-${{ env.BUILD_VARIANT }}.apk
           path: WHB-Lex-Mobile.apk
           if-no-files-found: error
           retention-days: 90
+
+      - name: حذف مفتاح التوقيع من مساحة العمل
+        if: ${{ always() && env.BUILD_VARIANT == 'release' }}
+        run: rm -f "$KEYSTORE_PATH"
