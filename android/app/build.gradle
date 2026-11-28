@@ -1,5 +1,10 @@
 apply plugin: 'com.android.application'
 
+// توقيع نسخة الإصدار: تُقرأ القيم من خصائص Gradle
+// (WHB_RELEASE_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD)
+// وتُمرَّر في GitHub Actions من الـ Secrets عبر متغيرات ORG_GRADLE_PROJECT_*.
+def hasReleaseSigning = project.hasProperty('WHB_RELEASE_STORE_FILE')
+
 android {
     namespace = "ly.whb.lexmobile"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,10 +21,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(project.property('WHB_RELEASE_STORE_FILE'))
+                storePassword project.property('WHB_RELEASE_STORE_PASSWORD')
+                keyAlias project.property('WHB_RELEASE_KEY_ALIAS')
+                keyPassword project.property('WHB_RELEASE_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

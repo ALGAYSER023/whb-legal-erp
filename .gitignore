@@ -31,6 +31,11 @@ android/app/build/
 android/local.properties
 android/app/src/main/assets/public/
 
+# مفتاح توقيع نسخة الإصدار — يُوفَّر عبر GitHub Secrets فقط، لا يُودَع أبدًا
+android/app/whb-release.jks
+*.jks
+*.keystore
+
 # صفحة التنزيل المؤقتة وملفات تشغيلها
 /downloads/server.log
 /downloads/server.pid
