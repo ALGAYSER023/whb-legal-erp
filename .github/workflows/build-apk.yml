@@ -36,6 +36,24 @@ jobs:
       - name: جلب المستودع
         uses: actions/checkout@v4
 
+      # يُنفَّذ أولًا ليفشل البناء في ثوانٍ بدل انتظار npm ci والبناء الكامل
+      - name: التحقق من توفر أسرار التوقيع
+        if: ${{ env.BUILD_VARIANT == 'release' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::السر $name غير مضبوط في Settings → Secrets and variables → Actions"
+              missing=1
+            fi
+          done
+          exit $missing
+
       - name: تهيئة Node.js
         uses: actions/setup-node@v4
         with:
@@ -66,23 +84,6 @@ jobs:
 
       - name: مزامنة Capacitor مع مشروع أندرويد
         run: npx cap sync android
-
-      - name: التحقق من توفر أسرار التوقيع
-        if: ${{ env.BUILD_VARIANT == 'release' }}
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          missing=0
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error::السر $name غير مضبوط في Settings → Secrets and variables → Actions"
-              missing=1
-            fi
-          done
-          exit $missing
 
       - name: استخراج مفتاح التوقيع من الـ Secrets
         if: ${{ env.BUILD_VARIANT == 'release' }}
