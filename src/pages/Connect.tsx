@@ -101,11 +101,19 @@ export default function Connect() {
     }
   };
 
+  /** مسح رمز QR: يفتح الكاميرا، يقرأ الرابط، يحفظه ويتصل بالخادم تلقائيًا */
   const scan = async () => {
     setBusy('scan');
     setError('');
+    setMessage('');
     setTesting(null);
     try {
+      // طلب صلاحية الكاميرا (أندرويد) — تُتجاهل على الويب بلا كاميرا أصلية
+      try {
+        await Camera.requestPermissions({ permissions: ['camera'] });
+      } catch {
+        /* التصوير عبر نية النظام يعمل حتى لو رُفضت الصلاحية */
+      }
       const photo = await Camera.getPhoto({
         resultType: CameraResultType.DataUrl,
         source: CameraSource.Camera,
@@ -120,8 +128,13 @@ export default function Connect() {
       const base = serverFromQr(text);
       if (!base) throw new Error('رمز QR لا يحتوي عنوان خادم صالح');
       setUrl(base);
-      setMessage(`قُرئ رمز الاتصال: ${base}`);
-      await test(base);
+      setMessage(`قُرئ رمز الاتصال: ${base} — جارٍ الحفظ…`);
+      if (!(await test(base))) {
+        throw new Error('قُرئ رمز QR لكن تعذّر الاتصال بالخادم — تحقق من الشبكة أو النفق');
+      }
+      if (base !== current) await disconnectServer();
+      await saveServerUrl(base);
+      window.location.replace('/');
     } catch (e: any) {
       setError(e?.message || 'تعذر مسح الرمز');
     } finally {
@@ -171,7 +184,7 @@ export default function Connect() {
 
         <div className="connect-actions">
           <button type="button" className="btn primary" onClick={scan} disabled={Boolean(busy)}>
-            {busy === 'scan' ? 'جارٍ المسح…' : '📷 مسح رمز QR'}
+            {busy === 'scan' ? 'جارٍ المسح…' : '📷 مسح رمز QR بالكاميرا'}
           </button>
           <button type="button" className="btn ghost" onClick={() => test(url)} disabled={Boolean(busy)}>
             {busy === 'test' ? 'جارٍ الاختبار…' : 'اختبار الاتصال'}
