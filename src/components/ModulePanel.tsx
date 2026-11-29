@@ -11,6 +11,9 @@ type Props = {
   fixed?: Record<string, string>;
   compact?: boolean;
   onChanged?: () => void;
+  /** فتح ملف تفصيلي للسجل — يُظهر زر «فتح الملف» في كل صف */
+  onOpen?: (row: any) => void;
+  openLabel?: string;
 };
 
 /** حقول طويلة لا تُعرض داخل الجدول المختصر */
@@ -79,7 +82,7 @@ export function refLabel(r: any) {
   );
 }
 
-export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onChanged }: Props) {
+export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onChanged, onOpen, openLabel }: Props) {
   const def: any = (MODULES as any)[moduleKey];
   const { perms } = useAuth();
   // التعديل النهائي منفصل عن الحذف؛ المتدرب يضيف مسودات فقط
@@ -263,6 +266,11 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
                   </td>
                 ))}
                 <td className="actions">
+                  {onOpen && (
+                    <button className="btn primary small" onClick={() => onOpen(row)}>
+                      {openLabel || 'فتح الملف'}
+                    </button>
+                  )}
                   {moduleKey === 'cases' && !canEdit && (
                     <button className="btn ghost small" onClick={() => setDraftFor(row)}>
                       رفع مسودة

@@ -16,6 +16,10 @@ import {
 } from '../shared/modules.js';
 import { SCHEMA_SQL, ADDITIVE_COLUMNS, ADDITIVE_INDEXES } from './schema.js';
 import { buildPdfFromJpegs, jpegSize } from './pdf.js';
+import { handleEstateRoutes } from './estates-extra.js';
+import { handleArbitrationRoutes } from './arbitration-extra.js';
+import { handleClientRoutes } from './clients-extra.js';
+import { handleFinanceRoutes } from './finance-extra.js';
 import { BRAND } from '../shared/brand.js';
 
 /** عملات المكتب الموحّدة — القائمة نفسها المستخدمة في الواجهة */
@@ -345,8 +349,13 @@ export async function currentUser(request, env) {
   if (!token && request.method === 'GET') {
     try {
       const url = new URL(request.url);
-      // معاينة الملفات داخل التطبيق الأصلي لا تستطيع إرسال ترويسة Authorization
-      if (url.pathname.startsWith('/api/files/')) token = url.searchParams.get('access_token') || null;
+      // معاينة الملفات وسندات الطباعة داخل التطبيق الأصلي لا تستطيع إرسال ترويسة Authorization
+      if (
+        url.pathname.startsWith('/api/files/') ||
+        /^\/api\/finance\/transactions\/[^/]+\/voucher$/.test(url.pathname)
+      ) {
+        token = url.searchParams.get('access_token') || null;
+      }
     } catch {
       /* ignore */
     }
@@ -3573,6 +3582,22 @@ async function handleApi(request, env, url) {
       .run();
     return json({ ok: true });
   }
+
+  /* ---- ملف التركة الكامل: ورثة/فروض/مواضع/جلسات/محاضر/تراكيز/تدقيق ---- */
+  const estateResponse = await handleEstateRoutes({ request, env, path, method, seg, user, perms, sameOrigin });
+  if (estateResponse) return estateResponse;
+
+  /* ---- ملف التحكيم الكامل: أطراف/هيئة/جلسات/مستندات/مذكرة/اتفاقية/حكم ---- */
+  const arbitrationResponse = await handleArbitrationRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
+  if (arbitrationResponse) return arbitrationResponse;
+
+  /* ---- ملف الموكل الموحّد ---- */
+  const clientResponse = await handleClientRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
+  if (clientResponse) return clientResponse;
+
+  /* ---- المالية: توقيع الاتفاقيات وسندات القبض/الصرف والوكلاء ---- */
+  const financeResponse = await handleFinanceRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
+  if (financeResponse) return financeResponse;
 
   /* ---- الموارد العامة (CRUD) ---- */
   const moduleKey = seg[1];

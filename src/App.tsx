@@ -20,6 +20,7 @@ import Settings from './pages/Settings';
 import Setup from './pages/Setup';
 import Activate from './pages/Activate';
 import Connect from './pages/Connect';
+import ClientPage from './pages/ClientPage';
 import { getServerUrl, isNativeApp } from './lib/connection';
 
 const PERM_OF: Record<string, string> = {
@@ -170,6 +171,7 @@ export default function App() {
         <Route path="/cases" element={<CasesPage />} />
         <Route path="/hearings" element={<HearingsPage />} />
         <Route path="/clients" element={<ModulePage moduleKey="clients" />} />
+        <Route path="/clients/:id" element={<ClientPage />} />
         <Route path="/archive" element={<ModulePage moduleKey="archive" />} />
         <Route path="/library" element={<ModulePage moduleKey="library" />} />
         <Route path="/finance" element={<FinancePage />} />

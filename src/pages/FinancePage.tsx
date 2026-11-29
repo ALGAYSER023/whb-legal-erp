@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import ModulePanel from '../components/ModulePanel';
 import { api, fmtMoney } from '../lib/api';
 import { CURRENCIES } from '../../shared/modules.js';
+import { AgreementsPanel, VouchersPanel } from '../components/FinanceExtras';
 
 type Rate = { code: string; name: string; rate: number; updated_at?: string | null };
 
@@ -148,6 +149,10 @@ export default function FinancePage() {
 
       <ModulePanel moduleKey="transactions" onChanged={load} />
 
+      <VouchersPanel />
+
+      <AgreementsPanel />
+
       <section className="card">
         <header className="module-head">
           <h3>حساب أمانات الموكلين</h3>
@@ -185,8 +190,9 @@ export default function FinancePage() {
       </section>
 
       <ModulePanel moduleKey="trust" onChanged={load} />
-      <ModulePanel moduleKey="agreements" />
+      <ModulePanel moduleKey="agreements" title="إدارة اتفاقيات الأتعاب (إنشاء وتعديل)" />
       <ModulePanel moduleKey="charges" />
+      <ModulePanel moduleKey="agents" />
     </div>
   );
 }

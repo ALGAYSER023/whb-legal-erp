@@ -219,6 +219,20 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
   created_at TEXT NOT NULL
 );
 
+/* الوكلاء الماليون (محصّلون/مندوبون) — جدول إضافي فقط */
+CREATE TABLE IF NOT EXISTS finance_agents (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  phone TEXT,
+  id_number TEXT,
+  kind TEXT NOT NULL DEFAULT 'محصّل',
+  commission_rate REAL NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS arbitration_cases (
   id TEXT PRIMARY KEY,
   ref TEXT NOT NULL UNIQUE,
@@ -553,6 +567,8 @@ export const ADDITIVE_COLUMNS = [
   ['hearings', 'office_commitments', 'TEXT'],
   ['hearings', 'opponent_commitments', 'TEXT'],
   ['hearings', 'manager_instructions', 'TEXT'],
+  // التراكيز المحسوبة ونسختها الموقّعة داخل ملف التركة (إضافة فقط)
+  ['estate_cases', 'concentration_json', 'TEXT'],
 ];
 
 export const ADDITIVE_INDEXES = [

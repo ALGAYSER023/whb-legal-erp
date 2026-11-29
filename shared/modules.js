@@ -253,6 +253,26 @@ export const MODULES = {
     required: ['title', 'kind', 'billing_mode'],
   },
 
+  agents: {
+    table: 'finance_agents',
+    label: 'الوكلاء الماليون',
+    singular: 'وكيل مالي',
+    icon: 'users',
+    search: ['name', 'phone', 'id_number', 'kind'],
+    order: 'name ASC',
+    perm: 'finance',
+    fields: {
+      name: ['text', 'اسم الوكيل'],
+      phone: ['text', 'الهاتف'],
+      id_number: ['text', 'رقم الهوية'],
+      kind: ['select', 'النوع', ['محصّل', 'مندوب', 'محاسب خارجي']],
+      commission_rate: ['number', 'نسبة العمولة %'],
+      active: ['number', 'نشط (1/0)'],
+      notes: ['textarea', 'ملاحظات'],
+    },
+    required: ['name'],
+  },
+
   charges: {
     table: 'finance_charges',
     label: 'المستحقات',
