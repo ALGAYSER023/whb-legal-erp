@@ -112,7 +112,10 @@ export const fmtMoney = (n: number | string | null | undefined) =>
 
 export const fmtDate = (v: string | null | undefined) => {
   if (!v) return '—';
-  const d = new Date(v);
+  // التواريخ المجرّدة (YYYY-MM-DD) تُقرأ محليًا لا بتوقيت UTC، وإلا انزاح اليوم
+  // في المناطق الزمنية سالبة الإزاحة
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v).slice(0, 10));
+  const d = iso ? new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])) : new Date(v);
   if (Number.isNaN(d.getTime())) return v;
   return new Intl.DateTimeFormat('ar-LY', { dateStyle: 'medium' }).format(d);
 };

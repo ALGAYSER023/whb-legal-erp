@@ -560,11 +560,27 @@ async function isAssignableStaff(env, id) {
   return Boolean(row);
 }
 
+/**
+ * أصول إضافية موثوقة لنشر الخادم خلف وكيل عكسي يغيّر Host (نفق/بروكسي)،
+ * تُضبط صراحةً في متغير البيئة WHB_ALLOWED_ORIGINS مفصولة بفواصل.
+ * لا تُفعَّل افتراضيًا، ولا تُستنتج من ترويسات الطلب.
+ */
+const EXTRA_ORIGINS = new Set(
+  (typeof process !== 'undefined' && process.env && process.env.WHB_ALLOWED_ORIGINS
+    ? String(process.env.WHB_ALLOWED_ORIGINS)
+    : ''
+  )
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+
 function sameOrigin(request) {
   const origin = request.headers.get('Origin');
   if (!origin) return true;
   // تطبيق الجوال الأصلي (Capacitor) — الحماية تبقى بجلسة الجهاز
   if (APP_ORIGINS.has(origin)) return true;
+  if (EXTRA_ORIGINS.has(origin)) return true;
   try {
     return new URL(origin).host === new URL(request.url).host;
   } catch {
