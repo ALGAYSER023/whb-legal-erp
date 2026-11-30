@@ -908,6 +908,24 @@ function SessionsTab({
                 <button className="btn ghost small" onClick={() => openPrint(id, 'minutes', `?session=${s.id}`)}>
                   🖨 طباعة نموذج المحضر
                 </button>
+                {!archived && canEdit && !locked && (
+                  <button
+                    className="btn danger small"
+                    onClick={async () => {
+                      const docs = data.exhibits.filter((x: AnyRow) => x.session_id === s.id).length;
+                      if (
+                        !window.confirm(
+                          `حذف مسودة الجلسة ${s.seq} (${s.minute_no})؟${docs ? ` ستُحذف معها ${docs} مستندًا غير مقفل.` : ''} يُسجَّل الحذف في سجل التدقيق.`
+                        )
+                      )
+                        return;
+                      if (archiveFor === s.id) setArchiveFor('');
+                      await run(() => api.del(`/arb/cases/${id}/sessions/${s.id}`), `حُذفت مسودة الجلسة ${s.minute_no}`);
+                    }}
+                  >
+                    🗑 حذف المسودة
+                  </button>
+                )}
               </div>
             </header>
 

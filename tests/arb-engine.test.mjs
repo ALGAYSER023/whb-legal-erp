@@ -318,6 +318,60 @@ test('تنبيهات مهل التحكيم: إصدار الحكم والطعن �
   assert.equal(denied.status, 403);
 });
 
+test('حذف مسودة جلسة: متاح للمحامي ومسجَّل في سجل التدقيق', async () => {
+  await ensureArbSchema(env);
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS audit_trail (id TEXT PRIMARY KEY, table_name TEXT, record_id TEXT, action TEXT,
+        actor_id TEXT, actor_name TEXT, actor_role TEXT, before_json TEXT, after_json TEXT, at TEXT)`
+    )
+    .run();
+  const lawyer = { perms: { modules: ['arbitration'], canEdit: true, canDelete: false } };
+
+  const created = await call('POST', '/api/arb/cases', {
+    subject: 'نزاع إيجار',
+    parties: [{ side: 'CL', name: 'المؤجر' }],
+    agreement: { file_key: 'uploads/2026/05/ag3.pdf', file_name: 'اتفاق3.pdf' },
+    deadline_months: 6,
+    deadline_start: '2026-02-01',
+  });
+  assert.equal(created.status, 201);
+  const caseId = created.data.case.id;
+
+  const s1 = await call('POST', `/api/arb/cases/${caseId}/sessions`, { session_date: '2026-02-10', place: 'قاعة أولى' }, lawyer);
+  assert.equal(s1.status, 201);
+  const sessionId = s1.data.sessions[0].id;
+
+  /* المحامي بلا صلاحية حذف عامة يحذف المسودة */
+  const removed = await call('DELETE', `/api/arb/cases/${caseId}/sessions/${sessionId}`, null, lawyer);
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.sessions.length, 0);
+
+  const audit = await db
+    .prepare("SELECT * FROM audit_trail WHERE record_id = ? AND action = 'حذف مسودة جلسة تحكيم'")
+    .bind(caseId)
+    .all();
+  assert.equal((audit.results || []).length, 1);
+  assert.match(audit.results[0].after_json, /ARB-/);
+
+  /* الحذف يحرر التسلسل لإنشاء جلسة بديلة */
+  const again = await call('POST', `/api/arb/cases/${caseId}/sessions`, { session_date: '2026-02-11' }, lawyer);
+  assert.equal(again.status, 201);
+  assert.equal(again.data.sessions[0].seq, 1);
+
+  /* المحضر المؤرشف يبقى محميًا من الحذف */
+  const archived = await call(
+    'POST',
+    `/api/arb/cases/${caseId}/sessions/${again.data.sessions[0].id}/archive`,
+    { file_key: 'uploads/2026/05/min3.pdf', file_name: 'محضر3.pdf', decisions: 'ختم المرافعة' },
+    lawyer
+  );
+  assert.equal(archived.status, 200);
+  const blocked = await call('DELETE', `/api/arb/cases/${caseId}/sessions/${again.data.sessions[0].id}`, null, lawyer);
+  assert.equal(blocked.status, 423);
+  assert.match(blocked.data.error, /مؤرشف/);
+});
+
 test.after(() => {
   try {
     db.close();

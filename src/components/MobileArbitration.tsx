@@ -96,6 +96,21 @@ export default function MobileArbitration() {
     }
   };
 
+  const removeDraft = async (session: any) => {
+    if (!window.confirm(`حذف مسودة الجلسة ${session.minute_no}؟ يُسجَّل الحذف في سجل التدقيق.`)) return;
+    setBusy(true);
+    try {
+      await api.del(`/arb/cases/${selected.id}/sessions/${session.id}`);
+      await loadCase(selected.id);
+      await loadCases();
+      flash('حُذفت مسودة الجلسة — يمكنك إنشاء الجلسات من جديد');
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="card arb-mobile">
       <header className="module-head">
@@ -185,7 +200,12 @@ export default function MobileArbitration() {
                       </a>
                     ) : null
                   ) : (
-                    <UploadMinutes disabled={busy} onArchive={(file, decisions, tags) => archive(s, file, decisions, tags)} />
+                    <div className="stack-sm">
+                      <UploadMinutes disabled={busy} onArchive={(file, decisions, tags) => archive(s, file, decisions, tags)} />
+                      <button className="btn danger small" disabled={busy} onClick={() => removeDraft(s)}>
+                        🗑 حذف المسودة
+                      </button>
+                    </div>
                   )}
                 </div>
               ))}

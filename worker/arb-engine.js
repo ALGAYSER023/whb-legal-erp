@@ -1211,11 +1211,24 @@ export async function handleArbRoutes(ctx) {
       }
 
       if (method === 'DELETE') {
-        if (!perms.canDelete) return fail('لا تملك صلاحية الحذف', 403);
-        if (session.status === 'archived_locked') return fail('المحضر مؤرشف ومقفل — الحذف ممنوع', 423);
+        /* المحامي يملك التحرير وليس بالضرورة صلاحية الحذف العامة — إلغاء المسودة مسموح له */
+        if (!canEditArb(perms) && !perms.canDelete) return fail('صلاحيتك للقراءة فقط — لا حذف', 403);
+        if (lockedFor(row, user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+        if (session.status === 'archived_locked') {
+          return fail('المحضر مؤرشف ومقفل — لا يُعدّل ولا يُحذف', 423);
+        }
+        const docs = await env.DB.prepare('SELECT COUNT(*) AS n FROM arb_exhibits WHERE session_id = ?')
+          .bind(sessionId)
+          .first();
         await env.DB.prepare('DELETE FROM arb_exhibits WHERE session_id = ?').bind(sessionId).run();
         await env.DB.prepare('DELETE FROM arb_sessions WHERE id = ?').bind(sessionId).run();
-        await auditArb(env, user, caseId, 'حذف جلسة تحكيم', session.minute_no);
+        await auditArb(
+          env,
+          user,
+          caseId,
+          'حذف مسودة جلسة تحكيم',
+          `${session.minute_no} — ${session.session_date || 'بلا تاريخ'}${Number(docs?.n) ? ` — حُذف ${Number(docs.n)} مستندًا` : ''} — مسودة غير مؤرشفة`
+        );
         return ok(await loadCase(env, caseId));
       }
     }
