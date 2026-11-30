@@ -114,6 +114,10 @@ test('الدوال النقية: الترقيم والمساحات والمهل'
   assert.equal(areaToSqm(2, 'قصبة عشاري'), 40.5);
   assert.equal(areaToSqm(150, 'متر مربع'), 150);
   assert.equal(areaFromSqm(29.16, 'قصبة هادوي'), 1);
+  /* «حبل» مرادف للقصبة الهادوي، و«جزاف» بلا مساحة مقاسة */
+  assert.equal(areaToSqm(2, 'حبل'), 58.32);
+  assert.equal(areaToSqm(5, 'جزاف'), 0);
+  assert.equal(areaFromSqm(12, 'جزاف'), 0);
   assert.equal(surveyObjectionDue('2026-03-01'), '2026-03-15');
   assert.equal(majorityDate('2012-05-10'), '2030-05-10');
 });
@@ -140,6 +144,14 @@ test('محرك الإرث: الفروض والعول والتوزيع المال
   assert.ok(Math.abs(daughter.percent - 29.1667) < 0.01);
   assert.ok(Math.abs(son.amount + daughter.amount + wife.amount - 900000) < 0.1);
   assert.equal(result.totals.area_sqm, 58.32);
+  /* تصحيح المسألة: أسهم صحيحة من أصل 24 (٣ + ١٤ + ٧) وقيمة السهم الواحد */
+  assert.equal(result.totals.shares_total, 24);
+  assert.equal(result.totals.shares_complete, true);
+  assert.equal(wife.share, 3);
+  assert.equal(son.share, 14);
+  assert.equal(daughter.share, 7);
+  assert.equal(result.rows.reduce((s, r) => s + (r.share || 0), 0), 24);
+  assert.ok(Math.abs(result.totals.share_value - 37500) < 0.01);
 
   /* العول: زوج + أم + أخت شقيقة */
   const aul = computeEstateShares({
@@ -326,7 +338,17 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   const print = await call('GET', `/api/est/cases/${caseId}/print/inventory`);
   assert.equal(print.status, 200);
   assert.match(print.data, /مكتب البركة للمحاماة/);
-  assert.match(print.data, /وثيقة حصر أصول/);
+  assert.match(print.data, /بيان المسح والأثمان/);
+  assert.match(print.data, /سعر الوحدة/);
+
+  /* تراكيز الأسهم: صفحة «المتعين لـ» لكل وارث، وفَرز سردي لوارث واحد */
+  const tarkeazPrint = await call('GET', `/api/est/cases/${caseId}/print/tarkeaz`);
+  assert.equal(tarkeazPrint.status, 200);
+  assert.match(tarkeazPrint.data, /المتعين لـسعاد/);
+  assert.match(tarkeazPrint.data, /سهماً/);
+  const farzPrint = await call('GET', `/api/est/cases/${caseId}/print/farz?heir=${encodeURIComponent('سعاد')}`);
+  assert.equal(farzPrint.status, 200);
+  assert.match(farzPrint.data, /فالذي تعيّن لـ\(سعاد\)/);
 
   const minutesPrint = await call('GET', `/api/est/cases/${caseId}/print/minutes?session=${sessionId}`);
   assert.match(minutesPrint.data, /EST-2026-001-MIN-1/);

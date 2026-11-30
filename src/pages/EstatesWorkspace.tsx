@@ -37,7 +37,10 @@ const SCHOOLS: [string, string][] = [
   ['hanbali', 'الحنبلي'],
   ['hanafi', 'الحنفي'],
 ];
-const UNITS = ['قصبة هادوي', 'قصبة عشاري', 'متر مربع'];
+const UNITS = ['قصبة هادوي', 'قصبة عشاري', 'حبل', 'متر مربع', 'جزاف'];
+/** معاملات الوحدات اليمنية — «حبل» مرادف للقصبة الهادوي، و«جزاف» بلا مساحة */
+const UNIT_FACTOR: Record<string, number> = { 'قصبة هادوي': 29.16, 'قصبة عشاري': 20.25, 'حبل': 29.16, 'متر مربع': 1, 'جزاف': 0 };
+const toSqm = (area: any, unit: string) => Number(((Number(area) || 0) * (UNIT_FACTOR[unit] ?? 1)).toFixed(2));
 const ASSET_KINDS = ['عقار', 'منقول', 'رصيد بنكي', 'أسهم'];
 const LIABILITY_KINDS = ['دين للورثة', 'دين للغير', 'مصاريف تجهيز', 'وصية نافذة', 'أتعاب قسامين', 'أتعاب عدول', 'أتعاب مهندس'];
 const PROOF_TYPES = ['انحصار وراثة رسمي', 'قرار إحالة من المحكمة', 'اتفاق تحكيم وقسمة رضائي'];
@@ -59,8 +62,10 @@ const emptyAsset = (): AnyRow => ({
   boundary_east: '',
   boundary_west: '',
   deed_no: '',
+  plot_no: '',
   area: 0,
   unit: 'متر مربع',
+  unit_price: 0,
   value: 0,
 });
 const emptyLiability = (): AnyRow => ({ kind: 'دين للغير', title: '', amount: 0, beneficiary: '', payment_method: 'على الورثة كلٌّ بقدر نصيبه' });
@@ -938,6 +943,8 @@ function AssetsTab({ data, id, canEdit, run }: { data: any; id: string; canEdit:
                 <th>المساحة</th>
                 <th>الوحدة</th>
                 <th>م²</th>
+                <th>سعر الوحدة</th>
+                <th>القطعة</th>
                 <th>التقييم</th>
                 <th>البصيرة</th>
                 <th />
@@ -976,7 +983,13 @@ function AssetsTab({ data, id, canEdit, run }: { data: any; id: string; canEdit:
                       ))}
                     </select>
                   </td>
-                  <td>{(Number(r.area || 0) * (r.unit === 'قصبة هادوي' ? 29.16 : r.unit === 'قصبة عشاري' ? 20.25 : 1)).toFixed(2)}</td>
+                  <td>{r.unit === 'جزاف' ? '—' : toSqm(r.area, r.unit).toFixed(2)}</td>
+                  <td>
+                    <input type="number" min={0} value={r.unit_price ?? 0} onChange={(e) => setAt(i, { unit_price: Number(e.target.value) })} />
+                  </td>
+                  <td>
+                    <input value={r.plot_no || ''} onChange={(e) => setAt(i, { plot_no: e.target.value })} />
+                  </td>
                   <td>
                     <input type="number" min={0} value={r.value ?? 0} onChange={(e) => setAt(i, { value: Number(e.target.value) })} />
                   </td>
@@ -1374,6 +1387,9 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
   const [court, setCourt] = useState({ court_name: data.distributions?.farz?.court_name || '', court_reg_no: data.distributions?.farz?.court_reg_no || '' });
   const [signed, setSigned] = useState<Record<string, any>>({});
   const [delivery, setDelivery] = useState<any>({ name: '', delivered_at: '', file: null });
+  const [farzHeir, setFarzHeir] = useState('');
+  const heirsWithShare = (data.inheritance?.rows || []).filter((r: AnyRow) => r.percent > 0);
+  const sharesTotal = data.inheritance?.totals?.shares_total;
 
   const kinds: [string, string, boolean][] = [
     ['tarkeaz', 'تراكيز القسمة', true],
@@ -1400,6 +1416,11 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
                   ? 'فرز ما آل إلى كل وارث مع خانة رقم قيد الفروز بالمحكمة، ويشترط قفل التراكيز أولًا.'
                   : 'سجل استلام كل وارث لفرزته مع صورة توقيعه، ويشترط قفل الفروز أولًا.'}
             </p>
+            {kind !== 'delivery' && sharesTotal ? (
+              <p className="muted small">
+                صحة المسألة من {sharesTotal} سهماً — قيمة السهم {fmtMoney(data.inheritance.totals.share_value)} ريال.
+              </p>
+            ) : null}
             {kind === 'farz' && (
               <div className="grid-2">
                 <Field label="اسم المحكمة">
@@ -1418,9 +1439,30 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
               >
                 {doc ? 'إعادة التوليد' : 'توليد'}
               </button>
-              <a className="btn ghost small" href={printUrl(`/est/cases/${id}/print/${kind}`)} target="_blank" rel="noreferrer">
-                🖨 طباعة
-              </a>
+              {kind === 'farz' ? (
+                <>
+                  <select value={farzHeir} onChange={(e) => setFarzHeir(e.target.value)} title="اطبع فرز وارث واحد أو الجميع">
+                    <option value="">كل الورثة</option>
+                    {heirsWithShare.map((r: AnyRow) => (
+                      <option key={r.name} value={r.name}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                  <a
+                    className="btn ghost small"
+                    href={printUrl(`/est/cases/${id}/print/farz${farzHeir ? `?heir=${encodeURIComponent(farzHeir)}` : ''}`)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    🖨 طباعة {farzHeir ? 'فرز الوارث' : 'كل الفروز'}
+                  </a>
+                </>
+              ) : (
+                <a className="btn ghost small" href={printUrl(`/est/cases/${id}/print/${kind}`)} target="_blank" rel="noreferrer">
+                  🖨 طباعة
+                </a>
+              )}
               {doc?.signed_file_key && (
                 <a className="btn ghost small" href={fileUrl(doc.signed_file_key)} target="_blank" rel="noreferrer">
                   عرض الموقّع
@@ -2032,7 +2074,9 @@ function NewEstateWizard({ onClose, onCreated }: { onClose: () => void; onCreate
                       <option key={u}>{u}</option>
                     ))}
                   </select>
+                  <input type="number" placeholder="سعر الوحدة" value={a.unit_price ?? 0} onChange={(e) => setAsset(i, { unit_price: Number(e.target.value) })} />
                   <input type="number" placeholder="التقييم" value={a.value} onChange={(e) => setAsset(i, { value: Number(e.target.value) })} />
+                  <input placeholder="رقم القطعة بالمخطط" value={a.plot_no || ''} onChange={(e) => setAsset(i, { plot_no: e.target.value })} />
                   <input placeholder="البصيرة" value={a.deed_no} onChange={(e) => setAsset(i, { deed_no: e.target.value })} />
                   <button className="btn ghost small" onClick={() => set({ assets: w.assets.filter((_: AnyRow, idx: number) => idx !== i) })}>
                     حذف

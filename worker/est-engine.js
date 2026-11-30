@@ -49,8 +49,14 @@ export const DISTRIBUTION_LABELS = { tarkeaz: 'تراكيز القسمة', farz:
 export const SURVEY_UNITS = {
   'قصبة هادوي': 29.16,
   'قصبة عشاري': 20.25,
+  // «الحبل» في محاضر القسمة اليمنية = القصبة الهادوي
+  'حبل': 29.16,
   'متر مربع': 1,
+  // الجزاف: ثمن إجمالي بلا مساحة مقاسة (أعراض ومساقي وملحقات)
+  'جزاف': 0,
 };
+
+export const LUMP_UNIT = 'جزاف';
 
 /** مهلة الاعتراض على تقرير الخبير المساحي (يومًا من تاريخ التقرير) */
 export const SURVEY_OBJECTION_DAYS = 14;
@@ -80,12 +86,14 @@ export function formatExhibitCode(minuteNo, heirSeq, seq) {
 
 /** تحويل المساحة إلى متر مربع حسب الوحدة اليمنية */
 export function areaToSqm(area, unit) {
+  if (unit === LUMP_UNIT) return 0;
   const factor = SURVEY_UNITS[unit] || 1;
   return Number((num(area) * factor).toFixed(4));
 }
 
 /** تحويل متر مربع إلى وحدة يمنية */
 export function areaFromSqm(sqm, unit) {
+  if (unit === LUMP_UNIT) return 0;
   const factor = SURVEY_UNITS[unit] || 1;
   return Number((num(sqm) / factor).toFixed(4));
 }
@@ -225,6 +233,22 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
     warnings.push(`مجموع الأنصبة ${totalPercent}% — يجب أن يكتمل التوزيع 100% قبل الحفظ أو الطباعة.`);
   }
 
+  /* تصحيح المسألة: أسهم صحيحة من أصل مقام الفروض (مثل: ٩٦ سهماً)
+     حتى تُطبع التراكيز والفروز بصيغة المحاضر اليمنية لا بنسب وكسور فقط. */
+  const sharesTotal = Number(farz.base) || 0;
+  let sharesComplete = sharesTotal > 0;
+  for (const row of rows) {
+    if (!(row.percent > 0) || !sharesTotal) {
+      row.share = null;
+      continue;
+    }
+    const exact = (row.percent * sharesTotal) / 100;
+    const rounded = Math.round(exact);
+    /* التوزيع يُحفظ بنسب مقربة (٦ منازل)، فأي فرق دون نصف سهم هو تقريب حسابي */
+    row.share = Math.abs(exact - rounded) < 0.001 ? rounded : null;
+    if (row.share === null) sharesComplete = false;
+  }
+
   return {
     school: farz.school,
     school_label: farz.school_label,
@@ -234,6 +258,9 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
       gross: Number(gross.toFixed(2)),
       debts: Number(debts.toFixed(2)),
       net,
+      shares_total: sharesTotal || null,
+      shares_complete: sharesComplete,
+      share_value: sharesTotal ? Number((net / sharesTotal).toFixed(2)) : null,
       area_sqm: Number(totalArea.toFixed(4)),
       area_by_unit: Object.fromEntries(
         Object.keys(SURVEY_UNITS).map((unit) => [unit, areaFromSqm(totalArea, unit)])
@@ -335,6 +362,8 @@ const EST_TABLES = [
     area REAL NOT NULL DEFAULT 0,
     unit TEXT NOT NULL DEFAULT 'متر مربع',
     area_sqm REAL NOT NULL DEFAULT 0,
+    unit_price REAL NOT NULL DEFAULT 0,
+    plot_no TEXT,
     value REAL NOT NULL DEFAULT 0,
     photos_json TEXT NOT NULL DEFAULT '[]',
     notes TEXT,
@@ -464,6 +493,8 @@ export async function ensureEstSchema(env) {
     ['est_cases', 'draft_facts', 'TEXT'],
     ['est_cases', 'draft_concentration', 'TEXT'],
     ['est_cases', 'draft_distribution', 'TEXT'],
+    ['est_assets', 'unit_price', 'REAL NOT NULL DEFAULT 0'],
+    ['est_assets', 'plot_no', 'TEXT'],
   ];
   for (const [table, column, def] of additions) {
     try {
@@ -582,12 +613,16 @@ function estSheet({ office, kind, title, ref, date, bodyHtml, extraCss = '' }) {
   .sig-grid div { border-top: 1px dashed #a9b6cf; padding-top: 6px; text-align: center; font-size: 11.5px; color: var(--muted); min-height: 48px; }
   .map-note { border:1px dashed #a9b6cf; height:34mm; display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--muted); margin:8px 0; }
   .total-row { background:#f7f9fe; font-weight:700; }
+  .heir-block { page-break-inside: avoid; }
+  .page-break { page-break-before: always; }
+  .muted.small, .muted { color:#6b7890; }
+  .small { font-size:10.5px; }
   ${extraCss}
 </style></head>
 <body>
   <div class="sheet">
     ${letterheadHeader(office)}
-    <div class="est-band"><span>المرجع: ${esc(ref)}</span><span>التاريخ: ${esc(date || today())}</span></div>
+    <div class="est-band"><span>المرجع: ${esc(ref)}</span><span>التاريخ: ${esc(gregDate(date || today()))}م${hijriDate(date || today()) ? ` — الموافق ${esc(hijriDate(date || today()))}` : ''}</span></div>
     <div class="doc-kind">${esc(kind)}</div>
     <h1 class="doc-title">${esc(title)}</h1>
     ${bodyHtml}
@@ -598,6 +633,30 @@ function estSheet({ office, kind, title, ref, date, bodyHtml, extraCss = '' }) {
     <div class="hint">تُطبع الصفحة بترويسة المكتب المسجّلة في الإعدادات تلقائيًا.</div>
   </div>
 </body></html>`;
+}
+
+/** رقم بصيغة مجموعة الآلاف بالفاصلة — كما في المحاضر */
+const numText = (value) => num(value).toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+/** تاريخ ميلادي مختصر د/ش/س من YYYY-MM-DD */
+function gregDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').slice(0, 10));
+  return m ? `${Number(m[3])}/${Number(m[2])}/${m[1]}` : String(iso || '');
+}
+
+/** التاريخ الهجري المقارن في المطبوعات (أم القرى) */
+function hijriDate(iso) {
+  const base = String(iso || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(base)) return '';
+  try {
+    return new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(`${base}T12:00:00Z`));
+  } catch {
+    return '';
+  }
 }
 
 const ruledLines = (n = 8) =>
@@ -837,32 +896,70 @@ async function printCaseCover(env, data) {
   });
 }
 
+/** وصف سطر الأصل: العنوان والموضع ورقم القطعة في المخطط والحدود */
+function assetDescription(a) {
+  const parts = [a.title];
+  if (a.location) parts.push(a.location);
+  if (a.plot_no) parts.push(`قطعة رقم ${a.plot_no} في المخطط الهندسي`);
+  const bounds = [
+    ['شمالًا', a.boundary_north],
+    ['جنوبًا', a.boundary_south],
+    ['شرقًا', a.boundary_east],
+    ['غربًا', a.boundary_west],
+  ]
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${k} ${v}`)
+    .join('، ');
+  if (bounds) parts.push(`الحدود: ${bounds}`);
+  const deed = String(a.deed_no || '').replace(/^\s*بصيرة\s*/, '').trim();
+  if (deed) parts.push(`بصيرة ${deed}`);
+  return parts.join(' — ');
+}
+
+/** مساحة الأصل بوحدته المعروضة، مع التمييز لوحدة الجزاف */
+function assetAreaText(a) {
+  return a.unit === LUMP_UNIT ? 'جزاف' : `${numText(a.area)} ${a.unit}`;
+}
+
+/** سعر الوحدة كما يظهر في بيان المسح والأثمان */
+function assetUnitPriceText(a) {
+  if (a.unit === LUMP_UNIT) return 'جزاف';
+  /* سعر الوحدة يُدخل يدويًا من بيان المسح، وإلا يُستخرج من (الثمن ÷ المساحة) */
+  const price = num(a.unit_price) > 0 ? num(a.unit_price) : num(a.area) > 0 ? num(a.value) / num(a.area) : 0;
+  if (!(price > 0)) return '—';
+  return numText(price);
+}
+
 async function printInventory(env, data) {
   const office = await estOffice(env);
   const c = data.case;
+  const t = data.inheritance.totals;
+  const rowsHtml = data.assets
+    .map(
+      (a, i) =>
+        `<tr><td>${i + 1}</td><td>${esc(assetDescription(a))}</td><td>${esc(assetAreaText(a))}</td><td>${esc(
+          assetUnitPriceText(a)
+        )}</td><td>${numText(a.value)}</td></tr>`
+    )
+    .join('');
   const body = `
-    <p>أُعدّت هذه الوثيقة لحصر أصول تركة المرحوم/ة ${esc(c.deceased_name)} وبيانات مسحها وتقييمها، تمهيدًا لقسمتها بين الورثة الشرعيين.</p>
+    <p>أُعدّ هذا البيان لحصر متروك المورث/ة ${esc(c.deceased_name)} وبيان مساحاته وأثمانه بعد المسح والتقييم الميداني، تمهيدًا لتركيز الأسهم بين ورثته الشرعيين ثم فرز القسمة.</p>
     <table class="kv">
       <tr><th>رقم ملف التركة</th><td>${esc(c.case_no)}</td></tr>
-      <tr><th>المورث</th><td>${esc(c.deceased_name)}</td></tr>
-      <tr><th>تاريخ الوفاة</th><td>${esc(c.deceased_death_date || '')}</td></tr>
+      <tr><th>المورث/ة</th><td>${esc(c.deceased_name)}</td></tr>
+      <tr><th>تاريخ الوفاة</th><td>${esc(gregDate(c.deceased_death_date || ''))}</td></tr>
       <tr><th>رقم شهادة الوفاة</th><td>${esc(c.deceased_cert_no || '—')}</td></tr>
-      <tr><th>الرقم الوطني</th><td>${esc(c.deceased_national_id || '—')}</td></tr>
     </table>
-    <div class="est-section"><h3>الأصول والمساحات</h3>
-      ${assetsTable(data.assets)}
-      ${data.assets
-        .map(
-          (a, i) => `<div class="est-section"><h3>الأصل ${i + 1}: ${esc(a.title)}</h3>
-        <p><b>الحدود:</b> شمالًا ${esc(a.boundary_north || '—')}، جنوبًا ${esc(a.boundary_south || '—')}، شرقًا ${esc(
-            a.boundary_east || '—'
-          )}، غربًا ${esc(a.boundary_west || '—')}</p>
-        <p><b>المساحة:</b> ${esc(String(a.area || 0))} ${esc(a.unit)} (${esc(String(a.area_sqm || 0))} م²) — <b>التقييم:</b> ${esc(
-            String(a.value || 0)
-          )}</p>
-        <p><b>نوع الملكية:</b> ${esc(a.origin || 'إرث')} ${a.deed_no ? `— بصيرة ${esc(a.deed_no)}` : ''}</p></div>`
-        )
-        .join('')}
+    <div class="est-section"><h3>بيان المسح والأثمان</h3>
+      ${
+        data.assets.length
+          ? `<table class="kv"><thead><tr><th>#</th><th>البيان</th><th>المساحة</th><th>سعر الوحدة</th><th>إجمالي الثمن</th></tr></thead><tbody>
+        ${rowsHtml}
+        <tr class="total-row"><td colspan="4">الإجمالي</td><td>${numText(t.gross)}</td></tr>
+      </tbody></table>`
+          : '<p class="muted">— لم تُحصر أصول —</p>'
+      }
+      ${t.area_sqm ? `<p class="muted small">مجموع المساحات المقاسة: ${numText(t.area_sqm)} م² (بحسب وحدات كل أصل).</p>` : ''}
     </div>
     <div class="est-section"><h3>الخصوم والديون ونفقات القسمة</h3>
       ${
@@ -870,7 +967,7 @@ async function printInventory(env, data) {
           ? `<table class="kv"><thead><tr><th>النوع</th><th>البيان</th><th>المبلغ</th><th>المستفيد</th><th>طريقة السداد</th></tr></thead><tbody>${data.liabilities
               .map(
                 (l) =>
-                  `<tr><td>${esc(l.kind)}</td><td>${esc(l.title)}</td><td>${esc(String(l.amount))}</td><td>${esc(
+                  `<tr><td>${esc(l.kind)}</td><td>${esc(l.title)}</td><td>${numText(l.amount)}</td><td>${esc(
                     l.beneficiary || '—'
                   )}</td><td>${esc(l.payment_method || '')}</td></tr>`
               )
@@ -878,14 +975,12 @@ async function printInventory(env, data) {
           : '<p class="muted">— لا ديون مسجلة —</p>'
       }
     </div>
-    <p><b>إجمالي قيمة الأصول:</b> ${esc(String(data.inheritance.totals.gross))} — <b>مجموع الخصوم:</b> ${esc(
-      String(data.inheritance.totals.debts)
-    )} — <b>الصافي:</b> ${esc(String(data.inheritance.totals.net))}</p>
-    <div class="sig-grid"><div>أمين السر</div><div>المهندس المساحي</div><div>القسّامون والعدول</div><div>ختم المكتب</div></div>`;
+    <p><b>إجمالي قيمة الأصول:</b> ${numText(t.gross)} — <b>مجموع الخصوم:</b> ${numText(t.debts)} — <b>الصافي:</b> ${numText(t.net)}</p>
+    <div class="sig-grid"><div>القسّامون</div><div>عدول القسمة</div><div>المتقاسمون</div><div>ختم المكتب</div></div>`;
   return estSheet({
     office,
-    kind: 'وثيقة حصر أصول',
-    title: 'وثيقة حصر أصول التركة وبيانات المسح',
+    kind: 'بيان المسح والأثمان',
+    title: 'بيان المسح والأثمان لمتروك المورث/ة',
     ref: `INV-${c.case_no}`,
     date: today(),
     bodyHtml: body,
@@ -966,97 +1061,147 @@ async function printProject(env, data) {
   });
 }
 
-function distributionBody(data, kind) {
+/** أسماء الهيئة بحسب الصفة كما تُذكر في صدر المحضر */
+function committeeNames(data, role) {
+  return (data.experts || [])
+    .filter((e) => e.role === role && text(e.name))
+    .map((e) => e.name)
+    .join('، ');
+}
+
+/** صدر وثيقة التركيز/الفرز: الورثة وتصحيح المسألة وقيم الأنصبة */
+function estatePreamble(data, kind) {
   const c = data.case;
+  const t = data.inheritance.totals;
   const rows = data.inheritance.rows.filter((r) => r.percent > 0);
-  const totals = data.inheritance.totals;
-  if (kind === 'tarkeaz') {
-    return `
-      <p>بعد الاطلاع على مستندات حصر الورثة وبيانات المسح والتقييم، جرى تركيز الأنصبة الشرعية لكل وارث في أعيان التركة على النحو المبين أدناه، وذلك تمهيدًا لإجراء الفرز والتسليم.</p>
-      <div class="est-section"><h3>ديباجة التركيز</h3>
-        <p>في ملف التركة رقم ${esc(c.case_no)} الخاص بتركة المرحوم/ة ${esc(c.deceased_name)}، وبعد خصم الديون ونفقات القسمة من إجمالي التركة
-        (${esc(String(totals.gross))}) بمقدار (${esc(String(totals.debts))})، يكون صافي التركة (${esc(
-          String(totals.net)
-        )})، ويُوزَّع على الورثة وفق فروضهم الشرعية الآتية:</p>
-      </div>
-      <div class="est-section"><h3>تراكيز الأنصبة</h3>
-        <table class="kv"><thead><tr><th>الوارث</th><th>السهم</th><th>النسبة</th><th>النصيب المالي</th><th>المساحة (م²)</th><th>وصف العين والحدود</th></tr></thead><tbody>
-        ${rows
-          .map(
-            (r) =>
-              `<tr><td>${esc(r.name)}</td><td>${esc(r.fraction)}</td><td>${esc(String(r.percent))}%</td><td>${esc(
-                String(r.amount)
-              )}</td><td>${esc(String(r.area_sqm))}</td><td>${esc(
-                data.assets.map((a) => `${a.title} (${a.location || '—'})`).join(' / ') || '—'
-              )}</td></tr>`
-          )
-          .join('')}
-        </tbody></table>
-        ${data.assets.length ? '<div class="map-note">يُدمج الكروكي الهندسي المصغّر هنا عند الطباعة من ملف التركة</div>' : ''}
-      </div>
-      <div class="sig-grid"><div>القسّام</div><div>العدول</div><div>أمين السر</div><div>الورثة</div></div>`;
-  }
-  if (kind === 'farz') {
-    const saved = data.distributions.farz?.payload?.allocations;
-    return `
-      <p>بعد توقيع تراكيز القسمة، جرى فرز أعيان التركة وتخصيص ما آل إلى كل وارث بحسب نصيبه الشرعي، على النحو التالي:</p>
-      <div class="est-section"><h3>ديباجة الفرز</h3>
-        <p>ملف التركة ${esc(c.case_no)} — تركة ${esc(c.deceased_name)} — إجمالي المساحة ${esc(
-          String(totals.area_sqm)
-        )} م² — صافي القيمة ${esc(String(totals.net))}.</p>
-      </div>
-      <div class="est-section"><h3>فروز القسمة</h3>
-        <table class="kv"><thead><tr><th>الوارث</th><th>النسبة</th><th>ما آل إليه</th><th>المساحة (م²)</th><th>القيمة</th></tr></thead><tbody>
-        ${(saved && saved.length ? saved : rows)
-          .map(
-            (r) =>
-              `<tr><td>${esc(r.name)}</td><td>${esc(String(r.percent))}%</td><td>${esc(
-                r.allocation || data.assets.map((a) => a.title).join(' / ') || '—'
-              )}</td><td>${esc(String(r.area_sqm))}</td><td>${esc(String(r.amount))}</td></tr>`
-          )
-          .join('')}
-        </tbody></table>
-        ${
-          data.distributions.farz?.court_reg_no
-            ? `<p><b>رقم قيد الفروز بالمحكمة:</b> ${esc(data.distributions.farz.court_reg_no)} — <b>المحكمة:</b> ${esc(
-                data.distributions.farz.court_name || ''
-              )}</p>`
-            : ''
-        }
-      </div>
-      <div class="sig-grid"><div>القسّام</div><div>العدول</div><div>أمين السر</div><div>الورثة</div></div>`;
-  }
+  const heirsList = rows
+    .map((r) => `${r.name} (${r.share ? `${r.share} سهماً` : `${r.percent}%`} — ${numText(r.amount)} ريال)`)
+    .join('، ');
+  const appraisers = committeeNames(data, 'عدل');
+  const engineers = committeeNames(data, 'مهندس مساح');
+  const baseText = t.shares_total
+    ? `وقد صحت المسألة الميراثية من ${numText(t.shares_total)} سهماً، قيمة السهم ${numText(t.share_value)} ريال`
+    : 'وقد اكتمل التوزيع الشرعي بنسبة 100%';
+  return `<div class="est-section"><h3>${kind === 'farz' ? 'صدر الفرز' : 'صدر التركيز'}</h3>
+    <p>بخصوص تركة المرحوم/ة ${esc(c.deceased_name)} — ملف التركة رقم ${esc(c.case_no)} — بعد حصر المتروك ومسحه وتقييمه${
+      appraisers ? ` على يد العدول ${esc(appraisers)}` : ''
+    }${engineers ? ` والمهندسين ${esc(engineers)}` : ''}، وبلغ إجمالي أثمان التركة ${numText(
+      t.gross
+    )} ريال، وبعد خصم الديون ونفقات القسمة ${numText(t.debts)} ريال يكون الصافي ${numText(t.net)} ريال.</p>
+    <p>${esc(baseText)}، وكان نصيب كل وارث كما يلي: ${esc(heirsList)}.</p>
+  </div>`;
+}
+
+/** صفحة «المتعين لفلان»: أنصبة الوارث من كل أصل */
+function heirAllocationBlock(data, heir) {
+  const pct = heir.percent / 100;
+  const rows = data.assets
+    .map((a) => {
+      const areaPart = a.unit === LUMP_UNIT ? 'جزاف' : `${numText(areaFromSqm(a.area_sqm * pct, a.unit))} ${a.unit}`;
+      return `<tr><td>${esc(assetDescription(a))}</td><td>${esc(areaPart)}</td><td>${numText(a.value * pct)}</td></tr>`;
+    })
+    .join('');
+  const sharesText = heir.share ? `${numText(heir.share)} سهماً` : `${heir.percent}%`;
+  const debtsShare = (num(data.inheritance.totals.debts) * heir.percent) / 100;
+  return `<div class="est-section heir-block">
+    <h3>المتعين لـ${esc(heir.name)} — ${esc(sharesText)} (${numText(heir.amount)} ريال)</h3>
+    ${
+      data.assets.length
+        ? `<table class="kv"><thead><tr><th>البيان</th><th>المساحة</th><th>الثمن</th></tr></thead><tbody>
+      ${rows}
+      ${debtsShare > 0 ? `<tr><td colspan="2">نصيبه من الديون ونفقات القسمة</td><td>-${numText(debtsShare)}</td></tr>` : ''}
+      <tr class="total-row"><td colspan="2">إجمالي المتعين</td><td>${numText(heir.amount)}</td></tr>
+    </tbody></table>`
+        : '<p class="muted">— لم تُحصر أصول —</p>'
+    }
+    <p class="small muted">ويبقى ما لم يُفرز مشاعًا بين الورثة، شاملًا المنافع والحقوق المرتبطة بالأعيان المذكورة.</p>
+  </div>`;
+}
+
+/** سند فرز وارث واحد بصيغة سردية كما في محاضر القسمة */
+function heirFarzNarrative(data, heir) {
+  const pct = heir.percent / 100;
+  const items = data.assets.map((a) => {
+    const areaPart = a.unit === LUMP_UNIT ? 'جزاف' : `${numText(areaFromSqm(a.area_sqm * pct, a.unit))} ${a.unit}`;
+    const plot = a.plot_no ? `، المبينة في المخطط الهندسي برقم (${a.plot_no})` : '';
+    const bounds = [
+      ['شمالًا', a.boundary_north],
+      ['جنوبًا', a.boundary_south],
+      ['شرقًا', a.boundary_east],
+      ['غربًا', a.boundary_west],
+    ]
+      .filter(([, v]) => v)
+      .map(([k, v]) => `${k} ${v}`)
+      .join('، ');
+    return `إليه من ${a.title}${a.location ? ` (${a.location})` : ''}${plot}${
+      bounds ? ` — ${bounds}` : ''
+    } بقدر ${areaPart} بثمن ${numText(a.value * pct)} ريال`;
+  });
+  const sharesText = heir.share ? `${numText(heir.share)} سهماً` : `${heir.percent}%`;
+  return `<div class="est-section heir-block">
+    <p>فالذي تعيّن لـ(${esc(heir.name)}) من تركة مورثه، والنصيب الشرعي ${esc(sharesText)} من أصل ${
+      data.inheritance.totals.shares_total ? numText(data.inheritance.totals.shares_total) : '—'
+    } سهماً، بما قيمته ${numText(heir.amount)} ريال، هو ما يلي: ${
+      items.length ? items.join('، ') : 'لا أصول محصورة في الملف بعد'
+    }.</p>
+    ${
+      num(data.inheritance.totals.debts) > 0
+        ? `<p>وبعد خصم نصيبه من الديون ونفقات القسمة (${numText(
+            (num(data.inheritance.totals.debts) * heir.percent) / 100
+          )} ريال) يكون صافي المتعين له ${numText(heir.amount)} ريال.</p>`
+        : ''
+    }
+    <p>وما لم يُفرز يبقى على الشيوع بين جميع الورثة من الحقوق والمنافع والمنقولات، وأجاز كل وارث ما تعيّن له وما تعيّن لغيره، والله ولي التوفيق.</p>
+    <div class="sig-grid"><div>القسّامون</div><div>عدول القسمة</div><div>المتقاسمون</div><div>ختم المكتب</div></div>
+  </div>`;
+}
+
+/** استمارة تسليم الفروز — جدول توقيعات الاستلام */
+function deliveryBody(data) {
   const saved = data.distributions.delivery?.payload?.allocations;
+  const rows = data.inheritance.rows.filter((r) => r.percent > 0);
   return `
-    <p>أقرّ الوارث الموقّع أدناه باستلام نصيبه المفرَّز في ملف التركة رقم ${esc(c.case_no)}، وخلوّ ذمة المكتب من أي التزام لاحق بشأنه.</p>
+    <p>أقرّ الوارث الموقّع أدناه باستلام نصيبه المفرَّز في ملف التركة رقم ${esc(data.case.case_no)}، وخلوّ ذمة المكتب من أي التزام لاحق بشأنه.</p>
     <table class="kv"><thead><tr><th>الوارث</th><th>النصيب</th><th>المساحة (م²)</th><th>القيمة</th><th>تاريخ الاستلام</th><th>التوقيع</th></tr></thead><tbody>
       ${(saved && saved.length ? saved : rows)
         .map(
           (r) =>
-            `<tr><td>${esc(r.name)}</td><td>${esc(r.allocation || '—')}</td><td>${esc(String(r.area_sqm))}</td><td>${esc(
-              String(r.amount)
-            )}</td><td>${esc(r.delivered_at || '')}</td><td style="height:34px"></td></tr>`
+            `<tr><td>${esc(r.name)}</td><td>${esc(r.allocation || '—')}</td><td>${numText(r.area_sqm)}</td><td>${numText(
+              r.amount
+            )}</td><td>${esc(gregDate(r.delivered_at || ''))}</td><td style="height:34px"></td></tr>`
         )
         .join('')}
     </tbody></table>
     <div class="sig-grid"><div>أمين السر</div><div>ختم المكتب</div></div>`;
 }
 
-async function printDistribution(env, data, kind) {
+async function printDistribution(env, data, kind, heirName = '') {
   const office = await estOffice(env);
   const c = data.case;
+  const rows = data.inheritance.rows.filter((r) => r.percent > 0);
+  const title =
+    kind === 'tarkeaz' ? 'تركيز الأسهم بين الورثة' : kind === 'farz' ? 'فروز القسمة' : 'استمارة تسليم الفروز';
+  let body;
+  if (kind === 'delivery') {
+    body = deliveryBody(data);
+  } else if (kind === 'tarkeaz') {
+    body =
+      estatePreamble(data, kind) +
+      rows.map((r, i) => `${i ? '<div class="page-break"></div>' : ''}${heirAllocationBlock(data, r)}`).join('');
+  } else {
+    const selected = heirName ? rows.filter((r) => r.name === heirName || r.heir_id === heirName) : rows;
+    const list = selected.length ? selected : rows;
+    body =
+      estatePreamble(data, kind) +
+      list.map((r, i) => `${i ? '<div class="page-break"></div>' : ''}${heirFarzNarrative(data, r)}`).join('');
+  }
   return estSheet({
     office,
     kind: DISTRIBUTION_LABELS[kind],
-    title:
-      kind === 'tarkeaz'
-        ? 'أكليشة تراكيز القسمة'
-        : kind === 'farz'
-          ? 'أكليشة فروز القسمة'
-          : 'استمارة تسليم الفروز',
+    title: `${title}${kind === 'farz' && heirName ? ` — ${heirName}` : ''}`,
     ref: `${c.case_no}-${kind.toUpperCase()}`,
     date: today(),
-    bodyHtml: distributionBody(data, kind),
+    bodyHtml: body,
   });
 }
 
@@ -1203,9 +1348,11 @@ function cleanAssets(input) {
         boundary_east: text(a.boundary_east, 300),
         boundary_west: text(a.boundary_west, 300),
         deed_no: text(a.deed_no, 120),
+        plot_no: text(a.plot_no, 60),
         area,
         unit,
         area_sqm: areaToSqm(area, unit),
+        unit_price: Math.max(0, num(a.unit_price)),
         value: Math.max(0, num(a.value)),
         photos: (Array.isArray(a.photos) ? a.photos : []).map((p) => text(p, 500)).filter(Boolean).slice(0, 20),
         notes: text(a.notes, 2000),
@@ -1364,9 +1511,11 @@ async function replaceAssets(env, caseId, assets) {
       a.boundary_east,
       a.boundary_west,
       a.deed_no,
+      a.plot_no,
       a.area,
       a.unit,
       a.area_sqm,
+      a.unit_price,
       a.value,
       JSON.stringify(a.photos || []),
       a.notes,
@@ -1376,8 +1525,8 @@ async function replaceAssets(env, caseId, assets) {
       keep.add(current.id);
       await env.DB.prepare(
         `UPDATE est_assets SET kind=?, origin=?, title=?, location=?, boundary_north=?, boundary_south=?,
-           boundary_east=?, boundary_west=?, deed_no=?, area=?, unit=?, area_sqm=?, value=?, photos_json=?,
-           notes=?, sort_order=? WHERE id=?`
+           boundary_east=?, boundary_west=?, deed_no=?, plot_no=?, area=?, unit=?, area_sqm=?, unit_price=?, value=?,
+           photos_json=?, notes=?, sort_order=? WHERE id=?`
       )
         .bind(...values, current.id)
         .run();
@@ -1387,8 +1536,8 @@ async function replaceAssets(env, caseId, assets) {
       await env.DB.prepare(
         `INSERT INTO est_assets
           (id, case_id, kind, origin, title, location, boundary_north, boundary_south, boundary_east, boundary_west,
-           deed_no, area, unit, area_sqm, value, photos_json, notes, sort_order, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+           deed_no, plot_no, area, unit, area_sqm, unit_price, value, photos_json, notes, sort_order, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
         .bind(id, caseId, ...values, now)
         .run();
@@ -1637,7 +1786,10 @@ export async function handleEstRoutes(ctx) {
       if (!session) return fail('أنشئ الجلسة أولًا ثم اطبع نموذج المحضر', 400);
       return htmlResponse(await printMinutes(env, data, session));
     }
-    if (kind === 'tarkeaz' || kind === 'farz' || kind === 'delivery') return htmlResponse(await printDistribution(env, data, kind));
+    if (kind === 'tarkeaz' || kind === 'farz' || kind === 'delivery') {
+      const heirName = new URL(request.url).searchParams.get('heir') || '';
+      return htmlResponse(await printDistribution(env, data, kind, heirName));
+    }
     if (kind === 'receipt') {
       const receiptId = new URL(request.url).searchParams.get('id');
       const liability = data.liabilities.find((l) => l.id === receiptId);
