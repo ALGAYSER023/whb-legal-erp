@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, fmtDate, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { BarChart, CHART_COLORS, DonutChart } from '../components/Charts';
@@ -7,9 +8,14 @@ export default function Dashboard() {
   const { user } = useAuth();
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
+  const [arbAlerts, setArbAlerts] = useState<any[]>([]);
 
   useEffect(() => {
     api.get('/dashboard').then(setData).catch((e) => setError(e.message));
+    api
+      .get('/arb/deadlines')
+      .then((res) => setArbAlerts(res?.alerts || []))
+      .catch(() => setArbAlerts([]));
   }, []);
 
   if (error) return <div className="alert">{error}</div>;
@@ -54,6 +60,41 @@ export default function Dashboard() {
               قبض {fmtMoney(finance.income)} · صرف {fmtMoney(finance.expense)}
             </small>
           </div>
+        )}
+      </section>
+
+      <section className="card arb-deadlines-card">
+        <header className="module-head">
+          <h3>مهل التحكيم</h3>
+          <div className="row-actions">
+            <span className={`pill${arbAlerts.some((a) => a.passed) ? ' danger' : ''}`}>{arbAlerts.length} تنبيهًا</span>
+            <Link className="btn ghost small" to="/arbitration">
+              فتح منظومة التحكيم
+            </Link>
+          </div>
+        </header>
+        {arbAlerts.length === 0 ? (
+          <p className="muted small">لا مهل تحكيم مستحقة أو قريبة خلال 30 يومًا.</p>
+        ) : (
+          <ul className="list arb-deadline-list">
+            {arbAlerts.map((a: any) => (
+              <li key={a.id}>
+                <div>
+                  <strong className={a.passed ? 'arb-danger' : ''}>
+                    {a.label} — <span dir="ltr">{a.case_no}</span>
+                  </strong>
+                  <span className="muted"> {a.subject}</span>
+                </div>
+                <span className={`pill ${a.passed ? 'danger' : a.days_left <= 7 ? 'warn' : ''}`}>
+                  {a.passed
+                    ? `متجاوزة ${Math.abs(a.days_left)} يومًا`
+                    : a.days_left === 0
+                      ? 'تنتهي اليوم'
+                      : `متبقٍ ${a.days_left} يومًا`}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

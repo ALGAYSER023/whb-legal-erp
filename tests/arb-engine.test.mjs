@@ -268,6 +268,56 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.equal(denied.status, 403);
 });
 
+test('تنبيهات مهل التحكيم: إصدار الحكم والطعن بالبطلان', async () => {
+  await ensureArbSchema(env);
+  const iso = (offset) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
+
+  const created = await call('POST', '/api/arb/cases', {
+    subject: 'نزاع وكالة تجارية',
+    parties: [{ side: 'CL', name: 'شركة اليمن للتجارة' }, { side: 'RE', name: 'مؤسسة الساحل' }],
+    agreement: { file_key: 'uploads/2026/01/agreement2.pdf', file_name: 'اتفاق2.pdf' },
+    deadline_months: 1,
+    deadline_start: iso(-30),
+  });
+  assert.equal(created.status, 201);
+  const caseId = created.data.case.id;
+  await db.prepare('UPDATE arb_cases SET deadline_due = ? WHERE id = ?').bind(iso(4), caseId).run();
+
+  /* مهلة إصدار الحكم تظهر قبل انتهائها */
+  let res = await call('GET', '/api/arb/deadlines');
+  assert.equal(res.status, 200);
+  const awardAlert = res.data.alerts.find((a) => a.case_id === caseId && a.kind === 'award');
+  assert.ok(awardAlert);
+  assert.equal(awardAlert.days_left, 4);
+  assert.equal(awardAlert.passed, false);
+  assert.equal(awardAlert.due, iso(4));
+  assert.match(awardAlert.text, /مهلة إصدار الحكم/);
+  assert.match(awardAlert.text, /متبقٍ 4 أيام/);
+  assert.equal(res.data.alerts.some((a) => a.case_id === caseId && a.kind === 'annulment'), false);
+
+  /* تسليم الحكم يفتح مهلة الطعن بالبطلان */
+  const now = new Date().toISOString();
+  await db
+    .prepare('INSERT INTO arb_post_award (case_id, delivered_at, annulment_deadline, created_at, updated_at) VALUES (?,?,?,?,?)')
+    .bind(caseId, iso(-1), iso(2), now, now)
+    .run();
+  res = await call('GET', '/api/arb/deadlines');
+  const annulmentAlert = res.data.alerts.find((a) => a.case_id === caseId && a.kind === 'annulment');
+  assert.ok(annulmentAlert);
+  assert.equal(annulmentAlert.days_left, 2);
+  assert.equal(annulmentAlert.due, iso(2));
+  assert.match(annulmentAlert.text, /مهلة الطعن بالبطلان/);
+
+  /* الإيداع يُنهي تنبيه البطلان */
+  await db.prepare('UPDATE arb_post_award SET filed_at = ? WHERE case_id = ?').bind(iso(0), caseId).run();
+  res = await call('GET', '/api/arb/deadlines');
+  assert.equal(res.data.alerts.some((a) => a.case_id === caseId && a.kind === 'annulment'), false);
+
+  /* العزل: بلا صلاحية تحكيم لا تُكشف المهل */
+  const denied = await call('GET', '/api/arb/deadlines', null, { perms: { modules: ['cases'], canEdit: true } });
+  assert.equal(denied.status, 403);
+});
+
 test.after(() => {
   try {
     db.close();

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 
 /**
@@ -10,8 +11,10 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<any[]>([]);
   const [unread, setUnread] = useState(0);
+  const [arbAlerts, setArbAlerts] = useState<any[]>([]);
   const [error, setError] = useState('');
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const navigate = useNavigate();
 
   const load = useCallback(async () => {
     try {
@@ -21,6 +24,13 @@ export default function NotificationBell() {
       setError('');
     } catch (e: any) {
       setError(e.message || 'تعذّر تحميل الإشعارات');
+    }
+    /* تنبيهات مهل التحكيم تُحسب من ملفات التحكيم ولا تُخزّن كإشعارات */
+    try {
+      const res = await api.get('/arb/deadlines');
+      setArbAlerts(res?.alerts || []);
+    } catch {
+      setArbAlerts([]);
     }
   }, []);
 
@@ -62,7 +72,9 @@ export default function NotificationBell() {
     <div className="notif-wrap" ref={boxRef}>
       <button type="button" className="icon-btn notif-btn" aria-label="الإشعارات" onClick={() => setOpen((v) => !v)}>
         🔔
-        {unread > 0 && <span className="notif-badge">{unread > 99 ? '99+' : unread}</span>}
+        {unread + arbAlerts.length > 0 && (
+          <span className="notif-badge">{unread + arbAlerts.length > 99 ? '99+' : unread + arbAlerts.length}</span>
+        )}
       </button>
       {open && (
         <div className="notif-panel card">
@@ -73,7 +85,34 @@ export default function NotificationBell() {
             </button>
           </header>
           {error && <div className="alert">{error}</div>}
-          {!items.length && !error && <p className="muted small">لا توجد إشعارات بعد.</p>}
+          {arbAlerts.length > 0 && (
+            <div className="notif-deadlines">
+              <div className="notif-deadlines-head">
+                <b>⏳ مهل التحكيم</b>
+                <span className="pill danger">{arbAlerts.length}</span>
+              </div>
+              <ul className="notif-list">
+                {arbAlerts.map((a: any) => (
+                  <li key={a.id}>
+                    <button
+                      type="button"
+                      className="notif-item"
+                      onClick={() => {
+                        setOpen(false);
+                        navigate('/arbitration');
+                      }}
+                    >
+                      <span className="notif-text">{a.text}</span>
+                      <span className="muted small">
+                        {a.passed ? 'متجاوزة' : a.days_left === 0 ? 'تنتهي اليوم' : `متبقٍ ${a.days_left} يومًا`} · {a.label}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {!items.length && !error && arbAlerts.length === 0 && <p className="muted small">لا توجد إشعارات بعد.</p>}
           <ul className="notif-list">
             {items.map((item) => (
               <li key={item.id} className={item.unread ? 'unread' : ''}>

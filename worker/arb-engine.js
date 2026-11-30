@@ -750,6 +750,88 @@ async function printDeposit(env, data) {
 }
 
 /* ------------------------------------------------------------------ */
+/* تنبيهات مهل التحكيم — تُحسب عند الطلب                          */
+/* ------------------------------------------------------------------ */
+/** نافذة التنبيه قبل انتهاء المهلة (أيام) */
+export const DEADLINE_ALERT_WINDOW_DAYS = 30;
+
+const dayWord = (n) => (n === 1 ? 'يوم' : n === 2 ? 'يومان' : n <= 10 ? 'أيام' : 'يومًا');
+
+/**
+ * مهل التحكيم المستحقة أو القريبة: مهلة إصدار الحكم، ومهلة الطعن بالبطلان
+ * بعد تسليم الحكم (قبل الإيداع). تُستخدم في لوحة التحكم ومركز الإشعارات.
+ */
+export async function arbDeadlineAlerts(env, { withinDays = DEADLINE_ALERT_WINDOW_DAYS } = {}) {
+  const rows = await env.DB.prepare(
+    `SELECT c.id, c.case_no, c.subject, c.status, c.deadline_start, c.deadline_months, c.deadline_due,
+            a.status AS award_status,
+            p.delivered_at, p.annulment_deadline, p.filed_at
+       FROM arb_cases c
+       LEFT JOIN arb_awards a ON a.case_id = c.id
+       LEFT JOIN arb_post_award p ON p.case_id = c.id`
+  )
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const alerts = [];
+  for (const c of rows.results || []) {
+    /* مهلة إصدار الحكم — ما دام الحكم لم يوقّع ولم يُسلّم */
+    const awardDue = c.deadline_due || addMonths(c.deadline_start, c.deadline_months);
+    if (awardDue && c.award_status !== 'signed' && !c.delivered_at) {
+      const left = daysLeftBetween(today(), awardDue);
+      if (left !== null && left <= withinDays) {
+        const label = 'مهلة إصدار الحكم';
+        alerts.push({
+          id: `arb-award-${c.id}`,
+          kind: 'award',
+          label,
+          case_id: c.id,
+          case_no: c.case_no,
+          subject: c.subject,
+          due: awardDue,
+          days_left: left,
+          passed: left < 0,
+          text:
+            left === 0
+              ? `${label} في القضية ${c.case_no} تنتهي اليوم (${awardDue})`
+              : left > 0
+                ? `${label} في القضية ${c.case_no} تنتهي في ${awardDue} — متبقٍ ${left} ${dayWord(left)}`
+                : `تجاوزت ${label} في القضية ${c.case_no} بـ ${Math.abs(left)} ${dayWord(Math.abs(left))} (كانت تنتهي في ${awardDue})`,
+        });
+      }
+    }
+
+    /* مهلة الطعن بالبطلان — بعد التسليم وقبل إيداع الحكم */
+    if (c.annulment_deadline && !c.filed_at) {
+      const left = daysLeftBetween(today(), c.annulment_deadline);
+      if (left !== null && left <= withinDays) {
+        const label = 'مهلة الطعن بالبطلان';
+        alerts.push({
+          id: `arb-annulment-${c.id}`,
+          kind: 'annulment',
+          label,
+          case_id: c.id,
+          case_no: c.case_no,
+          subject: c.subject,
+          due: c.annulment_deadline,
+          days_left: left,
+          passed: left < 0,
+          text:
+            left === 0
+              ? `${label} في القضية ${c.case_no} تنتهي اليوم (${c.annulment_deadline})`
+              : left > 0
+                ? `${label} في القضية ${c.case_no} تنتهي في ${c.annulment_deadline} — متبقٍ ${left} ${dayWord(left)}`
+                : `تجاوزت ${label} في القضية ${c.case_no} بـ ${Math.abs(left)} ${dayWord(Math.abs(left))} (كانت تنتهي في ${c.annulment_deadline})`,
+        });
+      }
+    }
+  }
+
+  alerts.sort((a, b) => a.days_left - b.days_left);
+  return { alerts, total: alerts.length, today: today(), window_days: withinDays };
+}
+
+/* ------------------------------------------------------------------ */
 /* المسارات                                                            */
 /* ------------------------------------------------------------------ */
 export async function handleArbRoutes(ctx) {
@@ -757,6 +839,11 @@ export async function handleArbRoutes(ctx) {
   if (seg[1] !== 'arb') return null;
   if (!perms?.modules?.includes('arbitration')) return fail('لا تملك صلاحية الوصول إلى وحدة التحكيم', 403);
   if (method !== 'GET' && !sameOrigin(request)) return fail('طلب غير مسموح', 403);
+
+  /* ---------------- تنبيهات المهل (لوحة التحكم والإشعارات) ---------------- */
+  if (seg[2] === 'deadlines' && !seg[3] && method === 'GET') {
+    return ok(await arbDeadlineAlerts(env));
+  }
 
   // /api/arb/cases...
   if (seg[2] !== 'cases') return fail('مسار التحكيم غير معروف', 404);

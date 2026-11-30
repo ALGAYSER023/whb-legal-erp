@@ -661,6 +661,17 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; colo
 }
 .notif-list li.unread .notif-item { background: var(--gold-soft); border-radius: 8px; }
 .notif-text { font-size: 13px; line-height: 1.5; }
+.notif-deadlines { margin-bottom: 8px; }
+.notif-deadlines-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 6px 8px; border-bottom: 1px solid var(--line);
+}
+.notif-deadlines-head b { font-size: 12.5px; color: var(--navy); }
+.notif-deadlines .notif-item { background: #fdf6e6; border-radius: 8px; }
+
+/* ---- مهل التحكيم في لوحة التحكم ---- */
+.arb-deadline-list li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.arb-deadline-list li > div span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
 
 /* ---- سحب مراجع المكتبة إلى ملف القضية ---- */
 .card.drop-target {
