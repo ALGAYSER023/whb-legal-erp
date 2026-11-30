@@ -632,7 +632,7 @@ function estSheet({ office, kind, title, ref, date, bodyHtml, extraCss = '' }) {
   .total-row { background:#f7f9fe; font-weight:700; }
   .heir-block { page-break-inside: avoid; }
   .page-break { page-break-before: always; }
-  .muted.small, .muted { color:#6b7890; }
+  .muted { color:#6b7890; }
   .small { font-size:10.5px; }
   ${extraCss}
 </style></head>
@@ -913,12 +913,9 @@ async function printCaseCover(env, data) {
   });
 }
 
-/** وصف سطر الأصل: العنوان والموضع ورقم القطعة في المخطط والحدود */
-function assetDescription(a) {
-  const parts = [a.title];
-  if (a.location) parts.push(a.location);
-  if (a.plot_no) parts.push(`قطعة رقم ${a.plot_no} في المخطط الهندسي`);
-  const bounds = [
+/** حدود الأصل بالجهات الأربع — تُستعمل في البيان والفرز */
+function boundsText(a) {
+  return [
     ['شمالًا', a.boundary_north],
     ['جنوبًا', a.boundary_south],
     ['شرقًا', a.boundary_east],
@@ -927,15 +924,29 @@ function assetDescription(a) {
     .filter(([, v]) => v)
     .map(([k, v]) => `${k} ${v}`)
     .join('، ');
+}
+
+/** نصيب الوارث من مساحة الأصل بوحدته، و«جزاف» لما لا مساحة له */
+function heirAreaText(a, pct) {
+  return a.unit === LUMP_UNIT ? 'جزاف' : `${numText(areaFromSqm(a.area_sqm * pct, a.unit))} ${a.unit}`;
+}
+
+/** «٩ أسهم» أو النسبة لمن لم تصحّ له أسهم صحيحة */
+const heirSharesText = (heir) => (heir.share ? `${numText(heir.share)} سهماً` : `${numText(heir.percent)}%`);
+
+/** نصيب الوارث من الديون ونفقات القسمة */
+const heirDebts = (data, heir) => (num(data.inheritance.totals.debts) * heir.percent) / 100;
+
+/** وصف سطر الأصل: العنوان والموضع ورقم القطعة في المخطط والحدود */
+function assetDescription(a) {
+  const parts = [a.title];
+  if (a.location) parts.push(a.location);
+  if (a.plot_no) parts.push(`قطعة رقم ${a.plot_no} في المخطط الهندسي`);
+  const bounds = boundsText(a);
   if (bounds) parts.push(`الحدود: ${bounds}`);
   const deed = String(a.deed_no || '').replace(/^\s*بصيرة\s*/, '').trim();
   if (deed) parts.push(`بصيرة ${deed}`);
   return parts.join(' — ');
-}
-
-/** مساحة الأصل بوحدته المعروضة، مع التمييز لوحدة الجزاف */
-function assetAreaText(a) {
-  return a.unit === LUMP_UNIT ? 'جزاف' : `${numText(a.area)} ${a.unit}`;
 }
 
 /** سعر الوحدة كما يظهر في بيان المسح والأثمان */
@@ -954,9 +965,9 @@ async function printInventory(env, data) {
   const rowsHtml = data.assets
     .map(
       (a, i) =>
-        `<tr><td>${i + 1}</td><td>${esc(assetDescription(a))}</td><td>${esc(assetAreaText(a))}</td><td>${esc(
-          assetUnitPriceText(a)
-        )}</td><td>${numText(a.value)}</td></tr>`
+        `<tr><td>${i + 1}</td><td>${esc(assetDescription(a))}</td><td>${esc(
+          a.unit === LUMP_UNIT ? 'جزاف' : `${numText(a.area)} ${a.unit}`
+        )}</td><td>${esc(assetUnitPriceText(a))}</td><td>${numText(a.value)}</td></tr>`
     )
     .join('');
   const body = `
@@ -1096,16 +1107,15 @@ function estatePreamble(data, kind) {
     .join('، ');
   const appraisers = committeeNames(data, 'عدل');
   const engineers = committeeNames(data, 'مهندس مساح');
-  const baseText = t.shares_total
-    ? `وقد صحت المسألة الميراثية من ${numText(t.shares_total)} سهماً، قيمة السهم ${numText(t.share_value)} ريال`
-    : 'وقد اكتمل التوزيع الشرعي بنسبة 100%';
   return `<div class="est-section"><h3>${kind === 'farz' ? 'صدر الفرز' : 'صدر التركيز'}</h3>
     <p>بخصوص تركة المرحوم/ة ${esc(c.deceased_name)} — ملف التركة رقم ${esc(c.case_no)} — بعد حصر المتروك ومسحه وتقييمه${
       appraisers ? ` على يد العدول ${esc(appraisers)}` : ''
     }${engineers ? ` والمهندسين ${esc(engineers)}` : ''}، وبلغ إجمالي أثمان التركة ${numText(
       t.gross
     )} ريال، وبعد خصم الديون ونفقات القسمة ${numText(t.debts)} ريال يكون الصافي ${numText(t.net)} ريال.</p>
-    <p>${esc(baseText)}، وكان نصيب كل وارث كما يلي: ${esc(heirsList)}.</p>
+    <p>${esc(
+      `وقد صحت المسألة الميراثية من ${numText(t.shares_total)} سهماً، قيمة السهم ${numText(t.share_value)} ريال`
+    )}، وكان نصيب كل وارث كما يلي: ${esc(heirsList)}.</p>
   </div>`;
 }
 
@@ -1113,15 +1123,16 @@ function estatePreamble(data, kind) {
 function heirAllocationBlock(data, heir) {
   const pct = heir.percent / 100;
   const rows = data.assets
-    .map((a) => {
-      const areaPart = a.unit === LUMP_UNIT ? 'جزاف' : `${numText(areaFromSqm(a.area_sqm * pct, a.unit))} ${a.unit}`;
-      return `<tr><td>${esc(assetDescription(a))}</td><td>${esc(areaPart)}</td><td>${numText(a.value * pct)}</td></tr>`;
-    })
+    .map(
+      (a) =>
+        `<tr><td>${esc(assetDescription(a))}</td><td>${esc(heirAreaText(a, pct))}</td><td>${numText(
+          a.value * pct
+        )}</td></tr>`
+    )
     .join('');
-  const sharesText = heir.share ? `${numText(heir.share)} سهماً` : `${heir.percent}%`;
-  const debtsShare = (num(data.inheritance.totals.debts) * heir.percent) / 100;
+  const debtsShare = heirDebts(data, heir);
   return `<div class="est-section heir-block">
-    <h3>المتعين لـ${esc(heir.name)} — ${esc(sharesText)} (${numText(heir.amount)} ريال)</h3>
+    <h3>المتعين لـ${esc(heir.name)} — ${esc(heirSharesText(heir))} (${numText(heir.amount)} ريال)</h3>
     ${
       data.assets.length
         ? `<table class="kv"><thead><tr><th>البيان</th><th>المساحة</th><th>الثمن</th></tr></thead><tbody>
@@ -1139,32 +1150,23 @@ function heirAllocationBlock(data, heir) {
 function heirFarzNarrative(data, heir) {
   const pct = heir.percent / 100;
   const items = data.assets.map((a) => {
-    const areaPart = a.unit === LUMP_UNIT ? 'جزاف' : `${numText(areaFromSqm(a.area_sqm * pct, a.unit))} ${a.unit}`;
     const plot = a.plot_no ? `، المبينة في المخطط الهندسي برقم (${a.plot_no})` : '';
-    const bounds = [
-      ['شمالًا', a.boundary_north],
-      ['جنوبًا', a.boundary_south],
-      ['شرقًا', a.boundary_east],
-      ['غربًا', a.boundary_west],
-    ]
-      .filter(([, v]) => v)
-      .map(([k, v]) => `${k} ${v}`)
-      .join('، ');
+    const bounds = boundsText(a);
     return `إليه من ${a.title}${a.location ? ` (${a.location})` : ''}${plot}${
       bounds ? ` — ${bounds}` : ''
-    } بقدر ${areaPart} بثمن ${numText(a.value * pct)} ريال`;
+    } بقدر ${heirAreaText(a, pct)} بثمن ${numText(a.value * pct)} ريال`;
   });
-  const sharesText = heir.share ? `${numText(heir.share)} سهماً` : `${heir.percent}%`;
+  const debtsShare = heirDebts(data, heir);
   return `<div class="est-section heir-block">
-    <p>فالذي تعيّن لـ(${esc(heir.name)}) من تركة مورثه، والنصيب الشرعي ${esc(sharesText)} من أصل ${
+    <p>فالذي تعيّن لـ(${esc(heir.name)}) من تركة مورثه، والنصيب الشرعي ${esc(heirSharesText(heir))} من أصل ${
       data.inheritance.totals.shares_total ? numText(data.inheritance.totals.shares_total) : '—'
     } سهماً، بما قيمته ${numText(heir.amount)} ريال، هو ما يلي: ${
       items.length ? items.join('، ') : 'لا أصول محصورة في الملف بعد'
     }.</p>
     ${
-      num(data.inheritance.totals.debts) > 0
+      debtsShare > 0
         ? `<p>وبعد خصم نصيبه من الديون ونفقات القسمة (${numText(
-            (num(data.inheritance.totals.debts) * heir.percent) / 100
+            debtsShare
           )} ريال) يكون صافي المتعين له ${numText(heir.amount)} ريال.</p>`
         : ''
     }
@@ -1186,12 +1188,10 @@ function deliveryBody(data) {
     <table class="kv"><thead><tr><th>الوارث</th><th>النصيب</th><th>الأعيان المتعينة</th><th>المساحة (م²)</th><th>الصافي (ريال)</th><th>تاريخ الاستلام</th><th>التوقيع</th></tr></thead><tbody>
       ${source
         .map((r) => {
-          const shareText =
-            r.share != null
-              ? `${numText(r.share)} سهماً (${numText(r.percent)}%)`
-              : `${numText(r.percent)}%`;
-          return `<tr><td>${esc(r.name)}</td><td>${esc(shareText)}</td><td>${esc(
-            r.allocation || (data.assets || []).map((a) => a.title).join(' / ') || '—'
+          const shares =
+            r.share != null ? `${numText(r.share)} سهماً (${numText(r.percent)}%)` : `${numText(r.percent)}%`;
+          return `<tr><td>${esc(r.name)}</td><td>${esc(shares)}</td><td>${esc(
+            r.allocation || data.assets.map((a) => a.title).join(' / ')
           )}</td><td>${numText(r.area_sqm)}</td><td>${numText(r.amount)}</td><td>${esc(
             gregDate(r.delivered_at || '')
           )}</td><td style="height:34px"></td></tr>`;
@@ -1200,6 +1200,10 @@ function deliveryBody(data) {
     </tbody></table>
     <div class="sig-grid"><div>أمين السر</div><div>ختم المكتب</div></div>`;
 }
+
+/** صفحات متتالية، كل واحدة بعد الأولى تبدأ صفحة طباعة جديدة */
+const printPages = (rows, render) =>
+  rows.map((row, i) => `${i ? '<div class="page-break"></div>' : ''}${render(row)}`).join('');
 
 async function printDistribution(env, data, kind, heirName = '') {
   const office = await estOffice(env);
@@ -1211,15 +1215,13 @@ async function printDistribution(env, data, kind, heirName = '') {
   if (kind === 'delivery') {
     body = deliveryBody(data);
   } else if (kind === 'tarkeaz') {
-    body =
-      estatePreamble(data, kind) +
-      rows.map((r, i) => `${i ? '<div class="page-break"></div>' : ''}${heirAllocationBlock(data, r)}`).join('');
+    body = estatePreamble(data, kind) + printPages(rows, (r) => heirAllocationBlock(data, r));
   } else {
-    const selected = heirName ? rows.filter((r) => r.name === heirName || r.heir_id === heirName) : rows;
-    const list = selected.length ? selected : rows;
+    /* اسم غير مطابق (رابط محرّر يدويًا) يعود إلى طباعة فروز الجميع */
+    const chosen = heirName ? rows.filter((r) => r.name === heirName) : [];
     body =
       estatePreamble(data, kind) +
-      list.map((r, i) => `${i ? '<div class="page-break"></div>' : ''}${heirFarzNarrative(data, r)}`).join('');
+      printPages(chosen.length ? chosen : rows, (r) => heirFarzNarrative(data, r));
   }
   return estSheet({
     office,

@@ -46,7 +46,6 @@ const LIABILITY_KINDS = ['دين للورثة', 'دين للغير', 'مصاري
 const PROOF_TYPES = ['انحصار وراثة رسمي', 'قرار إحالة من المحكمة', 'اتفاق تحكيم وقسمة رضائي'];
 const EXPERT_ROLES = ['قسّام', 'عدل', 'مهندس مساح', 'أمين سر', 'مسؤول مالي'];
 const DOC_TYPES = ['بصيرة', 'صك', 'هوية', 'وكالة', 'تقرير مسح', 'كروكي', 'أخرى'];
-const DIST_LABEL: Record<string, string> = { tarkeaz: 'تراكيز القسمة', farz: 'فروز القسمة', delivery: 'استمارة تسليم الفروز' };
 
 type Tab = 'file' | 'heirs' | 'assets' | 'sessions' | 'exhibits' | 'distributions' | 'liabilities' | 'team';
 type AnyRow = Record<string, any>;
@@ -186,9 +185,8 @@ function Countdown({ due, label }: { due?: string | null; label: string }) {
 /* الشاشة الرئيسية — ثلاثة أقسام                                          */
 /* ==================================================================== */
 export default function EstatesWorkspace() {
-  const { perms, user } = useAuth();
+  const { perms } = useAuth();
   const canEdit = perms?.canEdit !== false;
-  const isAdmin = user?.role === 'admin';
 
   const [cases, setCases] = useState<AnyRow[]>([]);
   const [selected, setSelected] = useState<AnyRow | null>(null);
