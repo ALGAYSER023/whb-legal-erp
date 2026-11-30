@@ -125,6 +125,13 @@ const RELATION_GROUPS = {
 
 const relationKey = (relation) => RELATION_GROUPS[relation] || relation;
 
+/** قيمة الكسر الدقيقة من نصه «بسط/مقام» — لا من النسبة المقربة */
+const fractionValue = (fractionText, fallback = 0) => {
+  const m = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(String(fractionText || ''));
+  if (!m || !Number(m[2])) return num(fallback);
+  return Number(m[1]) / Number(m[2]);
+};
+
 const hasSubHeirs = (h) => Array.isArray(h?.sub_heirs) && h.sub_heirs.some((s) => text(s?.name));
 
 /**
@@ -179,6 +186,8 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
     const percent = row.percent / members;
     rows.push({
       heir_id: h.id || null,
+      /* كسر السهم الدقيق من نص الكسر (لا النسبة المقربة) — أساس تصحيح المسألة والمناسخات */
+      _fraction: fractionValue(row.fractionText, row.share) / members,
       heir_seq: h.heir_seq || null,
       name: h.name,
       relation: h.relation,
@@ -208,13 +217,19 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
         });
         for (const sr of sub.rows) {
           if (!(sr.percent > 0)) continue;
+          /* الكسر الدقيق لوارث المناسخة = كسر الميت × كسر وارثه، ومنه تُحسب
+             النسبة والمبلغ والمساحة — بدل ضرب نسبتين مقربتين */
+          const fraction = Number(
+            ((row._fraction ?? row.percent / 100) * (sr._fraction ?? sr.percent / 100)).toFixed(12)
+          );
           next.push({
             ...sr,
             heir_id: null,
+            _fraction: fraction,
             name: sr.name,
-            percent: Number(((row.percent * sr.percent) / 100).toFixed(6)),
-            amount: Number(((row.amount * sr.percent) / 100).toFixed(2)),
-            area_sqm: Number(((row.area_sqm * sr.percent) / 100).toFixed(4)),
+            percent: Number((fraction * 100).toFixed(6)),
+            amount: Number((net * fraction).toFixed(2)),
+            area_sqm: Number((totalArea * fraction).toFixed(4)),
             via: `مناسخة ${source.name}`,
           });
         }
@@ -242,12 +257,14 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
       row.share = null;
       continue;
     }
-    const exact = (row.percent * sharesTotal) / 100;
+    /* الأسهم تُشتق من الكسر الدقيق (البسط/المقام) — لا من النسبة المقربة،
+       وإلا صار نصف السهم في المناسخات سهماً كاملًا (مثلًا 17.5 ← 18). */
+    const exact = (row._fraction ?? row.percent / 100) * sharesTotal;
     const rounded = Math.round(exact);
-    /* التوزيع يُحفظ بنسب مقربة (٦ منازل)، فأي فرق دون نصف سهم هو تقريب حسابي */
-    row.share = Math.abs(exact - rounded) < 0.001 ? rounded : null;
+    row.share = Math.abs(exact - rounded) < 1e-6 ? rounded : null;
     if (row.share === null) sharesComplete = false;
   }
+  if (depth === 0) for (const row of rows) delete row._fraction;
 
   return {
     school: farz.school,
@@ -1160,16 +1177,25 @@ function heirFarzNarrative(data, heir) {
 function deliveryBody(data) {
   const saved = data.distributions.delivery?.payload?.allocations;
   const rows = data.inheritance.rows.filter((r) => r.percent > 0);
+  const source = saved && saved.length ? saved : rows;
+  const sharesTotal = data.inheritance.totals.shares_total;
   return `
-    <p>أقرّ الوارث الموقّع أدناه باستلام نصيبه المفرَّز في ملف التركة رقم ${esc(data.case.case_no)}، وخلوّ ذمة المكتب من أي التزام لاحق بشأنه.</p>
-    <table class="kv"><thead><tr><th>الوارث</th><th>النصيب</th><th>المساحة (م²)</th><th>القيمة</th><th>تاريخ الاستلام</th><th>التوقيع</th></tr></thead><tbody>
-      ${(saved && saved.length ? saved : rows)
-        .map(
-          (r) =>
-            `<tr><td>${esc(r.name)}</td><td>${esc(r.allocation || '—')}</td><td>${numText(r.area_sqm)}</td><td>${numText(
-              r.amount
-            )}</td><td>${esc(gregDate(r.delivered_at || ''))}</td><td style="height:34px"></td></tr>`
-        )
+    <p>أقرّ الوارث الموقّع أدناه باستلام نصيبه المفرَّز في ملف التركة رقم ${esc(data.case.case_no)}${
+      sharesTotal ? ` — المصحّحة من ${numText(sharesTotal)} سهماً` : ''
+    }، وخلوّ ذمة المكتب من أي التزام لاحق بشأنه.</p>
+    <table class="kv"><thead><tr><th>الوارث</th><th>النصيب</th><th>الأعيان المتعينة</th><th>المساحة (م²)</th><th>الصافي (ريال)</th><th>تاريخ الاستلام</th><th>التوقيع</th></tr></thead><tbody>
+      ${source
+        .map((r) => {
+          const shareText =
+            r.share != null
+              ? `${numText(r.share)} سهماً (${numText(r.percent)}%)`
+              : `${numText(r.percent)}%`;
+          return `<tr><td>${esc(r.name)}</td><td>${esc(shareText)}</td><td>${esc(
+            r.allocation || (data.assets || []).map((a) => a.title).join(' / ') || '—'
+          )}</td><td>${numText(r.area_sqm)}</td><td>${numText(r.amount)}</td><td>${esc(
+            gregDate(r.delivered_at || '')
+          )}</td><td style="height:34px"></td></tr>`;
+        })
         .join('')}
     </tbody></table>
     <div class="sig-grid"><div>أمين السر</div><div>ختم المكتب</div></div>`;
@@ -2281,6 +2307,7 @@ export async function handleEstRoutes(ctx) {
         .map((r) => ({
           name: r.name,
           percent: r.percent,
+          share: r.share,
           amount: r.amount,
           area_sqm: r.area_sqm,
           allocation: text(body.allocations?.[r.name], 2000) || data.assets.map((a) => a.title).join(' / '),

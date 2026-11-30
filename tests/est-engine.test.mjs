@@ -188,8 +188,29 @@ test('المناسخات: نصيب الوارث المتوفى ينتقل إلى
   });
   assert.equal(result.valid, true);
   assert.ok(result.rows.some((r) => r.via.includes('مناسخة')));
+  /* الأسهم من الكسور الدقيقة: نصيب الحفيد 5/6 × 7/8 × 24 = 17.5 سهماً
+     فلا يُقرَّب إلى 18، ويُعلن أن المسألة تحتاج تصحيحاً جامعاً */
+  const grand = result.rows.find((r) => r.name === 'حفيد');
+  assert.equal(grand.share, null);
+  assert.equal(result.totals.shares_total, 6);
+  assert.equal(result.totals.shares_complete, false);
+  assert.equal('_fraction' in grand, false);
   assert.ok(result.notes.some((n) => n.includes('مناسخة')));
   assert.ok(Math.abs(result.rows.reduce((s, r) => s + r.amount, 0) - 120000) < 0.2);
+
+  /* مناسخة بكسر دقيق صحيح: الحفيد الوحيد يأخذ 5/6 كاملة = 5 أسهم من 6 */
+  const clean = computeEstateShares({
+    heirs: [
+      { id: 'a', name: 'الأب', relation: 'father' },
+      { id: 'b', name: 'الابن المتوفى', relation: 'son', status: 'متوفى', sub_heirs: [{ name: 'حفيد وحيد', relation: 'son' }] },
+    ],
+    grossValue: 120000,
+  });
+  const onlyGrand = clean.rows.find((r) => r.name === 'حفيد وحيد');
+  assert.equal(clean.totals.shares_total, 6);
+  assert.equal(onlyGrand.share, 5);
+  assert.equal(clean.totals.shares_complete, true);
+  assert.equal(onlyGrand.amount, 100000);
 });
 
 test('القيود الكاملة: وثيقة الورثة، القفل التسلسلي، الحوافظ والأكليشات', async () => {
