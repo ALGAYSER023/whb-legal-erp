@@ -472,6 +472,7 @@ export const NAV = [
   { path: '/hearings', label: 'الجلسات', icon: 'calendar', perm: 'hearings' },
   { path: '/clients', label: 'الموكلون', icon: 'users', perm: 'clients' },
   { path: '/documents', label: 'المستندات', icon: 'file', perm: 'documents' },
+  { path: '/drafts', label: 'العرائض والمذكرات', icon: 'pen', perm: 'documents' },
   { path: '/archive', label: 'الأرشيف', icon: 'archive', perm: 'archive' },
   { path: '/finance', label: 'المحاسبة', icon: 'cash', perm: 'finance' },
   { path: '/arbitration', label: 'التحكيم', icon: 'scale', perm: 'arbitration' },

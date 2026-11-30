@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { api, fileUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import ModulePanel from '../components/ModulePanel';
 import CloudBackups from '../components/CloudBackups';
@@ -197,6 +197,19 @@ export default function Settings() {
     }
   };
 
+  const uploadLogo = async (file?: File | null) => {
+    if (!file) return;
+    setSaved('');
+    setError('');
+    try {
+      const uploaded = await api.upload(file);
+      setSettings((s: any) => ({ ...s, logo_key: uploaded.key }));
+      setSaved('رُفع الشعار — اضغط «حفظ التغييرات» لتثبيته في الترويسة.');
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
   const saveReminderSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaved('');
@@ -369,6 +382,31 @@ export default function Settings() {
             <label className="span-2">
               العنوان
               <input value={settings.address ?? ''} onChange={(e) => setSettings({ ...settings, address: e.target.value })} />
+            </label>
+            <label className="span-2">
+              شعار المكتب (يظهر في ترويسة العرائض والمذكرات والسندات المطبوعة)
+              <div className="logo-row">
+                {settings.logo_key ? (
+                  <img className="office-logo-preview" src={fileUrl(settings.logo_key)} alt="شعار المكتب" />
+                ) : (
+                  <span className="muted small">لا يوجد شعار بعد</span>
+                )}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => uploadLogo(e.target.files?.[0])}
+                />
+                {settings.logo_key && (
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => setSettings({ ...settings, logo_key: '' })}
+                  >
+                    إزالة الشعار
+                  </button>
+                )}
+              </div>
+              <span className="muted small">PNG أو JPG أو WebP — مربّع يفضّل، وأقصى حجم للترويسة ٤٠٠ كيلوبايت.</span>
             </label>
             <label className="span-2">
               نص الترويسة (تذييل المحاضر)

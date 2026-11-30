@@ -564,6 +564,19 @@ CREATE TABLE IF NOT EXISTS client_documents (
   uploaded_by TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS case_drafts (
+  id TEXT PRIMARY KEY,
+  case_id TEXT REFERENCES cases(id) ON DELETE SET NULL,
+  client_id TEXT REFERENCES clients(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL DEFAULT 'مذكرة دفاع',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'مسودة',
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 `;
 
 /** أعمدة تُضاف فقط إذا كانت ناقصة (لا حذف ولا تعديل لبيانات قائمة) */
@@ -613,5 +626,7 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_audit_record ON audit_trail(record_id, at)',
   'CREATE INDEX IF NOT EXISTS idx_audit_table_at ON audit_trail(table_name, at)',
   'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_user ON hearing_reminders(user_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_case_drafts_case ON case_drafts(case_id)',
+  'CREATE INDEX IF NOT EXISTS idx_case_drafts_updated ON case_drafts(updated_at)',
   'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_hearing ON hearing_reminders(hearing_id, recipient, channel)',
 ];

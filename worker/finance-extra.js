@@ -7,6 +7,8 @@
  * الوكلاء الماليون أنفسهم يُدارون عبر CRUD العام بعد إضافة وحدة `agents`.
  */
 
+import { readOffice, sheetStyles, letterheadHeader, letterheadFooter } from './letterhead.js';
+
 const ok = (data) => Response.json(data);
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
 const text = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
@@ -185,11 +187,8 @@ export async function handleFinanceRoutes(ctx) {
       .first();
     if (!row) return fail('الحركة غير موجودة', 404);
 
-    const office = parse(
-      (await env.DB.prepare("SELECT setting_value FROM office_settings WHERE setting_key = 'minute_letterhead'").first())?.setting_value,
-      {}
-    );
-    const officeName = text(office.officeName, 200) || 'وَهْب ليكس | WHB Lex';
+    const office = await readOffice(env);
+    const officeName = office.name;
     const isReceipt = row.direction === 'قبض';
     const title = isReceipt ? 'سند قبض' : 'سند صرف';
     const currency = CURRENCY_WORDS[row.currency] || row.currency;
@@ -203,44 +202,28 @@ export async function handleFinanceRoutes(ctx) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} — ${esc(row.reference || row.id.slice(0, 8))}</title>
 <style>
-  :root { --ink:#0f3b33; --line:#c9d6d2; }
-  * { box-sizing:border-box; }
-  body { font-family:"Segoe UI",Tahoma,"Noto Naskh Arabic",sans-serif; margin:0; background:#eef2f1; color:#15221f; }
-  .sheet { background:#fff; width:190mm; min-height:120mm; margin:16px auto; padding:14mm; border-top:6px solid var(--ink); box-shadow:0 6px 24px rgba(0,0,0,.12); }
-  header { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:2px solid var(--ink); padding-bottom:10px; }
-  h1 { font-size:18px; margin:0; color:var(--ink); }
-  .meta { font-size:11px; color:#5b6b67; text-align:left; line-height:1.7; }
-  h2 { text-align:center; margin:16px 0 4px; font-size:22px; letter-spacing:1px; color:var(--ink); }
-  .num { text-align:center; font-size:12px; color:#5b6b67; margin-bottom:14px; }
+  ${sheetStyles({ page: 'A5 landscape' })}
+  .sheet { width:190mm; min-height:120mm; padding:12mm; border-top:6px solid var(--navy); }
+  h2 { text-align:center; margin:14px 0 2px; font-size:21px; letter-spacing:1px; color:var(--navy); }
+  .voucher-meta { display:flex; justify-content:space-between; gap:10px; font-size:11px; color:var(--muted); margin-top:8px; }
+  .num { text-align:center; font-size:12px; color:var(--muted); margin-bottom:12px; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
-  th, td { border:1px solid var(--line); padding:8px 10px; vertical-align:top; }
-  th { background:#f3f7f6; width:32%; text-align:right; font-weight:600; color:#2c423d; }
-  .amount { font-size:20px; font-weight:700; color:var(--ink); }
-  .tafqit { background:#f7fbfa; font-size:13px; line-height:1.9; }
-  .sign { display:flex; justify-content:space-between; gap:24px; margin-top:28px; font-size:12px; }
-  .sign div { flex:1; border-top:1px dashed #8fa5a0; padding-top:8px; text-align:center; color:#4b5f5a; }
-  .hint { text-align:center; font-size:11px; color:#7a8a86; margin:12px 0 0; }
-  .actions { text-align:center; margin:14px 0 28px; }
-  button { background:var(--ink); color:#fff; border:0; padding:10px 22px; border-radius:8px; font-size:14px; cursor:pointer; }
-  @media print { body{background:#fff;} .sheet{box-shadow:none;margin:0;width:auto;} .actions,.hint{display:none;} @page{size:A5 landscape; margin:10mm;} }
+  th, td { border:1px solid #dbe2ef; padding:8px 10px; vertical-align:top; }
+  th { background:#f4f7ff; width:32%; text-align:right; font-weight:600; color:var(--navy); }
+  .amount { font-size:20px; font-weight:700; color:var(--navy); }
+  .tafqit { background:#fafbfe; font-size:13px; line-height:1.9; }
+  .sign { display:flex; justify-content:space-between; gap:24px; margin-top:24px; font-size:12px; }
+  .sign div { flex:1; border-top:1px dashed #a9b6cf; padding-top:8px; text-align:center; color:var(--muted); }
+  .hint { text-align:center; font-size:11px; color:#8792a6; margin:12px 0 0; }
 </style></head>
 <body>
   <div class="sheet">
-    <header>
-      <div>
-        <h1>${esc(officeName)}</h1>
-        <div style="font-size:11px;color:#5b6b67;line-height:1.8;">
-          ${office.department ? esc(office.department) + '<br>' : ''}
-          ${office.address ? esc(office.address) + '<br>' : ''}
-          ${office.phone ? 'هاتف: ' + esc(office.phone) : ''}
-        </div>
-      </div>
-      <div class="meta">
-        رقم السند: <b>${esc(row.reference || row.id.slice(0, 8))}</b><br>
-        التاريخ: <b>${esc(date)}</b><br>
-        طريقة الدفع: ${esc(row.method || '—')}
-      </div>
-    </header>
+    ${letterheadHeader(office)}
+    <div class="voucher-meta">
+      <span>رقم السند: <b>${esc(row.reference || row.id.slice(0, 8))}</b></span>
+      <span>التاريخ: <b>${esc(date)}</b></span>
+      <span>طريقة الدفع: ${esc(row.method || '—')}</span>
+    </div>
 
     <h2>${title}</h2>
     <div class="num">${esc(title)} رقم ${esc(row.reference || row.id.slice(0, 8))} — ${esc(row.kind || '')}</div>
@@ -259,7 +242,7 @@ export async function handleFinanceRoutes(ctx) {
       <div>${isReceipt ? 'المستلم' : 'المستفيد'}</div>
       <div>ختم المكتب</div>
     </div>
-    <p class="hint">${esc(office.footer || '')}</p>
+    ${letterheadFooter(office)}
   </div>
   <div class="actions"><button onclick="window.print()">طباعة السند</button></div>
 </body></html>`;

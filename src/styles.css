@@ -686,3 +686,21 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; colo
 .chart-series { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
 .chart-series span { display: inline-flex; align-items: center; gap: 6px; }
 .trust-kpi { border-color: #d5ddeb; background: #f6f8fd; }
+
+/* ---------------- العرائض والمذكرات ---------------- */
+.drafts-page { display: grid; gap: 16px; }
+.draft-body {
+  min-height: 340px;
+  font-family: "Noto Naskh Arabic", "Traditional Arabic", Georgia, serif;
+  font-size: 15px;
+  line-height: 1.95;
+  resize: vertical;
+}
+.drafts-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.drafts-actions select { width: auto; min-width: 120px; }
+.row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.logo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0; }
+.office-logo-preview {
+  width: 56px; height: 56px; object-fit: contain;
+  border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 4px;
+}

@@ -20,6 +20,7 @@ import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
 import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
+import { handleDraftRoutes } from './drafts-extra.js';
 import { handleCaseLibraryRoutes } from './cases-library-extra.js';
 import { handleCloudRoutes, handleBackupPreview } from './cloud-extra.js';
 import { BRAND } from '../shared/brand.js';
@@ -1033,6 +1034,7 @@ async function readOfficeSettings(env) {
     phone: letter.phone || '',
     email: letter.email || '',
     letterhead: letter.footer || `${BRAND.full} — ${BRAND.tagline}`,
+    logo_key: letter.logoKey || '',
     brand_name: BRAND.full,
     brand_tagline: BRAND.tagline,
     currency: 'YER',
@@ -2058,7 +2060,7 @@ async function handleApi(request, env, url) {
     } catch {
       letter = {};
     }
-    const map = { office_name: 'officeName', department: 'department', address: 'address', phone: 'phone', email: 'email', letterhead: 'footer' };
+    const map = { office_name: 'officeName', department: 'department', address: 'address', phone: 'phone', email: 'email', letterhead: 'footer', logo_key: 'logoKey' };
     for (const [key, target] of Object.entries(map)) {
       if (key in body) letter[target] = body[key] === '' ? '' : String(body[key]);
     }
@@ -3921,6 +3923,10 @@ async function handleApi(request, env, url) {
   /* ---- المالية: توقيع الاتفاقيات وسندات القبض/الصرف والوكلاء ---- */
   const financeResponse = await handleFinanceRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (financeResponse) return financeResponse;
+
+  /* ---- العرائض والمذكرات: تحرير وطباعة بترويسة المكتب ---- */
+  const draftResponse = await handleDraftRoutes({ request, env, path, method, seg, user, perms, sameOrigin });
+  if (draftResponse) return draftResponse;
 
   /* ---- ربط القضية بمراجع المكتبة القانونية + الاقتراح التلقائي ---- */
   const caseLibraryResponse = await handleCaseLibraryRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });

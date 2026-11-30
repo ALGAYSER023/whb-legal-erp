@@ -22,6 +22,7 @@ import Setup from './pages/Setup';
 import Activate from './pages/Activate';
 import Connect from './pages/Connect';
 import ClientPage from './pages/ClientPage';
+import DraftsPage from './pages/DraftsPage';
 import { getServerUrl, isNativeApp } from './lib/connection';
 
 const PERM_OF: Record<string, string> = {
@@ -30,6 +31,7 @@ const PERM_OF: Record<string, string> = {
   '/hearings': 'hearings',
   '/clients': 'clients',
   '/documents': 'documents',
+  '/drafts': 'documents',
   '/archive': 'archive',
   '/finance': 'finance',
   '/arbitration': 'arbitration',
@@ -180,6 +182,7 @@ export default function App() {
         <Route path="/arbitration" element={<ArbitrationPage />} />
         <Route path="/estates" element={<EstatesPage />} />
         <Route path="/documents" element={<ModulePage moduleKey="documents" />} />
+        <Route path="/drafts" element={<DraftsPage />} />
         <Route path="/mobile" element={<MobileApp />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
