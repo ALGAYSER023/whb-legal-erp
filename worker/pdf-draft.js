@@ -258,7 +258,7 @@ function wrapWords(text, size, maxWidth) {
   return lines;
 }
 
-class PdfDoc {
+export class PdfDoc {
   constructor(font) {
     this.font = font;
     this.pages = [];
@@ -354,6 +354,20 @@ class PdfDoc {
     this.y -= 3;
   }
 
+  /** سطر تحقّق ثابت فوق فوتر كل صفحة (بصمة المحتوى/النسخة) */
+  stampPages(text, { size = 7, rgb = MUTED, y = 54 } = {}) {
+    const glyphs = shapeLine(String(text || ''));
+    if (!glyphs.length) return;
+    const width = widthOf(glyphs, size);
+    const data = this.hex(glyphs);
+    if (!data) return;
+    for (const content of this.pages) {
+      content.push(
+        `BT /F1 ${size} Tf ${this.color(rgb)} 1 0 0 1 ${((PAGE_W - width) / 2).toFixed(2)} ${y} Tm <${data}> Tj ET`
+      );
+    }
+  }
+
   footer(office) {
     const total = this.pages.length;
     this.pages.forEach((content, index) => {
@@ -421,6 +435,8 @@ function bodyParagraphs(body) {
 }
 
 /** يبني PDF للمذكرة ويعيد { bytes } */
+export { shapeLine, widthOf, loadFont, NAVY, GOLD, MUTED, LINE, PAGE_W, PAGE_H, MARGIN };
+
 export async function buildDraftPdf({ draft, office }) {
   const font = loadFont();
   const doc = new PdfDoc(font);
@@ -471,7 +487,12 @@ export async function buildDraftPdf({ draft, office }) {
   doc.rightLine('المحامي المختص', 9, MUTED);
 
   doc.footer(office);
+  return assemblePdf(doc, { office, title: draft.title });
+}
 
+/** يجمّع كائنات PDF: صفحات وخط مضمّن وToUnicode ومعلومات، ويعيد البايتات */
+export function assemblePdf(doc, { office, title }) {
+  const font = doc.font;
   // ترتيب الصفحات: كائن لكل صفحة + محتوى
   const totalPages = doc.pages.length;
   const objects = [];
@@ -551,8 +572,8 @@ export async function buildDraftPdf({ draft, office }) {
 
   // عنوان عربي بترميز UTF-16BE
   let titleHex = '';
-  for (let i = 0; i < draft.title.length; i++) {
-    titleHex += draft.title.charCodeAt(i).toString(16).padStart(4, '0');
+  for (let i = 0; i < title.length; i++) {
+    titleHex += title.charCodeAt(i).toString(16).padStart(4, '0');
   }
   const now = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   objects[infoNo - 1] = ascii(

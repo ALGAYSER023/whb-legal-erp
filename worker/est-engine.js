@@ -12,6 +12,7 @@
  */
 
 import { computeFarz } from './farz.js';
+import { buildEstatePdf } from './pdf-estate.js';
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { BRAND } from '../shared/brand.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
@@ -551,6 +552,17 @@ export async function ensureEstSchema(env) {
     ['est_cases', 'draft_distribution', 'TEXT'],
     ['est_assets', 'unit_price', 'REAL NOT NULL DEFAULT 0'],
     ['est_assets', 'plot_no', 'TEXT'],
+    /* ربط نسخة PDF المولّدة بسجل الأكليشة، وبصمة النسخة الموقّعة */
+    ['est_distributions', 'pdf_key', 'TEXT'],
+    ['est_distributions', 'pdf_sha256', 'TEXT'],
+    ['est_distributions', 'pdf_size', 'INTEGER'],
+    ['est_distributions', 'pdf_version', 'INTEGER'],
+    ['est_distributions', 'pdf_source_sha256', 'TEXT'],
+    ['est_distributions', 'pdf_heir', 'TEXT'],
+    ['est_distributions', 'pdf_generated_at', 'TEXT'],
+    ['est_distributions', 'pdf_by', 'TEXT'],
+    ['est_distributions', 'signed_sha256', 'TEXT'],
+    ['est_distributions', 'signed_pdf_sha256', 'TEXT'],
   ];
   for (const [table, column, def] of additions) {
     try {
@@ -594,7 +606,8 @@ export async function verifyPassword(password, stored) {
 }
 
 async function sha256Hex(value) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(value)));
+  const input = value instanceof Uint8Array ? value : new TextEncoder().encode(String(value));
+  const digest = await crypto.subtle.digest('SHA-256', input);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
@@ -1906,6 +1919,114 @@ export async function handleEstRoutes(ctx) {
     return fail('نوع الطباعة غير معروف', 404);
   }
 
+  /* ---------------- PDF مؤرشف مؤرشف مرتبط بسجل الأكليشة ---------------- */
+  if (resource === 'pdf' && method === 'GET') {
+    const kind = seg[5];
+    if (!DISTRIBUTION_KINDS.includes(kind)) return fail('نوع الأكليشة غير معروف', 404);
+    const data = await loadEstCase(env, caseId);
+    const distribution = data.distributions[kind];
+    if (!distribution) return fail('ولّد الأكليشة أولًا ثم اطلب نسخة PDF مرتبطة بسجلها', 409);
+    const heirName = kind === 'farz' ? new URL(request.url).searchParams.get('heir') || '' : '';
+    const version = Number(distribution.pdf_version || 0) + 1;
+    /* بصمة المحتوى = البيانات التي وُلّد منها الملف، لا بايتات الملف نفسه،
+       حتى يمكن إعادتها في المطبوع ومقارنتها مع السجل. */
+    const contentHash = await sha256Hex(
+      JSON.stringify({ case: data.case, inheritance: data.inheritance, assets: data.assets, kind, heir: heirName })
+    );
+    const office = await estOffice(env);
+    const day = today();
+    const bytes = await buildEstatePdf({
+      data,
+      kind,
+      heir: heirName,
+      office,
+      stamp: {
+        version,
+        ref: `${data.case.case_no}-${kind.toUpperCase()}`,
+        dateGreg: gregDate(day),
+        dateHijri: hijriDate(day),
+        contentHash,
+      },
+    });
+    const sha256 = await sha256Hex(bytes);
+    const fileKey = `prints/est/${caseId}/${kind}-v${version}-${sha256.slice(0, 8)}.pdf`;
+    if (env?.FILES?.put) {
+      try {
+        await env.FILES.put(fileKey, bytes, { httpMetadata: { contentType: 'application/pdf' } });
+      } catch {
+        /* مخزن غير مربوط — يبقى الملف قابلاً للتنزيل والربط بالسجل */
+      }
+    }
+    const now = stamp();
+    await env.DB.prepare(
+      `UPDATE est_distributions SET pdf_key = ?, pdf_sha256 = ?, pdf_size = ?, pdf_version = ?, pdf_source_sha256 = ?,
+         pdf_heir = ?, pdf_generated_at = ?, pdf_by = ?, updated_at = ? WHERE id = ?`
+    )
+      .bind(fileKey, sha256, bytes.length, version, contentHash, heirName, now, user.name || user.username, now, distribution.id)
+      .run();
+    await auditEst(
+      env,
+      user,
+      caseId,
+      `توليد PDF ${DISTRIBUTION_LABELS[kind]}`,
+      `النسخة ${version} — ${sha256.slice(0, 12)}`,
+      'est_distributions',
+      distribution.id
+    );
+    const fileName = `WHB-${data.case.case_no}-${kind}-v${version}-${sha256.slice(0, 7)}.pdf`;
+    return new Response(bytes, {
+      headers: {
+        'content-type': 'application/pdf',
+        'content-disposition': `inline; filename="${fileName}"`,
+        'x-document-sha256': sha256,
+        'x-document-version': String(version),
+        'cache-control': 'private, no-store',
+      },
+    });
+  }
+
+  /* ---------------- التحقق من النسخة والنسخة الموقّعة ---------------- */
+  if (resource === 'prints' && method === 'GET') {
+    const kind = seg[5];
+    if (!DISTRIBUTION_KINDS.includes(kind)) return fail('نوع الأكليشة غير معروف', 404);
+    const data = await loadEstCase(env, caseId);
+    const d = data.distributions[kind];
+    if (!d) return fail('لا يوجد سجل أكليشة لهذا النوع', 404);
+    return ok({
+      kind,
+      label: DISTRIBUTION_LABELS[kind],
+      status: d.status,
+      locked: Boolean(d.locked),
+      pdf: d.pdf_sha256
+        ? {
+            version: d.pdf_version,
+            sha256: d.pdf_sha256,
+            size: d.pdf_size,
+            key: d.pdf_key,
+            heir: d.pdf_heir || '',
+            source_sha256: d.pdf_source_sha256 || null,
+            generated_at: d.pdf_generated_at,
+            generated_by: d.pdf_by,
+            url: `/api/est/cases/${caseId}/pdf/${kind}${
+              d.pdf_heir ? `?heir=${encodeURIComponent(d.pdf_heir)}` : ''
+            }`,
+          }
+        : null,
+      signed: d.signed_file_key
+        ? {
+            key: d.signed_file_key,
+            name: d.signed_file_name,
+            at: d.signed_at,
+            by: d.signed_by,
+            sha256: d.signed_sha256 || null,
+            pdf_sha256_at_signing: d.signed_pdf_sha256 || null,
+            /* أُوقّعت نسخة PDF هذه ولم تُعدَّ ولّد بعدها */
+            unchanged_since_signing: Boolean(d.signed_pdf_sha256 && d.pdf_sha256 && d.signed_pdf_sha256 === d.pdf_sha256),
+          }
+        : null,
+    });
+  }
+
   if (!resource && method === 'GET') {
     const url = new URL(request.url);
     return ok(await loadEstCase(env, caseId, url.searchParams.get('school') || undefined));
@@ -2451,11 +2572,29 @@ export async function handleEstRoutes(ctx) {
         return fail('أرشف تراكيز القسمة أولًا', 409);
       }
       const now = stamp();
+      /* بصمة الملف الموقّع المرفوع، وبصمة PDF التي وُقّعت — للمقارنة لاحقًا */
+      let signedSha = null;
+      try {
+        const stored = env?.FILES?.get ? await env.FILES.get(text(body.file_key, 500)) : null;
+        if (stored) signedSha = await sha256Hex(new Uint8Array(await stored.arrayBuffer()));
+      } catch {
+        /* الملف غير قابل للقراءة الآن — تُسجّل البصمة عند التحقق */
+      }
       await env.DB.prepare(
         `UPDATE est_distributions SET signed_file_key = ?, signed_file_name = ?, signed_at = ?, signed_by = ?,
+           signed_sha256 = ?, signed_pdf_sha256 = ?,
            status = 'signed', locked = 1, updated_at = ? WHERE id = ?`
       )
-        .bind(text(body.file_key, 500), text(body.file_name, 300), now, user.name || user.username, now, existing.id)
+        .bind(
+          text(body.file_key, 500),
+          text(body.file_name, 300),
+          now,
+          user.name || user.username,
+          signedSha,
+          existing.pdf_sha256 || null,
+          now,
+          existing.id
+        )
         .run();
       if (kind === 'delivery') {
         await env.DB.prepare('UPDATE est_cases SET final_locked = 1, status = ?, updated_at = ? WHERE id = ?')

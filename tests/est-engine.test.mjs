@@ -43,6 +43,24 @@ const env = {
   },
 };
 
+async function callBytes(method, url, { user = LAWYER, perms = PERMS } = {}) {
+  const pathname = url.split('?')[0];
+  const request = new Request(`http://localhost${url}`, { method });
+  const res = await handleEstRoutes({
+    request,
+    env,
+    url: new URL(request.url),
+    path: pathname,
+    method,
+    seg: pathname.split('/').filter(Boolean),
+    user,
+    perms,
+    sameOrigin: () => true,
+  });
+  if (!res) return { status: 0, bytes: new Uint8Array(), headers: new Headers() };
+  return { status: res.status, bytes: new Uint8Array(await res.arrayBuffer()), headers: res.headers };
+}
+
 async function call(method, url, body, { user = LAWYER, perms = PERMS } = {}) {
   const pathname = url.split('?')[0];
   const request = new Request(`http://localhost${url}`, {
@@ -352,6 +370,31 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   const farzStillEarly = await call('POST', `/api/est/cases/${caseId}/distributions/generate`, { kind: 'farz' });
   assert.equal(farzStillEarly.status, 409);
 
+  /* PDF مؤرشف من الخادم، مربوط بسجل الأكليشة ومبصوم */
+  const pdfOne = await callBytes('GET', `/api/est/cases/${caseId}/pdf/tarkeaz`);
+  assert.equal(pdfOne.status, 200);
+  assert.equal(String.fromCharCode(...pdfOne.bytes.slice(0, 8)), '%PDF-1.4');
+  const shaOne = pdfOne.headers.get('x-document-sha256');
+  assert.match(shaOne, /^[0-9a-f]{64}$/);
+  assert.equal(pdfOne.headers.get('x-document-version'), '1');
+  const pdfRow = await db.prepare('SELECT * FROM est_distributions WHERE case_id = ? AND kind = ?').bind(caseId, 'tarkeaz').first();
+  assert.equal(pdfRow.pdf_sha256, shaOne);
+  assert.equal(pdfRow.pdf_version, 1);
+  assert.ok(String(pdfRow.pdf_key).startsWith('prints/est/'));
+  assert.ok(files.has(pdfRow.pdf_key), 'ملف PDF يُحفظ في المخزن');
+
+  const verifyBeforeSign = await call('GET', `/api/est/cases/${caseId}/prints/tarkeaz`);
+  assert.equal(verifyBeforeSign.status, 200);
+  assert.equal(verifyBeforeSign.data.pdf.sha256, shaOne);
+  assert.equal(verifyBeforeSign.data.signed, null);
+
+  /* إعادة التوليد تُنشئ نسخة جديدة relatedة بالسجل نفسه */
+  const pdfTwo = await callBytes('GET', `/api/est/cases/${caseId}/pdf/tarkeaz`);
+  assert.equal(pdfTwo.status, 200);
+  assert.equal(pdfTwo.headers.get('x-document-version'), '2');
+  assert.notEqual(pdfTwo.headers.get('x-document-sha256'), shaOne);
+  const savedTwo = pdfTwo.headers.get('x-document-sha256');
+
   const signTarkeaz = await call('POST', `/api/est/cases/${caseId}/distributions/sign`, {
     kind: 'tarkeaz',
     file_key: 'uploads/2026/02/tarkeaz-signed.pdf',
@@ -359,6 +402,11 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   });
   assert.equal(signTarkeaz.status, 200);
   assert.equal(signTarkeaz.data.distribution_locks.tarkeaz, true);
+
+  /* التحقق: النسخة الموقّعة مربوطة ببصمة PDF التي وُقّعت */
+  const verifySigned = await call('GET', `/api/est/cases/${caseId}/prints/tarkeaz`);
+  assert.equal(verifySigned.data.signed.pdf_sha256_at_signing, savedTwo);
+  assert.equal(verifySigned.data.signed.unchanged_since_signing, true);
 
   const farz = await call('POST', `/api/est/cases/${caseId}/distributions/generate`, {
     kind: 'farz',

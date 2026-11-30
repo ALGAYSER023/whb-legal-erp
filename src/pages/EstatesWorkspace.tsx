@@ -1465,6 +1465,20 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
                   🖨 طباعة
                 </a>
               )}
+              {doc && (
+                <a
+                  className="btn ghost small"
+                  href={printUrl(
+                    `/est/cases/${id}/pdf/${kind}${
+                      kind === 'farz' && farzHeir ? `?heir=${encodeURIComponent(farzHeir)}` : ''
+                    }`
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  ⬇ PDF مؤرشف
+                </a>
+              )}
               {doc?.signed_file_key && (
                 <a className="btn ghost small" href={fileUrl(doc.signed_file_key)} target="_blank" rel="noreferrer">
                   عرض الموقّع
@@ -1496,6 +1510,18 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
                   🔒 أرشفة وقفل
                 </button>
               </div>
+            )}
+            {doc?.pdf_sha256 && (
+              <p className="muted small">
+                نسخة PDF: v{doc.pdf_version} · بصمة {String(doc.pdf_sha256).slice(0, 12)}… ·{' '}
+                {Math.round(Number(doc.pdf_size || 0) / 1024)} ك.ب
+                {doc.pdf_heir ? ` · فرز ${doc.pdf_heir}` : ''}
+                {doc.signed_pdf_sha256 && doc.signed_pdf_sha256 !== doc.pdf_sha256
+                  ? ' — ⚠ أُعيد توليد الملف بعد التوقيع فلا تطابق النسخة الموقّعة'
+                  : doc.signed_pdf_sha256
+                    ? ' — مطابقة للنسخة الموقّعة'
+                    : ''}
+              </p>
             )}
             {kind === 'delivery' && doc && (
               <div className="est-archive-row">
