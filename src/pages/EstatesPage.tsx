@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import ModulePanel from '../components/ModulePanel';
 import { api, fileUrl, fmtDate, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { Field } from '../components/FormField';
 
 /** صلات القرابة — نفس مفاتيح shared/modules.js */
 const RELATIONS: [string, string][] = [
@@ -28,18 +29,17 @@ const RELATIONS: [string, string][] = [
 const REL_LABEL = Object.fromEntries(RELATIONS);
 
 const STATUSES = ['حي', 'متوفى', 'قاصر', 'مفقود'];
+
+/** المذاهب المدعومة في حاسبة الفروض — الافتراضي شافعي (اليمن) */
+const SCHOOLS: [string, string][] = [
+  ['shafii', 'الشافعي'],
+  ['maliki', 'المالكي'],
+  ['hanbali', 'الحنبلي'],
+  ['hanafi', 'الحنفي'],
+];
 const DOC_CATEGORIES = ['شهادة وفاة', 'حصر إرث', 'قرار تنصيب', 'محضر قسمة', 'مخطط هندسي', 'بيانات مسح', 'صك', 'أخرى'];
 
 type Tab = 'overview' | 'heirs' | 'parcels' | 'sessions' | 'documents' | 'team' | 'audit';
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label>
-      {label}
-      {children}
-    </label>
-  );
-}
 
 export default function EstatesPage() {
   const [openId, setOpenId] = useState('');
@@ -77,26 +77,31 @@ function EstateFile({ id, onBack }: { id: string; onBack: () => void }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
+  const [school, setSchool] = useState(() => localStorage.getItem('whb.farz.school') || 'shafii');
+
+  useEffect(() => {
+    localStorage.setItem('whb.farz.school', school);
+  }, [school]);
 
   const load = useCallback(async () => {
     try {
-      const res = await api.get(`/estates/${id}/full`);
+      const res = await api.get(`/estates/${id}/full?school=${encodeURIComponent(school)}`);
       setData(res);
       setError('');
     } catch (e: any) {
       setError(e.message);
     }
-  }, [id]);
+  }, [id, school]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const run = async (fn: () => Promise<any>, message = '') => {
+  const run = async (fn?: () => Promise<any>, message = '') => {
     setError('');
     setNotice('');
     try {
-      await fn();
+      if (fn) await fn();
       await load();
       if (message) setNotice(message);
     } catch (e: any) {
@@ -143,6 +148,13 @@ function EstateFile({ id, onBack }: { id: string; onBack: () => void }) {
           ← كل الملفات
         </button>
         <div className="module-tools">
+          <select value={school} onChange={(e) => setSchool(e.target.value)} title="مذهب حساب الفروض">
+            {SCHOOLS.map(([key, label]) => (
+              <option key={key} value={key}>
+                مذهب {label}
+              </option>
+            ))}
+          </select>
           <span className="pill">{estate.status}</span>
           <span className="muted small" dir="ltr">
             {estate.ref}
@@ -179,6 +191,7 @@ function EstateFile({ id, onBack }: { id: string; onBack: () => void }) {
           heirs={heirs}
           farz={farz}
           concentration={concentration}
+          school={school}
           canEdit={canEdit}
           canDelete={canDelete}
           run={run}
@@ -295,7 +308,7 @@ function Overview({ estate, farz, parcelsTotal, heirs, concentration }: any) {
   );
 }
 
-function HeirsTab({ estateId, heirs, farz, concentration, canEdit, canDelete, run }: any) {
+function HeirsTab({ estateId, heirs, farz, concentration, school, canEdit, canDelete, run }: any) {
   const [form, setForm] = useState<any>({ name: '', relation: 'son', age: '', status: 'حي', guardian: '' });
   const [editId, setEditId] = useState('');
   const [error, setError] = useState('');
@@ -309,7 +322,7 @@ function HeirsTab({ estateId, heirs, farz, concentration, canEdit, canDelete, ru
       else await api.post(`/estates/${estateId}/heirs`, body);
       setForm({ name: '', relation: 'son', age: '', status: 'حي', guardian: '' });
       setEditId('');
-      await run(async () => {});
+      await run();
     } catch (err: any) {
       setError(err.message);
     }
@@ -459,7 +472,12 @@ function HeirsTab({ estateId, heirs, farz, concentration, canEdit, canDelete, ru
           <div className="support-actions">
             <button
               className="btn primary"
-              onClick={() => run(() => api.post(`/estates/${estateId}/concentration`, {}), 'وُلّدت التراكيز — راجع الأنصبة ثم أرفق النسخة الموقّعة.')}
+              onClick={() =>
+                run(
+                  () => api.post(`/estates/${estateId}/concentration`, { school }),
+                  'وُلّدت التراكيز — راجع الأنصبة ثم أرفق النسخة الموقّعة.'
+                )
+              }
             >
               توليد التراكيز
             </button>
@@ -596,8 +614,9 @@ function FarzPanel({ farz }: { farz: any }) {
         </p>
       ))}
       <p className="muted small">
-        الحساب إرشادي وفق القواعد العامة (فروض، عصبة 2:1، عول، رد). الحالات الخلافية تُوسم بتنبيه ويجب اعتمادها من
-        المختص قبل التوقيع.
+        الحساب مطابق لأحكام المذهب المختار: {farz.school_label} — فروض و عصبة 2:1، عول، ورد/بيت مال، ومقاسمة
+        الجد للإخوة (طريقة زيد) أو حجبهم (الحنفي)، والمشتركة، والأكدرية، وتكملة الثلثين. الباقي غير المستحق
+        يُحال إلى بيت المال عند الشافعية والمالكية.
       </p>
     </section>
   );
@@ -617,7 +636,7 @@ function ParcelsTab({ estateId, parcels, parcelsTotal, canEdit, canDelete, run }
         price: Number(form.price || 0),
       });
       setForm({ place: '', area: '', unit: 'متر مربع', price: '', north: '', south: '', east: '', west: '', engineer: '' });
-      await run(async () => {});
+      await run();
     } catch (err: any) {
       setError(err.message);
     }
@@ -737,7 +756,7 @@ function SessionsTab({ estateId, sessions, canEdit, canDelete, run }: any) {
     try {
       await api.post(`/estates/${estateId}/sessions`, { ...form, seq: sessions.length + 1 });
       setForm({ date: '', time: '', place: '', attendees: '' });
-      await run(async () => {});
+      await run();
     } catch (err: any) {
       setError(err.message);
     }
@@ -834,7 +853,7 @@ function SessionsTab({ estateId, sessions, canEdit, canDelete, run }: any) {
           onClose={() => setMinuteFor(null)}
           onSaved={async () => {
             setMinuteFor(null);
-            await run(async () => {});
+            await run();
           }}
         />
       )}
@@ -941,7 +960,7 @@ function DocumentsTab({ estateId, documents, sessions, parcels, canEdit, canDele
         parcel_id: parcelId,
       });
       setTitle('');
-      await run(async () => {});
+      await run();
     } catch (err: any) {
       setError(err.message);
     }
@@ -1062,7 +1081,7 @@ function TeamTab({ estateId, assignments, staff, canEdit, canDelete, run }: any)
     try {
       await api.post(`/estates/${estateId}/assignments`, { user_id: userId, role });
       setUserId('');
-      await run(async () => {});
+      await run();
     } catch (err: any) {
       setError(err.message);
     }

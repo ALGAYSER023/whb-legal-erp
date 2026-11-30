@@ -143,4 +143,41 @@ export class LocalBucket {
       },
     };
   }
+
+  /** مطابقة R2 list للاستخدام المحلي (النسخ المحفوظة والإشعارات) */
+  async list({ prefix = '', limit = 1000 } = {}) {
+    const objects = [];
+    const walk = async (dir) => {
+      const entries = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (entry.name === '.meta') continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(full);
+          continue;
+        }
+        const key = path.relative(this.root, full).split(path.sep).join('/');
+        if (prefix && !key.startsWith(prefix)) continue;
+        const stat = await fsp.stat(full).catch(() => null);
+        const meta = await this.readMeta(key);
+        objects.push({
+          key,
+          size: Number.isFinite(Number(meta.size)) ? Number(meta.size) : stat?.size || 0,
+          uploaded: stat?.mtime || new Date(),
+          customMetadata: meta.customMetadata || {},
+        });
+        if (objects.length >= limit * 4) return;
+      }
+    };
+    await walk(this.root);
+    objects.sort((a, b) => a.key.localeCompare(b.key));
+    return { objects: objects.slice(0, limit), truncated: objects.length > limit };
+  }
+
+  /** حذف كائن (يُستخدم في تنظيف النسخ والاستعادة) — لا يفشل إن كان غير موجود */
+  async delete(key) {
+    const target = this.resolve(key);
+    await fsp.rm(target, { force: true });
+    await fsp.rm(this.metaPath(key), { force: true });
+  }
 }

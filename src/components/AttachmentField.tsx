@@ -183,6 +183,12 @@ export function AttachmentsDialog({
           </div>
         </header>
         {error && <div className="alert">{error}</div>}
+        {endpoint.includes('/cases/') && (
+          <p className="muted small">
+            كل ملف يُرفع إلى ملف القضية يُؤرشف تلقائيًا في الأرشيف برقم تسلسلي، ويأخذ ترتيبًا متسلسلًا داخل الملف
+            (١، ٢، ٣…).
+          </p>
+        )}
         {items === null && <p className="muted">جارٍ التحميل…</p>}
         {items && items.length === 0 && <p className="muted">لا توجد مستندات مرفوعة بعد.</p>}
         {groups.map(([cat, rows]) => (
@@ -194,6 +200,12 @@ export function AttachmentsDialog({
               {rows.map((r) => (
                 <li key={r.id}>
                   <span className="attach-name">{r.title || r.file_name}</span>
+                  {r.archive_no && (
+                    <span className="pill" title="أُرشف تلقائيًا في ملف القضية">
+                      {r.archive_no}
+                      {r.case_file_order ? ` · ${r.case_file_order}` : ''}
+                    </span>
+                  )}
                   <span className="muted small">{fmtDate(r.created_at)}</span>
                   <span className="muted small">{sizeText(Number(r.size) || 0)}</span>
                   <button className="btn ghost small" onClick={() => setPreview(r)}>

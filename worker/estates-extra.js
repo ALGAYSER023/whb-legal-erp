@@ -10,6 +10,8 @@
  * كل العمليات تمر بصلاحية وحدة «المواريث» وصلاحية التعديل/الحذف المنفصلتين.
  */
 
+import { computeFarz } from './farz.js';
+
 /* ---------------------------- أدوات محلية ---------------------------- */
 
 const ok = (data) => Response.json(data);
@@ -22,282 +24,7 @@ const num = (v, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
-const RELATION_LABELS = {
-  son: 'ابن',
-  daughter: 'ابنة',
-  wife: 'زوجة',
-  husband: 'زوج',
-  father: 'أب',
-  mother: 'أم',
-  fullBrother: 'أخ شقيق',
-  fullSister: 'أخت شقيقة',
-  paternalBrother: 'أخ لأب',
-  paternalSister: 'أخت لأب',
-  maternalBrother: 'أخ لأم',
-  maternalSister: 'أخت لأم',
-  grandson: 'حفيد',
-  granddaughter: 'حفيدة',
-  paternalGrandfather: 'جد',
-  paternalGrandmother: 'جدة',
-  uncle: 'عم',
-  aunt: 'عمة',
-  nephew: 'ابن أخ',
-};
-
-/* -------------------------- حساب الفروض ----------------------------- */
-/**
- * الحساب على أساس 24 سهمًا (يستوعب 1/2، 1/4، 1/8، 1/6، 1/3، 2/3 بلا كسور).
- * القواعد المطبّقة: الحجب، العصبة (2:1)، العول، والرد على غير الزوجين.
- * الحالات الخلافية (الجد مع الإخوة، المشتركة، الخنثى) تُوسم بتنبيه صريح
- * ولا تُعرض كنتيجة قطعية.
- */
-export function computeFarz(heirs) {
-  const alive = (heirs || []).filter((h) => {
-    const status = String(h.status || 'حي');
-    return status !== 'متوفى' && status !== 'مفقود';
-  });
-  const count = (rel) => alive.filter((h) => h.relation === rel).length;
-  const warnings = [];
-  const notes = [];
-
-  const sons = count('son');
-  const daughters = count('daughter');
-  const grandsons = count('grandson');
-  const granddaughters = count('granddaughter');
-  const husband = count('husband') > 0 ? 1 : 0;
-  const wives = count('wife');
-  const father = count('father') > 0 ? 1 : 0;
-  const mother = count('mother') > 0 ? 1 : 0;
-  const grandfather = count('paternalGrandfather') > 0 ? 1 : 0;
-  const grandmother = count('paternalGrandmother') > 0 ? 1 : 0;
-  const fullBrothers = count('fullBrother');
-  const fullSisters = count('fullSister');
-  const paternalBrothers = count('paternalBrother');
-  const paternalSisters = count('paternalSister');
-  const maternalBrothers = count('maternalBrother');
-  const maternalSisters = count('maternalSister');
-  const uncles = count('uncle');
-  const aunts = count('aunt');
-  const nephews = count('nephew');
-
-  if (alive.length === 0) {
-    return {
-      base: 0,
-      rows: [],
-      totalPercent: 0,
-      status: 'لا ورثة',
-      isValid: false,
-      notes: [],
-      warnings: ['لم يُسجَّل أي وارث حي لهذا الملف.'],
-    };
-  }
-  for (const h of heirs || []) {
-    if (h.status === 'مفقود') warnings.push(`الوارث «${h.name}» مفقود — لم يُحتسب نصيبه.`);
-  }
-  if (count('husband') > 1) warnings.push('سُجّل أكثر من زوج — تصحيح البيانات مطلوب.');
-  if (grandfather && father) {
-    warnings.push('الجد محجوب بالأب — لم يُحتسب له نصيب.');
-  }
-
-  const descendantsMale = sons + grandsons;
-  const descendants = sons + daughters + grandsons + granddaughters;
-  const anyDescendant = descendants > 0;
-  const siblingsTotal =
-    fullBrothers + fullSisters + paternalBrothers + paternalSisters + maternalBrothers + maternalSisters;
-
-  /** @type {Record<string, {share: number, basis: string}>} */
-  const shares = {};
-  const add = (key, share, basis) => {
-    if (share <= 0) return;
-    shares[key] = shares[key] || { share: 0, basis };
-    shares[key].share += share;
-    shares[key].basis = basis;
-  };
-
-  // 1) الزوجية
-  if (husband) add('husband', anyDescendant ? 6 : 12, anyDescendant ? 'الربع لوجود الفرع الوارث' : 'النصف لعدم الفرع الوارث');
-  if (wives) add('wife', anyDescendant ? 3 : 6, anyDescendant ? 'الثمن لوجود الفرع الوارث' : 'الربع لعدم الفرع الوارث');
-
-  // 2) الأب
-  if (father) {
-    if (descendantsMale > 0) add('father', 4, 'السدس مع الفرع الوارث الذكر');
-    else {
-      shares.father = { share: 0, basis: 'عصبة — يأخذ الباقي', asaba: true };
-    }
-  } else if (grandfather && !father) {
-    if (descendantsMale > 0) add('paternalGrandfather', 4, 'الجد يقوم مقام الأب: السدس مع الفرع الوارث الذكر');
-    else shares.paternalGrandfather = { share: 0, basis: 'عصبة — يأخذ الباقي', asaba: true };
-    if (fullBrothers + fullSisters + paternalBrothers + paternalSisters > 0) {
-      warnings.push('الجد مع الإخوة (المقاسمة) مسألة خلافية — يُراجع فيها المختص قبل الاعتماد.');
-    }
-  }
-
-  // 3) الأم والجدة
-  if (mother) {
-    add('mother', anyDescendant || siblingsTotal >= 2 ? 4 : 8, anyDescendant || siblingsTotal >= 2 ? 'السدس لوجود الفرع أو جمع الإخوة' : 'الثلث لعدم الفرع وجمع الإخوة');
-  } else if (grandmother) {
-    add('paternalGrandmother', 4, 'السدس لعدم الأم');
-  }
-
-  // 4) الأولاد — عصبة 2:1
-  if (sons > 0) {
-    const units = sons * 2 + daughters;
-    add('son', 0, 'عصبة');
-    shares.son = { share: 0, basis: 'عصبة — الباقي للذكر مثل حظ الأنثيين', units: sons * 2, asaba: true, groupUnits: units };
-    if (daughters) shares.daughter = { share: 0, basis: 'عصبة مع الأولاد', units: daughters, asaba: true, groupUnits: units };
-  } else if (daughters > 0) {
-    add('daughter', daughters === 1 ? 12 : 16, daughters === 1 ? 'النصف للابنة الواحدة' : 'الثلثان للبنتين فأكثر');
-  } else if (grandsons > 0) {
-    const units = grandsons * 2 + granddaughters;
-    shares.grandson = { share: 0, basis: 'عصبة — أولاد الابن يقومون مقام الأولاد', units: grandsons * 2, asaba: true, groupUnits: units };
-    if (granddaughters) shares.granddaughter = { share: 0, basis: 'عصبة مع أولاد الابن', units: granddaughters, asaba: true, groupUnits: units };
-  } else if (granddaughters > 0) {
-    add('granddaughter', granddaughters === 1 ? 12 : 16, granddaughters === 1 ? 'النصف للحفيدة الواحدة' : 'الثلثان للحفيدتين فأكثر');
-  }
-
-  // 5) الأخوات الشقيقات
-  if (fullSisters > 0) {
-    if (fullBrothers > 0) {
-      const units = fullBrothers * 2 + fullSisters;
-      shares.fullBrother = { share: 0, basis: 'عصبة — الباقي للذكر مثل حظ الأنثيين', units: fullBrothers * 2, asaba: true, groupUnits: units };
-      shares.fullSister = { share: 0, basis: 'عصبة مع الإخوة الأشقاء', units: fullSisters, asaba: true, groupUnits: units };
-    } else if (!descendants && !father) {
-      add('fullSister', fullSisters === 1 ? 12 : 16, fullSisters === 1 ? 'النصف للأخت الشقيقة' : 'الثلثان للأختين فأكثر');
-    } else if (daughters || granddaughters) {
-      shares.fullSister = { share: 0, basis: 'عصبة مع البنات (أخوات شقيقات)', units: fullSisters, asaba: true, groupUnits: fullSisters };
-    }
-  } else if (fullBrothers > 0) {
-    if (!descendantsMale && !father && !grandfather) {
-      shares.fullBrother = { share: 0, basis: 'عصبة — الباقي', units: fullBrothers * 2, asaba: true, groupUnits: fullBrothers * 2 };
-    } else if (descendantsMale || father) {
-      warnings.push('الإخوة الأشقاء محجوبون بالفرع الوارث الذكر أو بالأب.');
-    }
-  }
-
-  // 6) الإخوة لأب
-  if (!fullBrothers && !fullSisters) {
-    if (paternalSisters > 0 && !paternalBrothers && !descendants && !father && !grandfather) {
-      add('paternalSister', paternalSisters === 1 ? 12 : 16, paternalSisters === 1 ? 'النصف للأخت لأب' : 'الثلثان للأختين لأب فأكثر');
-    }
-    if (paternalBrothers > 0 && !descendantsMale && !father && !grandfather) {
-      const units = paternalBrothers * 2 + paternalSisters;
-      shares.paternalBrother = { share: 0, basis: 'عصبة — الباقي', units: paternalBrothers * 2, asaba: true, groupUnits: units };
-      if (paternalSisters) shares.paternalSister = { share: 0, basis: 'عصبة مع الإخوة لأب', units: paternalSisters, asaba: true, groupUnits: units };
-    }
-  }
-
-  // 7) الإخوة لأم — يشاركون بالتساوي ويحجبهم الفرع والجد
-  if (maternalBrothers + maternalSisters > 0) {
-    if (anyDescendant || father || grandfather) {
-      warnings.push('الإخوة لأم محجوبون بالفرع الوارث أو بالأب/الجد.');
-    } else {
-      add('maternal', maternalBrothers + maternalSisters === 1 ? 4 : 8, maternalBrothers + maternalSisters === 1 ? 'السدس للواحد من الإخوة لأم' : 'الثلث للإخوة لأم بالتساوي');
-    }
-  }
-
-  // 8) العصبة البعيدة (عم/عمة/ابن أخ) — لا تُحتسب إلا عند غياب أصحاب الفروض والعصبات
-  const distantAsaba = uncles + aunts + nephews;
-  const hasCloseAsaba =
-    descendantsMale > 0 || father || (grandfather && !father) || fullBrothers > 0 || (fullSisters > 0 && !descendants && !father) || paternalBrothers > 0;
-  if (distantAsaba > 0 && !hasCloseAsaba) {
-    const units = uncles * 2 + nephews * 2 + aunts;
-    shares.uncle = { share: 0, basis: 'عصبة بعيدة — الباقي', units: uncles * 2 + nephews * 2, asaba: true, groupUnits: units };
-    if (aunts) shares.aunt = { share: 0, basis: 'عصبة بعيدة', units: aunts, asaba: true, groupUnits: units };
-  }
-
-  // 9) تجميع الفروض وحساب الباقي
-  let fixedSum = 0;
-  for (const [, v] of Object.entries(shares)) if (!v.asaba) fixedSum += v.share;
-  let remainder = 24 - fixedSum;
-  let awl = false;
-  if (fixedSum > 24) {
-    awl = true;
-    remainder = 0;
-    notes.push('المسألة عالت: مجموع الفروض أكبر من أصل المسألة، فتُنسب الأنصبة إلى مجموعها.');
-  }
-
-  // 10) العصبة تأخذ الباقي، وإن لم يوجد عصبة يُوزَّع الباقي ردًّا على غير الزوجين
-  const asabaKeys = Object.keys(shares).filter((k) => shares[k].asaba);
-  if (asabaKeys.length && remainder > 0) {
-    for (const k of asabaKeys) {
-      const groupUnits = shares[k].groupUnits || shares[k].units || 1;
-      shares[k].share = (remainder * (shares[k].units || groupUnits)) / groupUnits;
-      shares[k].basis += ' — أخذ الباقي';
-    }
-    remainder = 0;
-  } else if (!asabaKeys.length && remainder > 0) {
-    const raddKeys = Object.keys(shares).filter((k) => !['husband', 'wife'].includes(k));
-    if (raddKeys.length && !awl) {
-      const raddBase = raddKeys.reduce((s, k) => s + shares[k].share, 0);
-      if (raddBase > 0) {
-        for (const k of raddKeys) shares[k].share += (remainder * shares[k].share) / raddBase;
-        notes.push('وُزّع الباقي ردًّا على أصحاب الفروض (عدا الزوجين).');
-        remainder = 0;
-      }
-    }
-  }
-
-  const effectiveBase = awl ? fixedSum : 24;
-  const rows = [];
-  for (const [key, info] of Object.entries(shares)) {
-    if (info.share <= 0) continue;
-    const label =
-      key === 'son' ? 'الأبناء' :
-      key === 'daughter' ? 'البنات' :
-      key === 'grandson' ? 'أبناء الابن' :
-      key === 'granddaughter' ? 'بنات الابن' :
-      key === 'fullBrother' ? 'الإخوة الأشقاء' :
-      key === 'fullSister' ? 'الأخوات الشقيقات' :
-      key === 'paternalBrother' ? 'الإخوة لأب' :
-      key === 'paternalSister' ? 'الأخوات لأب' :
-      key === 'maternal' ? 'الإخوة لأم' :
-      key === 'uncle' ? 'العمومة' :
-      key === 'aunt' ? 'العمّات' :
-      RELATION_LABELS[key] || key;
-    const percent = (info.share / effectiveBase) * 100;
-    const members = alive.filter((h) =>
-      key === 'maternal'
-        ? h.relation === 'maternalBrother' || h.relation === 'maternalSister'
-        : key === 'uncle'
-          ? h.relation === 'uncle' || h.relation === 'nephew'
-          : h.relation === key
-    );
-    rows.push({
-      key,
-      label,
-      share: Number(info.share.toFixed(3)),
-      fractionText: `${info.share.toFixed(2)}/${effectiveBase}`,
-      percent: Number(percent.toFixed(4)),
-      basis: info.basis,
-      count: members.length,
-      members: members.map((m) => m.name),
-    });
-  }
-
-  const totalPercent = rows.reduce((s, r) => s + r.percent, 0);
-  const isValid = rows.length > 0 && Math.abs(totalPercent - 100) < 0.05;
-  if (!rows.length) warnings.push('لم يُطابق أي وارث قاعدة إرث معروفة — راجع صلات القرابة.');
-  if (remainder > 0.001) warnings.push('بقي نصيب بلا وارث مستحق — راجع الحالات (مفقود/محجوب).');
-
-  return {
-    base: effectiveBase,
-    rows,
-    totalPercent: Number(totalPercent.toFixed(2)),
-    status: awl ? 'عالت' : isValid ? 'مكتملة' : 'تحتاج مراجعة',
-    isValid,
-    notes,
-    warnings,
-  };
-}
-
 /* ------------------------ مساعدات قاعدة البيانات ---------------------- */
-
-async function estateOr404(env, id, user, isScoped) {
-  const own = isScoped ? ' AND (created_by = ? OR id IN (SELECT estate_id FROM estate_assignments WHERE user_id = ?))' : '';
-  const params = isScoped ? [id, user.id, user.id] : [id];
-  const row = await env.DB.prepare(`SELECT * FROM estate_cases WHERE id = ?${own}`).bind(...params).first();
-  return row || null;
-}
 
 async function audit(env, user, estateId, action, entityType, entityId, summary, changes) {
   try {
@@ -326,7 +53,6 @@ function parseJson(value, fallback) {
 const CHILD_TABLES = {
   heirs: {
     table: 'estate_heirs',
-    perm: 'estates',
     columns: ['name', 'relation', 'age', 'status', 'guardian', 'guardian_relation', 'guardian_phone', 'guardian_document_id', 'notes', 'sort_order'],
     required: ['name', 'relation'],
     order: 'sort_order ASC, name ASC',
@@ -336,7 +62,6 @@ const CHILD_TABLES = {
   },
   parcels: {
     table: 'estate_parcels',
-    perm: 'estates',
     columns: ['place', 'area', 'unit', 'price', 'north', 'south', 'east', 'west', 'engineer', 'notes', 'map_document_id'],
     required: ['place'],
     order: 'created_at ASC',
@@ -344,7 +69,6 @@ const CHILD_TABLES = {
   },
   sessions: {
     table: 'estate_sessions',
-    perm: 'estates',
     columns: ['seq', 'date', 'time', 'place', 'attendees', 'decisions', 'next_date', 'status', 'secretary_name'],
     required: ['date'],
     order: 'seq ASC',
@@ -352,7 +76,6 @@ const CHILD_TABLES = {
   },
   assignments: {
     table: 'estate_assignments',
-    perm: 'estates',
     columns: ['user_id', 'role'],
     required: ['user_id', 'role'],
     order: 'created_at ASC',
@@ -360,7 +83,6 @@ const CHILD_TABLES = {
   },
   documents: {
     table: 'estate_documents',
-    perm: 'estates',
     columns: ['category', 'title', 'file_key', 'file_name', 'mime', 'size', 'heir_id', 'session_id', 'parcel_id', 'pages_count', 'presented_by', 'description'],
     required: ['category', 'title', 'file_key', 'file_name', 'mime'],
     order: 'created_at DESC',
@@ -368,24 +90,50 @@ const CHILD_TABLES = {
   },
 };
 
+// أرقام الجداول الفرعية كلها غير سالبة (عمر، مساحة، سعر، رقم جلسة، حجم، صفحات)
 const NUMERIC_CHILD_FIELDS = new Set(['age', 'sort_order', 'area', 'price', 'seq', 'size', 'pages_count']);
 
+const SCHOOL_CODES = new Set(['shafii', 'maliki', 'hanbali', 'hanafi']);
+const pickSchool = (value, fallback = 'shafii') => {
+  const code = String(value || '').trim();
+  return SCHOOL_CODES.has(code) ? code : fallback;
+};
+
+/** يقبل فقط مفاتيح الرفع التي ينشئها الخادم — لا روابط خارجية ولا مسارات عشوائية */
+function uploadKeyProblem(value) {
+  const key = String(value || '').trim();
+  if (!key) return 'الملف مطلوب';
+  if (key.length > 500 || !key.startsWith('uploads/') || key.includes('..')) return 'مسار الملف غير صالح';
+  return null;
+}
+
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+function coerceValue(column, raw) {
+  if (NUMERIC_CHILD_FIELDS.has(column)) return Math.max(0, num(raw));
+  return text(raw, 20000) || null;
+}
+
 export async function handleEstateRoutes(ctx) {
-  const { request, env, path, method, seg, user, perms, sameOrigin } = ctx;
+  const { request, env, url, path, method, seg, user, perms, sameOrigin } = ctx;
   if (seg[1] !== 'estates' || !seg[2] || !seg[3]) return null;
   if (!perms?.canWrite?.('estates')) return fail('لا تملك صلاحية الوصول إلى المواريث', 403);
   if (method !== 'GET' && !sameOrigin(request)) return fail('طلب غير مسموح', 403);
 
   const estateId = seg[2];
   const resource = seg[3];
+  const schoolOptions = { school: pickSchool(url.searchParams.get('school')) };
   const childId = seg[4] || null;
-  const isScoped = user.role === 'lawyer' || user.role === 'trainee';
-  const estate = await estateOr404(env, estateId, user, isScoped);
-  if (!estate) return fail('ملف الميراث غير موجود أو خارج نطاق صلاحيتك', 404);
+  // العزل: وحدة «المواريث» غير مقسّمة بين المحامين (كما في قائمة الوحدة)،
+  // فالوصول هنا بصلاحية الوحدة لا بمنشئ الملف — وإلا رأى المحامي القائمة ولم يفتح الملف.
+  const estate = await env.DB.prepare('SELECT * FROM estate_cases WHERE id = ?').bind(estateId).first();
+  if (!estate) return fail('ملف الميراث غير موجود', 404);
 
-  const wantsWrite = method !== 'GET';
-  if (wantsWrite && !perms.canEdit) return fail('صلاحيتك للقراءة فقط — لا تعديل', 403);
-  if (method === 'DELETE' && !perms.canDelete) return fail('لا تملك صلاحية الحذف', 403);
+  if (method === 'DELETE') {
+    if (!perms.canDelete) return fail('لا تملك صلاحية الحذف', 403);
+  } else if (method !== 'GET' && !perms.canEdit) {
+    return fail('صلاحيتك للقراءة فقط — لا تعديل', 403);
+  }
 
   /* -------- الملف الكامل: طلب واحد لكل تبويبات الشاشة -------- */
   if (resource === 'full' && method === 'GET') {
@@ -411,7 +159,7 @@ export async function handleEstateRoutes(ctx) {
       assignments: assignments.results || [],
       staff: staff.results || [],
       audit: (auditRows.results || []).map((a) => ({ ...a, changes: parseJson(a.changes_json, null) })),
-      farz: computeFarz(heirRows),
+      farz: computeFarz(heirRows, schoolOptions),
       concentration: parseJson(estate.concentration_json, null),
     });
   }
@@ -419,7 +167,7 @@ export async function handleEstateRoutes(ctx) {
   /* -------- الفروض -------- */
   if (resource === 'farz' && method === 'GET') {
     const heirs = await env.DB.prepare('SELECT * FROM estate_heirs WHERE estate_id = ?').bind(estateId).all();
-    return ok(computeFarz(heirs.results || []));
+    return ok(computeFarz(heirs.results || [], schoolOptions));
   }
 
   /* -------- التراكيز -------- */
@@ -429,7 +177,8 @@ export async function handleEstateRoutes(ctx) {
     if (method === 'POST' && !childId) {
       const heirs = (await env.DB.prepare('SELECT * FROM estate_heirs WHERE estate_id = ?').bind(estateId).all()).results || [];
       const parcels = (await env.DB.prepare('SELECT * FROM estate_parcels WHERE estate_id = ?').bind(estateId).all()).results || [];
-      const farz = computeFarz(heirs);
+      const body = await request.json().catch(() => ({}));
+      const farz = computeFarz(heirs, { school: pickSchool(body?.school, schoolOptions.school) });
       const parcelsTotal = parcels.reduce((sum, p) => sum + num(p.price), 0);
       const gross = parcelsTotal > 0 ? parcelsTotal : num(estate.estate_value);
       const debts = Math.min(num(estate.debts), gross);
@@ -445,6 +194,8 @@ export async function handleEstateRoutes(ctx) {
         debts: Number(debts.toFixed(2)),
         net: Number(net.toFixed(2)),
         farz_status: farz.status,
+        school: farz.school,
+        school_label: farz.school_label,
         warnings: farz.warnings,
         rows,
         signed: null,
@@ -534,13 +285,28 @@ export async function handleEstateRoutes(ctx) {
     const values = {};
     for (const column of spec.columns) {
       if (!(column in body)) continue;
-      const value = NUMERIC_CHILD_FIELDS.has(column) ? num(body[column]) : text(body[column], 20000);
-      values[column] = value === '' ? null : value;
+      values[column] = coerceValue(column, body[column]);
     }
     for (const required of spec.required) {
       if (values[required] === undefined || values[required] === null || values[required] === '') {
         return fail(`الحقل «${required}» مطلوب`, 400);
       }
+    }
+    if (resource === 'documents') {
+      const keyProblem = uploadKeyProblem(values.file_key);
+      if (keyProblem) return fail(keyProblem, 400);
+      if (num(values.size) > MAX_UPLOAD_BYTES) return fail('حجم المستند يتجاوز 25 ميجابايت', 400);
+    }
+    if (resource === 'assignments') {
+      const member = await env.DB.prepare('SELECT id FROM users WHERE id = ? AND active = 1').bind(values.user_id).first();
+      if (!member) return fail('العضو غير موجود أو غير مفعّل', 400);
+      const duplicate = await env.DB.prepare('SELECT id FROM estate_assignments WHERE estate_id = ? AND user_id = ?').bind(estateId, values.user_id).first();
+      if (duplicate) return fail('هذا العضو مكلّف بالملف مسبقًا', 409);
+    }
+    if (resource === 'sessions') {
+      // الرقم يُحسب في الخادم حتى لا يتكرر أو يقفز بعد الحذف
+      const last = await env.DB.prepare('SELECT MAX(seq) AS max_seq FROM estate_sessions WHERE estate_id = ?').bind(estateId).first();
+      values.seq = num(last?.max_seq) + 1;
     }
     const id = uid();
     const now = stamp();
@@ -575,9 +341,14 @@ export async function handleEstateRoutes(ctx) {
     const params = [];
     for (const column of spec.columns) {
       if (!(column in body)) continue;
-      const value = NUMERIC_CHILD_FIELDS.has(column) ? num(body[column]) : text(body[column], 20000);
+      // الرقم التسلسلي للجلسة لا يُعدّل يدويًا
+      if (resource === 'sessions' && column === 'seq') continue;
       sets.push(`"${column}" = ?`);
-      params.push(value === '' ? null : value);
+      params.push(coerceValue(column, body[column]));
+    }
+    if (resource === 'documents' && 'file_key' in body) {
+      const keyProblem = uploadKeyProblem(body.file_key);
+      if (keyProblem) return fail(keyProblem, 400);
     }
     if (!sets.length) return fail('لا يوجد ما يُحدَّث');
     await env.DB.prepare(`UPDATE ${spec.table} SET ${sets.join(', ')} WHERE id = ? AND estate_id = ?`)

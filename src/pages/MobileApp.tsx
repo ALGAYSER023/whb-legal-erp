@@ -285,7 +285,7 @@ function HearingsToday({
       const image = await QRCode.toDataURL(`WHB-ATTEND:${res.code}`, {
         width: 260,
         margin: 1,
-        color: { dark: '#0f3b33', light: '#ffffff' },
+        color: { dark: '#0d1f42', light: '#ffffff' },
       });
       setQr({ code: res.code, image, hearing });
     } catch (e: any) {

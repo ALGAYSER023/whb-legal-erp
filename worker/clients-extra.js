@@ -61,7 +61,7 @@ export async function handleClientRoutes(ctx) {
     summary: {
       open_cases: caseRows.filter((c) => !['منتهية', 'مؤرشفة', 'حكم قطعي'].includes(String(c.status))).length,
       total_cases: caseRows.length,
-      total_trust_yer: (balances.YER?.balance || 0),
+      trust_yer_balance: (balances.YER?.balance || 0),
     },
   });
 }

@@ -20,6 +20,8 @@ import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
 import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
+import { handleCaseLibraryRoutes } from './cases-library-extra.js';
+import { handleCloudRoutes, handleBackupPreview } from './cloud-extra.js';
 import { BRAND } from '../shared/brand.js';
 
 /** عملات المكتب الموحّدة — القائمة نفسها المستخدمة في الواجهة */
@@ -752,7 +754,86 @@ export function scopeFor(module, staff) {
 /* ------------------------------------------------------------------ */
 /* التهيئة التلقائية عند الإنشاء                                       */
 /* ------------------------------------------------------------------ */
-function autofill(module, values, staff) {
+/**
+ * رقم تسلسلي سنوي داخل جدول: PREFIX-YYYY-0001.
+ * يُقرأ أعلى رقم مسجّل بنفس البادئة ثم يزيده واحدًا (الجداول صغيرة والعمود نصي).
+ */
+async function nextSequential(env, table, column, prefix, width = 4) {
+  try {
+    const row = await env.DB.prepare(
+      `SELECT MAX(CAST(substr("${column}", ${prefix.length + 1}) AS INTEGER)) AS n
+         FROM "${table}" WHERE "${column}" LIKE ?`
+    )
+      .bind(`${prefix}%`)
+      .first();
+    return `${prefix}${String(Number(row?.n || 0) + 1).padStart(width, '0')}`;
+  } catch {
+    return `${prefix}${String(Date.now()).slice(-width)}`;
+  }
+}
+
+const ARCHIVE_FILE_TYPES = new Set(['قضية منتهية', 'حكم', 'عقد', 'استشارة', 'مراسلة', 'أخرى']);
+
+/**
+ * أرشفة تلقائية لأي ملف يُضاف إلى قضية: رقم أرشيف متسلسل + باركود مشتق
+ * + ترتيب الملف داخل ملف القضية (1، 2، 3…).
+ * فشل الأرشفة لا يُفشل حفظ المستند في ملف القضية.
+ */
+async function archiveCaseDocument(env, user, caseRow, doc) {
+  if (!caseRow || !doc?.key) return null;
+  const year = new Date().getFullYear();
+  const prefix = `ARC-${year}-`;
+  let archiveNo = await nextSequential(env, 'archive_documents', 'archive_no', prefix, 4);
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const clash = await env.DB.prepare('SELECT id FROM archive_documents WHERE barcode = ? OR archive_no = ?')
+      .bind(`WHB-${archiveNo}`, archiveNo)
+      .first();
+    if (!clash) break;
+    archiveNo = `${prefix}${String(Number(archiveNo.slice(prefix.length)) + 1).padStart(4, '0')}`;
+  }
+  const last = await env.DB.prepare('SELECT MAX(case_file_order) AS n FROM archive_documents WHERE court_case_no = ?')
+    .bind(String(caseRow.case_number || ''))
+    .first();
+  const order = Number(last?.n || 0) + 1;
+  const id = uuid();
+  const now = nowIso();
+  const type = ARCHIVE_FILE_TYPES.has(String(doc.type)) ? String(doc.type) : 'أخرى';
+  await env.DB.prepare(
+    `INSERT INTO archive_documents
+       (id, title, year, type, archive_kind, barcode, archive_no, court_case_no, court, client, opponent,
+        status, file_key, file_name, file_mime, file_size, file_uploaded_at, created_by,
+        added_at, created_at, updated_at, case_file_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      id,
+      String(doc.title || doc.name || 'مستند').slice(0, 160),
+      year,
+      type,
+      'أرشيف قضايا',
+      `WHB-${archiveNo}`,
+      archiveNo,
+      caseRow.case_number || null,
+      caseRow.court || null,
+      caseRow.client_name || null,
+      caseRow.opponent_name || null,
+      'مقيد',
+      doc.key,
+      String(doc.name || 'مستند').slice(0, 160),
+      doc.mime || 'application/octet-stream',
+      Number(doc.size) || 0,
+      now,
+      user.id,
+      now,
+      now,
+      now,
+      order
+    )
+    .run();
+  return { id, archive_no: archiveNo, barcode: `WHB-${archiveNo}`, case_file_order: order };
+}
+
+async function autofill(env, module, values, staff) {
   const year = new Date().getFullYear();
   switch (module) {
     case 'clients':
@@ -770,11 +851,25 @@ function autofill(module, values, staff) {
       if (!values.file_name) values.file_name = 'ملف';
       if (!values.mime) values.mime = 'application/octet-stream';
       break;
-    case 'archive':
-      if (!values.barcode) values.barcode = `WHB-ARC-${year}-${rand(6)}`;
+    case 'archive': {
+      // رقم الأرشيف يُولَّد تلقائيًا بتسلسل سنوي، والباركود مشتق منه (فريد)
+      if (!values.archive_no) {
+        const prefix = `ARC-${year}-`;
+        let candidate = await nextSequential(env, 'archive_documents', 'archive_no', prefix, 4);
+        for (let attempt = 0; attempt < 50; attempt += 1) {
+          const clash = await env.DB.prepare('SELECT id FROM archive_documents WHERE barcode = ?')
+            .bind(`WHB-${candidate}`)
+            .first();
+          if (!clash) break;
+          candidate = `${prefix}${String(Number(candidate.slice(prefix.length)) + 1).padStart(4, '0')}`;
+        }
+        values.archive_no = candidate;
+      }
+      if (!values.barcode) values.barcode = `WHB-${values.archive_no}`;
       if (!values.year) values.year = year;
       values.added_at = nowIso();
       break;
+    }
     case 'transactions':
       if (!values.txn_date) values.txn_date = today();
       break;
@@ -1858,6 +1953,51 @@ async function handleApi(request, env, url) {
     );
   }
 
+  /* ---- استعادة كلمة المرور برمز يصدره المدير (تعمل دون بريد) ---- */
+  if (path === '/api/auth/reset-password' && method === 'POST') {
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const body = await request.json().catch(() => ({}));
+    const identifier = String(body.username || '').trim();
+    const code = String(body.code || '').replace(/[\s-]/g, '').toUpperCase();
+    const password = String(body.password || '');
+    if (!identifier || !code) return err('أدخل اسم الدخول ورمز الاستعادة');
+    if (code.length !== 10) return err('رمز الاستعادة غير صحيح');
+    if (password.length < 8) return err('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+
+    const target = await env.DB.prepare(
+      'SELECT id, username, name FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?)'
+    )
+      .bind(identifier, identifier)
+      .first();
+    if (!target) return err('رمز الاستعادة غير صحيح أو منتهي الصلاحية');
+    const record = await env.DB.prepare(
+      'SELECT * FROM password_resets WHERE user_id = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1'
+    )
+      .bind(target.id)
+      .first();
+    if (!record) return err('لا يوجد رمز استعادة فعّال — اطلبه من مدير المكتب');
+    if (Number(record.attempts) >= 5) return err('تجاوزت عدد المحاولات — اطلب رمزًا جديدًا من المدير', 429);
+    if (String(record.expires_at) <= nowIso()) {
+      await env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE id = ?').bind(nowIso(), record.id).run();
+      return err('انتهت صلاحية رمز الاستعادة — اطلب رمزًا جديدًا');
+    }
+    if ((await sha256hex(code)) !== record.code_hash) {
+      await env.DB.prepare('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?').bind(record.id).run();
+      return err('رمز الاستعادة غير صحيح');
+    }
+
+    const stampNow = nowIso();
+    await env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE id = ?').bind(stampNow, record.id).run();
+    await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), target.id).run();
+    // كل الجلسات القديمة تُبطل بعد تغيير كلمة المرور
+    await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id).run();
+    await env.DB.prepare('INSERT INTO notifications (id, text, kind, at, unread) VALUES (?,?,?,?,1)')
+      .bind(uuid(), `تم تغيير كلمة مرور «${target.name || target.username}» برمز استعادة`, 'أمان', stampNow)
+      .run()
+      .catch(() => {});
+    return json({ ok: true, username: target.username });
+  }
+
   if (path === '/api/auth/logout' && method === 'POST') {
     const token = readCookie(request, SESSION_COOKIE) || bearerToken(request);
     if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256hex(token)).run();
@@ -2093,6 +2233,29 @@ async function handleApi(request, env, url) {
     if (!sets.length) return err('لا يوجد ما يُحدَّث');
     await env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).bind(...params, id).run();
     return json({ ok: true });
+  }
+
+  /* ---- إصدار رمز استعادة كلمة مرور لعضو (للمدير، يُعرض مرة واحدة) ---- */
+  if (seg[1] === 'staff' && seg[2] && seg[3] === 'reset-code' && method === 'POST') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const target = await env.DB.prepare('SELECT id, name, username, active FROM users WHERE id = ?').bind(seg[2]).first();
+    if (!target) return err('المستخدم غير موجود', 404);
+    if (!Number(target.active)) return err('حساب موقوف — فعّله أولًا', 400);
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const raw = Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => alphabet[b % alphabet.length]).join('');
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    await env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL').bind(nowIso(), target.id).run();
+    await env.DB.prepare(
+      'INSERT INTO password_resets (id, user_id, code_hash, attempts, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?)'
+    )
+      .bind(uuid(), target.id, await sha256hex(raw), 0, user.id, nowIso(), expiresAt)
+      .run();
+    await env.DB.prepare('INSERT INTO notifications (id, text, kind, at, unread) VALUES (?,?,?,?,1)')
+      .bind(uuid(), `أصدر المدير رمز استعادة لكلمة مرور «${target.name || target.username}»`, 'أمان', nowIso())
+      .run()
+      .catch(() => {});
+    return json({ ok: true, code: raw, expires_at: expiresAt, user: { id: target.id, name: target.name, username: target.username } }, 201);
   }
 
   /* ---- تطبيق المحامين / الجوال — حسب الدور ---- */
@@ -2876,6 +3039,7 @@ async function handleApi(request, env, url) {
       .all();
     const showFinance = canViewFinance(user);
     let finance = null;
+    let financeMonthly = null;
     if (showFinance) {
     const rates = await readRates(env);
     const rateOf = (code) => (String(code) === 'YER' ? 1 : Number.isFinite(rates[code]?.rate) ? rates[code].rate : null);
@@ -2917,6 +3081,28 @@ async function handleApi(request, env, url) {
       const rate = rateOf(r.currency);
       if (rate !== null) trustYer += amount * rate;
     }
+    const monthlyRows = await env.DB.prepare(
+      `SELECT substr(txn_date,1,7) AS month, direction, COALESCE(SUM(base_amount),0) AS total
+         FROM finance_transactions
+        WHERE txn_date >= date('now','-5 months','start of month')
+        GROUP BY month, direction ORDER BY month ASC`
+    )
+      .all()
+      .catch(() => ({ results: [] }));
+    const monthKeys = [];
+    for (let back = 5; back >= 0; back -= 1) {
+      const d = new Date();
+      d.setUTCDate(1);
+      d.setUTCMonth(d.getUTCMonth() - back);
+      monthKeys.push(d.toISOString().slice(0, 7));
+    }
+    financeMonthly = monthKeys.map((month) => {
+      const rows = (monthlyRows.results || []).filter((r) => String(r.month) === month);
+      const sum = (direction) =>
+        rows.filter((r) => r.direction === direction).reduce((total, r) => total + Number(r.total || 0), 0);
+      return { month, income: sum('قبض'), expense: sum('صرف') };
+    });
+
     finance = {
       income: incomeYer,
       expense: expenseYer,
@@ -2938,6 +3124,40 @@ async function handleApi(request, env, url) {
       `SELECT COUNT(*) AS total FROM estate_cases WHERE status != 'منتهي'`
     ).first();
 
+    // بيانات المخططات — بنفس عزل القضايا المطبّق في الإحصاءات
+    const byType = await env.DB.prepare(
+      `SELECT COALESCE(NULLIF(type,''),'غير محدد') AS label, COUNT(*) AS value
+         FROM cases WHERE 1=1${scoped.sql}
+        GROUP BY label ORDER BY value DESC LIMIT 8`
+    )
+      .bind(...scoped.params)
+      .all();
+    const openedMonthly = await env.DB.prepare(
+      `SELECT substr(opened_at,1,7) AS month, COUNT(*) AS value
+         FROM cases
+        WHERE opened_at IS NOT NULL AND opened_at >= date('now','-5 months','start of month')${scoped.sql}
+        GROUP BY month ORDER BY month ASC`
+    )
+      .bind(...scoped.params)
+      .all();
+    // نملأ الأشهر الفارغة حتى يكون للمخطط ستة أعمدة ثابتة
+    const caseMonths = [];
+    for (let back = 5; back >= 0; back -= 1) {
+      const d = new Date();
+      d.setUTCDate(1);
+      d.setUTCMonth(d.getUTCMonth() - back);
+      const month = d.toISOString().slice(0, 7);
+      const row = (openedMonthly.results || []).find((r) => String(r.month) === month);
+      caseMonths.push({ month, value: Number(row?.value || 0) });
+    }
+    const tasksStats = await env.DB.prepare(
+      `SELECT SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END) AS done,
+              SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END) AS open
+         FROM tasks WHERE 1=1${dashTaskScope}`
+    )
+      .bind(...(isScopedStaff(user) ? [user.id] : []))
+      .first();
+
     return json({
       cases: { total: cases?.total || 0, active: cases?.active || 0 },
       clients: clients?.total || 0,
@@ -2945,6 +3165,12 @@ async function handleApi(request, env, url) {
       ...(finance ? { finance } : {}),
       tasks: tasks.results || [],
       estates: estates?.total || 0,
+      charts: {
+        cases_by_type: (byType.results || []).map((r) => ({ label: r.label, value: Number(r.value) || 0 })),
+        cases_monthly: caseMonths,
+        finance_monthly: financeMonthly,
+        tasks: { open: Number(tasksStats?.open) || 0, done: Number(tasksStats?.done) || 0 },
+      },
     });
   }
 
@@ -3015,12 +3241,24 @@ async function handleApi(request, env, url) {
     if (method === 'GET') {
       const table = kind === 'cases' ? 'case_documents' : 'client_documents';
       const col = kind === 'cases' ? 'case_id' : 'client_id';
-      const rows = await env.DB.prepare(
-        `SELECT id, title, category, file_key, file_name, mime, size, created_at
-           FROM "${table}" WHERE "${col}" = ? ORDER BY created_at DESC LIMIT 200`
-      )
-        .bind(ownerId)
-        .all();
+      const rows =
+        kind === 'cases'
+          ? await env.DB.prepare(
+              `SELECT d.id, d.title, d.category, d.file_key, d.file_name, d.mime, d.size, d.created_at,
+                      a.archive_no, a.barcode, a.case_file_order
+                 FROM case_documents d
+                 LEFT JOIN archive_documents a ON a.file_key = d.file_key
+                WHERE d.case_id = ?
+                ORDER BY COALESCE(a.case_file_order, 999999) ASC, d.created_at ASC LIMIT 200`
+            )
+              .bind(ownerId)
+              .all()
+          : await env.DB.prepare(
+              `SELECT id, title, category, file_key, file_name, mime, size, created_at
+                 FROM client_documents WHERE client_id = ? ORDER BY created_at DESC LIMIT 200`
+            )
+              .bind(ownerId)
+              .all();
       return json({
         items: rows.results || [],
         owner: { id: owner.id, label: kind === 'cases' ? owner.case_number || '' : owner.name || '' },
@@ -3055,6 +3293,7 @@ async function handleApi(request, env, url) {
         const title = String(f.title || name.replace(/\.[^.]+$/, '')).slice(0, 160);
         const category = String(f.category || fallbackCategory).slice(0, 40);
         const id = uuid();
+        let archived = null;
 
         if (kind === 'cases') {
           await env.DB.prepare(
@@ -3077,42 +3316,18 @@ async function handleApi(request, env, url) {
               user.role === 'trainee' ? 'قيد المراجعة' : 'معتمد'
             )
             .run();
-          // فهرسة المستند في أرشيف المكتب — فشلها لا يمنع حفظ المستند في ملف القضية
-          try {
-            await env.DB.prepare(
-              `INSERT INTO archive_documents
-                 (id, title, year, type, archive_kind, barcode, archive_no, court_case_no, court, client, opponent,
-                  status, file_key, file_name, file_mime, file_size, file_uploaded_at, created_by,
-                  added_at, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            )
-              .bind(
-                uuid(),
-                title,
-                Number(createdAt.slice(0, 4)),
-                'أخرى',
-                'أرشيف قضايا',
-                `WHB-AR-${rand(6)}`,
-                owner.case_number || null,
-                owner.case_number || null,
-                owner.court || null,
-                owner.client_name || null,
-                owner.opponent_name || null,
-                'مقيد',
-                key,
-                name,
-                mime,
-                size,
-                createdAt,
-                user.id,
-                createdAt,
-                createdAt,
-                createdAt
-              )
-              .run();
-          } catch (e) {
+          // أرشفة تلقائية في الأرشيف وملف القضية برقم متسلسل وترتيب
+          archived = await archiveCaseDocument(env, user, owner, {
+            title,
+            key,
+            name,
+            mime,
+            size,
+            type: 'أخرى',
+          }).catch((e) => {
             console.error('archive index failed', e && e.message ? e.message : e);
-          }
+            return null;
+          });
         } else {
           await env.DB.prepare(
             `INSERT INTO client_documents (id, client_id, category, title, file_key, file_name, mime, size, uploaded_by, created_at)
@@ -3144,7 +3359,19 @@ async function handleApi(request, env, url) {
             },
           });
         }
-        saved.push({ id, title, category, file_key: key, file_name: name, mime, size, created_at: createdAt });
+        saved.push({
+          id,
+          title,
+          category,
+          file_key: key,
+          file_name: name,
+          mime,
+          size,
+          created_at: createdAt,
+          archive_no: archived?.archive_no || null,
+          barcode: archived?.barcode || null,
+          case_file_order: archived?.case_file_order || null,
+        });
       }
 
       if (!saved.length) return err('لا توجد ملفات صالحة — أعد رفع الملفات مرة أخرى');
@@ -3381,6 +3608,102 @@ async function handleApi(request, env, url) {
     }
   }
 
+  /* ---- استعادة من نسخة أمان محفوظة في R2 (بلا رفع ملف) ---- */
+  if (path === '/api/admin/backups/restore' && method === 'POST') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    if (!env.FILES) return err('مخزن الملفات غير مربوط (FILES)', 500);
+    if (restoreInProgress) return err('هناك عملية استعادة قيد التنفيذ', 409);
+    const body = await request.json().catch(() => ({}));
+    const key = String(body.key || '');
+    if (!/^backups\/safety\/[A-Za-z0-9._-]+$/.test(key)) return err('مفتاح نسخة غير مسموح', 403);
+    const head = await env.FILES.head(key).catch(() => null);
+    if (!head) return err('النسخة غير موجودة', 404);
+    if (Number(head.size) > RESTORE_TOTAL_LIMIT) return err('حجم النسخة يتجاوز الحد المسموح (250 ميجابايت)', 413);
+
+    restoreInProgress = true;
+    try {
+      const source = await env.FILES.get(key);
+      if (!source) return err('النسخة غير موجودة', 404);
+      const checked = await validateBackupLines(env, readLines(source.body));
+      if (!checked.ok) return err(checked.error, checked.status || 400);
+
+      let safetyKey;
+      try {
+        safetyKey = await writeSafetyBackup(env);
+        await pruneSafetyBackups(env, 2);
+      } catch {
+        return err('تعذّر إنشاء نسخة الأمان قبل الاستعادة — أُلغيت العملية دون تغيير البيانات', 500);
+      }
+
+      await writeRestoreJournal(env, {
+        state: 'applying',
+        safety_key: safetyKey,
+        source_key: key,
+        user_id: user.id,
+        rows: checked.rows,
+      });
+
+      try {
+        const again = await env.FILES.get(key);
+        if (!again) throw new Error('النسخة اختفت من المخزن قبل التطبيق');
+        const applied = await applyBackupLines(env, readLines(again.body), user.id);
+        await writeRestoreJournal(env, {
+          state: 'done',
+          safety_key: safetyKey,
+          source_key: key,
+          user_id: user.id,
+          rows: checked.rows,
+          tables: applied.tables,
+        });
+        await env.DB.prepare('INSERT INTO notifications (id, text, kind, at, unread) VALUES (?,?,?,?,1)')
+          .bind(uuid(), `اكتملت الاستعادة من نسخة محفوظة (${checked.rows} صفًا)`, 'نسخ احتياطي', nowIso())
+          .run()
+          .catch(() => {});
+        if (applied.currentUserRestored) {
+          const token = await createSession(request, env, user.id);
+          return json(
+            { ok: true, restored: true, rows: checked.rows, safety_key: safetyKey },
+            200,
+            { 'Set-Cookie': cookieHeader(request, token, SESSION_DAYS * 86400) }
+          );
+        }
+        return json(
+          { ok: true, restored: true, reauth_required: true, rows: checked.rows, safety_key: safetyKey },
+          200,
+          { 'Set-Cookie': cookieHeader(request, '', 0) }
+        );
+      } catch (applyError) {
+        const detail = String(applyError?.message || applyError).slice(0, 300);
+        try {
+          const safety = await env.FILES.get(safetyKey);
+          if (!safety) throw new Error('نسخة الأمان غير قابلة للقراءة');
+          await applyBackupLines(env, readLines(safety.body), user.id);
+          await writeRestoreJournal(env, {
+            state: 'rolled_back',
+            safety_key: safetyKey,
+            source_key: key,
+            user_id: user.id,
+            error: detail,
+          });
+          return json({ error: 'فشلت الاستعادة وتم التراجع تلقائيًا إلى نسخة الأمان', safety_key: safetyKey, details: detail }, 500);
+        } catch (rollbackError) {
+          await writeRestoreJournal(env, {
+            state: 'failed',
+            safety_key: safetyKey,
+            source_key: key,
+            user_id: user.id,
+            error: detail,
+            rollback_error: String(rollbackError?.message || rollbackError).slice(0, 300),
+          });
+          return json({ error: 'فشلت الاستعادة وتعذّر التراجع التلقائي', safety_key: safetyKey, details: detail }, 500);
+        }
+      }
+    } finally {
+      restoreInProgress = false;
+    }
+  }
+
   /* ---- حقيبة الجلسة — عرض وتعديل الالتزامات والتعليمات ---- */
   if (path === '/api/hearing-bags' && method === 'GET') {
     if (!perms.modules.includes('hearings')) return err('لا تملك صلاحية هذا القسم', 403);
@@ -3584,7 +3907,7 @@ async function handleApi(request, env, url) {
   }
 
   /* ---- ملف التركة الكامل: ورثة/فروض/مواضع/جلسات/محاضر/تراكيز/تدقيق ---- */
-  const estateResponse = await handleEstateRoutes({ request, env, path, method, seg, user, perms, sameOrigin });
+  const estateResponse = await handleEstateRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (estateResponse) return estateResponse;
 
   /* ---- ملف التحكيم الكامل: أطراف/هيئة/جلسات/مستندات/مذكرة/اتفاقية/حكم ---- */
@@ -3598,6 +3921,24 @@ async function handleApi(request, env, url) {
   /* ---- المالية: توقيع الاتفاقيات وسندات القبض/الصرف والوكلاء ---- */
   const financeResponse = await handleFinanceRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (financeResponse) return financeResponse;
+
+  /* ---- ربط القضية بمراجع المكتبة القانونية + الاقتراح التلقائي ---- */
+  const caseLibraryResponse = await handleCaseLibraryRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
+  if (caseLibraryResponse) return caseLibraryResponse;
+
+  /* ---- النسخ المحفوظة والإشعارات (سحابي) ---- */
+  const previewResponse = await handleBackupPreview({ request, env, url, path, method, seg, user, perms, sameOrigin });
+  if (previewResponse) return previewResponse;
+  const cloudResponse = await handleCloudRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
+  if (cloudResponse) return cloudResponse;
+
+  /* ---- معاينة رقم الأرشيف التالي (بلا حجز) ---- */
+  if (path === '/api/archive/number-preview' && method === 'GET') {
+    if (!perms.canWrite('archive')) return err('لا تملك صلاحية الوصول إلى الأرشيف', 403);
+    const year = new Date().getFullYear();
+    const archiveNo = await nextSequential(env, 'archive_documents', 'archive_no', `ARC-${year}-`, 4);
+    return json({ year, archive_no: archiveNo, barcode: `WHB-${archiveNo}` });
+  }
 
   /* ---- الموارد العامة (CRUD) ---- */
   const moduleKey = seg[1];
@@ -3732,7 +4073,7 @@ async function handleApi(request, env, url) {
         }
       }
 
-      autofill(moduleKey, values, user);
+      await autofill(env, moduleKey, values, user);
 
       // الأتعاب محجوبة عن غير المدير/المحاسب — لا تُقرأ ولا تُكتب
       if (moduleKey === 'cases' && !canViewFinance(user)) {
@@ -3813,13 +4154,48 @@ async function handleApi(request, env, url) {
       if (cols.includes('updated_at')) payload.updated_at = nowIso();
 
       const keys = Object.keys(payload);
-      await env.DB.prepare(
-        `INSERT INTO "${table}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`
-      )
-        .bind(...Object.values(payload))
-        .run();
+      try {
+        await env.DB.prepare(
+          `INSERT INTO "${table}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`
+        )
+          .bind(...Object.values(payload))
+          .run();
+      } catch (e) {
+        const message = String(e?.message || e);
+        // قيود التفرد (باركود الأرشيف، أرقام الملفات) ليست خطأ خادم
+        if (/UNIQUE constraint failed/i.test(message)) {
+          return err('قيمة مكررة — الرقم أو الباركود مستخدم في سجل آخر', 409);
+        }
+        if (/NOT NULL constraint failed/i.test(message)) {
+          return err('حقل إلزامي ناقص في السجل', 400);
+        }
+        throw e;
+      }
 
       const created = await env.DB.prepare(`SELECT * FROM "${table}" WHERE id = ?`).bind(payload.id).first();
+      // أي مستند يُنشأ من وحدة المستندات لقضية يُؤرشف تلقائيًا في ملفها وبترتيب
+      if (moduleKey === 'documents' && payload.case_id && payload.file_key) {
+        try {
+          const caseRow = await env.DB.prepare(
+            `SELECT c.id, c.case_number, c.court, c.opponent_name, cl.name AS client_name
+               FROM cases c LEFT JOIN clients cl ON cl.id = c.client_id WHERE c.id = ?`
+          )
+            .bind(payload.case_id)
+            .first();
+          if (caseRow) {
+            await archiveCaseDocument(env, user, caseRow, {
+              title: payload.title || payload.file_name,
+              key: payload.file_key,
+              name: payload.file_name || 'مستند',
+              mime: payload.mime || 'application/octet-stream',
+              size: Number(payload.size) || 0,
+              type: 'أخرى',
+            });
+          }
+        } catch (e) {
+          console.error('archive index failed', e && e.message ? e.message : e);
+        }
+      }
       if (AUDITED_MODULES.has(moduleKey)) {
         await auditChange(env, user, {
           table,

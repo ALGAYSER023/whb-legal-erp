@@ -2,17 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import ModulePanel from '../components/ModulePanel';
 import { api, fileUrl, fmtDate } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { Field } from '../components/FormField';
 
 type Tab = 'overview' | 'parties' | 'sessions' | 'draft' | 'agreement' | 'award' | 'docs';
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label>
-      {label}
-      {children}
-    </label>
-  );
-}
 
 export default function ArbitrationPage() {
   const [openId, setOpenId] = useState('');
@@ -62,11 +54,11 @@ function ArbitrationFile({ id, onBack }: { id: string; onBack: () => void }) {
     load();
   }, [load]);
 
-  const run = async (fn: () => Promise<any>, message = '') => {
+  const run = async (fn?: () => Promise<any>, message = '') => {
     setError('');
     setNotice('');
     try {
-      await fn();
+      if (fn) await fn();
       await load();
       if (message) setNotice(message);
     } catch (e: any) {
@@ -399,7 +391,7 @@ function SessionsTab({ id, sessions, canEdit, canDelete, run }: any) {
           onClose={() => setMinuteFor(null)}
           onSaved={async () => {
             setMinuteFor(null);
-            await run(async () => {});
+            await run();
           }}
         />
       )}

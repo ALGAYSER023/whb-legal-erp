@@ -20,6 +20,22 @@ const parse = (value, fallback) => {
   }
 };
 
+/** مفتاح رفع ينشئه الخادم فقط — لا روابط خارجية ولا مسارات نسبية */
+function uploadKeyProblem(value, required = true) {
+  const key = String(value || '').trim();
+  if (!key) return required ? 'ارفع الملف أولًا' : null;
+  if (key.length > 500 || !key.startsWith('uploads/') || key.includes('..')) return 'مسار الملف غير صالح';
+  return null;
+}
+
+function sanitizeSections(input, knownKeys) {
+  const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const keys = knownKeys ? knownKeys.map(([key]) => key) : Object.keys(source).slice(0, 20);
+  const clean = {};
+  for (const key of keys) clean[key] = text(source[key], 40000);
+  return clean;
+}
+
 function addMonths(iso, months) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
@@ -61,8 +77,11 @@ export async function handleArbitrationRoutes(ctx) {
   const record = await env.DB.prepare('SELECT * FROM arbitration_cases WHERE id = ?').bind(caseId).first();
   if (!record) return fail('ملف التحكيم غير موجود', 404);
 
-  if (method !== 'GET' && !perms.canEdit) return fail('صلاحيتك للقراءة فقط — لا تعديل', 403);
-  if (method === 'DELETE' && !perms.canDelete) return fail('لا تملك صلاحية الحذف', 403);
+  if (method === 'DELETE') {
+    if (!perms.canDelete) return fail('لا تملك صلاحية الحذف', 403);
+  } else if (method !== 'GET' && !perms.canEdit) {
+    return fail('صلاحيتك للقراءة فقط — لا تعديل', 403);
+  }
 
   const sessions = parse(record.sessions_json, []);
   const docs = parse(record.docs_json, []);
@@ -131,7 +150,7 @@ export async function handleArbitrationRoutes(ctx) {
       const body = await request.json().catch(() => ({}));
       const entry = {
         id: uid(),
-        seq: sessions.length + 1,
+        seq: sessions.reduce((max, s) => Math.max(max, Number(s.seq) || 0), 0) + 1,
         date: text(body.date, 20),
         time: text(body.time, 10),
         place: text(body.place, 200),
@@ -187,7 +206,9 @@ export async function handleArbitrationRoutes(ctx) {
         created_at: stamp(),
         created_by: user.name || user.username,
       };
-      if (!entry.file_key) return fail('ارفع الملف أولًا ثم أضفه للملف', 400);
+      const keyProblem = uploadKeyProblem(body.file_key);
+      if (keyProblem) return fail(keyProblem, 400);
+      if (entry.size > 25 * 1024 * 1024) return fail('حجم المستند يتجاوز 25 ميجابايت', 400);
       const next = [entry, ...docs];
       await save('docs_json', next);
       await logArb(env, user, caseId, 'إضافة مستند تحكيم', entry.title);
@@ -206,9 +227,7 @@ export async function handleArbitrationRoutes(ctx) {
     if (method === 'GET') return ok({ draft, sections: DRAFT_SECTIONS.map(([key, label]) => ({ key, label })) });
     if (method === 'PUT' || method === 'POST') {
       const body = await request.json().catch(() => ({}));
-      const sections = body.sections && typeof body.sections === 'object' ? body.sections : {};
-      const clean = {};
-      for (const [key] of DRAFT_SECTIONS) clean[key] = text(sections[key], 40000);
+      const clean = sanitizeSections(body.sections, DRAFT_SECTIONS);
       const next = { sections: clean, status: text(body.status, 40) || 'مسودة', updated_at: stamp(), updated_by: user.name || user.username };
       await save('draft_json', next);
       await logArb(env, user, caseId, 'حفظ مذكرة التحكيم', next.status);
@@ -221,6 +240,8 @@ export async function handleArbitrationRoutes(ctx) {
     if (method === 'GET') return ok({ agreement });
     if (method === 'PUT' || method === 'POST') {
       const body = await request.json().catch(() => ({}));
+      const keyProblem = uploadKeyProblem(body.signed_key, false);
+      if (keyProblem) return fail(keyProblem, 400);
       const next = {
         ...agreement,
         title: text(body.title, 300) || 'اتفاقية تحكيم',
@@ -241,7 +262,9 @@ export async function handleArbitrationRoutes(ctx) {
     if (method === 'GET') return ok({ award });
     if (method === 'PUT' || method === 'POST') {
       const body = await request.json().catch(() => ({}));
-      const sections = body.sections && typeof body.sections === 'object' ? body.sections : award.sections || {};
+      const keyProblem = uploadKeyProblem(body.award_key, false);
+      if (keyProblem) return fail(keyProblem, 400);
+      const sections = sanitizeSections(body.sections || award.sections);
       const status = ['لم يصدر', 'مسودة', 'صادر', 'مُودَع'].includes(String(body.status)) ? String(body.status) : award.status || 'مسودة';
       const next = {
         status,

@@ -68,7 +68,7 @@ export default function ClientPage() {
         </div>
         <div className="kpi trust-kpi">
           <span>رصيد الأمانات (يمني)</span>
-          <strong>{fmtMoney(data.summary.total_trust_yer)}</strong>
+          <strong>{fmtMoney(data.summary.trust_yer_balance)}</strong>
           <small>حساب منفصل عن أتعاب المكتب</small>
         </div>
       </section>

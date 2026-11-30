@@ -6,6 +6,7 @@ import { NAV, ROLE_LABELS } from '../shared/modules.js';
 import NavIcon from './components/NavIcon';
 import BrandLogo, { BrandMark } from './components/BrandLogo';
 import LicenseNotice from './components/LicenseNotice';
+import NotificationBell from './components/NotificationBell';
 import { BRAND } from '../shared/brand.js';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -87,6 +88,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             ☰
           </button>
           <h1>{NAV.find((n) => n.path === location.pathname)?.label || 'نظام المكتب'}</h1>
+          <NotificationBell />
           <span className="today">{new Date().toLocaleDateString('ar-LY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
         </header>
         <div className="content">

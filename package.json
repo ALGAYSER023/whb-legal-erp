@@ -12,6 +12,7 @@
     "license:generate": "node scripts/generate-license.js",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit false --emitDeclarationOnly false",
+    "test:farz": "node --test tests/farz.test.mjs",
     "preview": "vite preview",
     "brand:icons": "node scripts/build-brand-icons.mjs",
     "mobile:sync": "npm run build && cap sync android",

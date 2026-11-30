@@ -1,5 +1,6 @@
 import ModulePanel from '../components/ModulePanel';
 import DeadlinePanel from '../components/DeadlinePanel';
+import CaseLibraryPanel from '../components/CaseLibraryPanel';
 
 export default function CasesPage() {
   return (
@@ -11,6 +12,7 @@ export default function CasesPage() {
         </p>
       </section>
       <ModulePanel moduleKey="cases" />
+      <CaseLibraryPanel />
       <DeadlinePanel title="المهل ومواعيد الطعن — كل القضايا" />
     </div>
   );

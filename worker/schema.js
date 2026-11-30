@@ -345,6 +345,17 @@ CREATE TABLE IF NOT EXISTS estate_documents (
   description TEXT
 );
 
+/* ربط القضية بمراجع المكتبة القانونية — جدول إضافي فقط */
+CREATE TABLE IF NOT EXISTS case_library_links (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL REFERENCES legal_sources(id) ON DELETE CASCADE,
+  note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(case_id, source_id)
+);
+
 CREATE TABLE IF NOT EXISTS estate_assignments (
   id TEXT PRIMARY KEY,
   estate_id TEXT NOT NULL REFERENCES estate_cases(id) ON DELETE CASCADE,
@@ -414,6 +425,17 @@ CREATE TABLE IF NOT EXISTS notifications (
   kind TEXT NOT NULL DEFAULT 'نظام',
   at TEXT NOT NULL,
   unread INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS operation_log (
@@ -569,6 +591,8 @@ export const ADDITIVE_COLUMNS = [
   ['hearings', 'manager_instructions', 'TEXT'],
   // التراكيز المحسوبة ونسختها الموقّعة داخل ملف التركة (إضافة فقط)
   ['estate_cases', 'concentration_json', 'TEXT'],
+  // ترتيب الملف داخل ملف القضية عند الأرشفة التلقائية
+  ['archive_documents', 'case_file_order', 'INTEGER'],
 ];
 
 export const ADDITIVE_INDEXES = [
@@ -585,6 +609,7 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_client_documents_client ON client_documents(client_id)',
   // بريد فريد لكل مستخدم (غير حساس لحالة الأحرف) — يفشل بهدوء إن كانت هناك تكرارات قديمة
   "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(lower(email)) WHERE email IS NOT NULL AND email <> ''",
+  'CREATE INDEX IF NOT EXISTS idx_case_library_case ON case_library_links(case_id)',
   'CREATE INDEX IF NOT EXISTS idx_audit_record ON audit_trail(record_id, at)',
   'CREATE INDEX IF NOT EXISTS idx_audit_table_at ON audit_trail(table_name, at)',
   'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_user ON hearing_reminders(user_id, created_at)',

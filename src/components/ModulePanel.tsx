@@ -435,6 +435,31 @@ function FormDialog({
   });
   const [attachments, setAttachments] = useState<PickedFile[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [autoNumber, setAutoNumber] = useState<{ archive_no: string; barcode: string } | null>(null);
+
+  // رقم الأرشيف يُولَّد في الخادم بتسلسل سنوي — نعرضه هنا ونملأ الحقلين قبل الحفظ
+  useEffect(() => {
+    if (moduleKey !== 'archive' || initial.id) {
+      setAutoNumber(null);
+      return;
+    }
+    let active = true;
+    api
+      .get('/archive/number-preview')
+      .then((res) => {
+        if (!active) return;
+        setAutoNumber(res);
+        setValues((s) => ({
+          ...s,
+          archive_no: s.archive_no || res.archive_no || '',
+          barcode: s.barcode || res.barcode || '',
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [moduleKey, initial.id]);
   const [error, setError] = useState('');
   const [conflicts, setConflicts] = useState<any[]>([]);
   const [conflictChecked, setConflictChecked] = useState(false);
@@ -510,6 +535,18 @@ function FormDialog({
         }}
       >
         <h3>{initial.id ? `تعديل ${def.singular}` : `إضافة ${def.singular}`}</h3>
+        {moduleKey === 'archive' && !initial.id && (
+          <div className="ok small">
+            {autoNumber ? (
+              <>
+                رقم الأرشيف التالي: <strong dir="ltr">{autoNumber.archive_no}</strong> — الباركود{' '}
+                <span dir="ltr">{autoNumber.barcode}</span> (يُحفظ تلقائيًا، ويمكن تعديله قبل الحفظ)
+              </>
+            ) : (
+              'جارٍ توليد رقم الأرشيف…'
+            )}
+          </div>
+        )}
         {error && <div className="alert">{error}</div>}
         {moduleKey === 'cases' && conflicts.length > 0 && (
           <div className="conflict-box">

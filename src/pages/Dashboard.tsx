@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, fmtDate, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { BarChart, CHART_COLORS, DonutChart } from '../components/Charts';
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -16,6 +17,11 @@ export default function Dashboard() {
 
   const finance = data.finance;
   const net = finance ? Number(finance.income) - Number(finance.expense) : 0;
+  const charts = data.charts || {};
+  const financeSeries = [
+    { key: 'income', label: 'قبض', color: CHART_COLORS[0] },
+    { key: 'expense', label: 'صرف', color: CHART_COLORS[4] },
+  ];
 
   return (
     <div className="stack">
@@ -50,6 +56,45 @@ export default function Dashboard() {
           </div>
         )}
       </section>
+
+      <section className="grid-2 charts-grid">
+        <div className="card">
+          <header className="module-head">
+            <h3>توزيع القضايا حسب النوع</h3>
+            <span className="pill">{(charts.cases_by_type || []).length} نوعًا</span>
+          </header>
+          <DonutChart data={charts.cases_by_type || []} />
+        </div>
+        <div className="card">
+          <header className="module-head">
+            <h3>القضايا المفتوحة — آخر 6 أشهر</h3>
+            <span className="pill">
+              {data.cases.active} نشطة من {data.cases.total}
+            </span>
+          </header>
+          <BarChart
+            data={charts.cases_monthly || []}
+            series={[{ key: 'value', label: 'قضايا', color: CHART_COLORS[0] }]}
+          />
+        </div>
+      </section>
+
+      {finance && charts.finance_monthly && (
+        <section className="card">
+          <header className="module-head">
+            <h3>الحركة المالية — آخر 6 أشهر (موحّدة بالريال اليمني)</h3>
+            <div className="chart-series">
+              {financeSeries.map((s) => (
+                <span key={s.key}>
+                  <span className="dot" style={{ background: s.color }} />
+                  {s.label}
+                </span>
+              ))}
+            </div>
+          </header>
+          <BarChart data={charts.finance_monthly} series={financeSeries} valueFormat={(v) => fmtMoney(v)} />
+        </section>
+      )}
 
       {finance && (
         <section className="card">

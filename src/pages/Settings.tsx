@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import ModulePanel from '../components/ModulePanel';
+import CloudBackups from '../components/CloudBackups';
 import { ROLE_LABELS } from '../../shared/modules.js';
 import BrandLogo, { SupportContact } from '../components/BrandLogo';
 import { BRAND } from '../../shared/brand.js';
@@ -32,6 +33,10 @@ export default function Settings() {
   const [licenseInfo, setLicenseInfo] = useState<any>(null);
   const [licenseKey, setLicenseKey] = useState('');
   const [licenseMsg, setLicenseMsg] = useState('');
+  const [resetUser, setResetUser] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetMsg, setResetMsg] = useState('');
 
   useEffect(() => {
     api
@@ -388,6 +393,64 @@ export default function Settings() {
           ) : (
             <div className="card">
               <p className="muted">إدارة الفريق متاحة لمدير المكتب فقط.</p>
+            </div>
+          )}
+          {isAdmin && (
+            <div className="card">
+              <header className="module-head">
+                <h3>رمز استعادة كلمة المرور</h3>
+              </header>
+              <p className="muted small">
+                يُسلَّم الرمز للعضو شفهيًا أو برسالة داخلية، ويُعرض مرة واحدة فقط. صلاحيته ٣٠ دقيقة، ويكفي لإعادة
+                تعيين كلمة المرور من صفحة الدخول دون بريد.
+              </p>
+              <label>
+                اسم الدخول للعضو
+                <input
+                  value={resetUser}
+                  onChange={(e) => setResetUser(e.target.value)}
+                  placeholder="مثال: lawyer1"
+                  autoComplete="off"
+                />
+              </label>
+              <footer className="modal-foot wrap">
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={resetBusy || resetUser.trim().length < 3}
+                  onClick={async () => {
+                    setResetBusy(true);
+                    setResetMsg('');
+                    setResetCode('');
+                    try {
+                      const staffList = await api.get('/staff');
+                      const target = (staffList.items || []).find(
+                        (u: any) => String(u.username).toLowerCase() === resetUser.trim().toLowerCase()
+                      );
+                      if (!target) throw new Error('لا يوجد عضو بهذا اسم الدخول');
+                      const res = await api.post(`/staff/${target.id}/reset-code`, {});
+                      setResetCode(res.code);
+                    } catch (e: any) {
+                      setResetMsg(e.message || 'تعذّر إصدار الرمز');
+                    } finally {
+                      setResetBusy(false);
+                    }
+                  }}
+                >
+                  {resetBusy ? 'جارٍ الإصدار…' : 'إصدار رمز استعادة'}
+                </button>
+                {resetCode && (
+                  <button type="button" className="btn ghost" onClick={() => setResetCode('')}>
+                    إخفاء الرمز
+                  </button>
+                )}
+              </footer>
+              {resetCode && (
+                <div className="ok">
+                  الرمز (يُعرض مرة واحدة): <strong dir="ltr">{resetCode}</strong>
+                </div>
+              )}
+              {resetMsg && <div className="alert">{resetMsg}</div>}
             </div>
           )}
           <div className="card">
@@ -907,6 +970,8 @@ export default function Settings() {
             تُقبل الاستعادة كما هي.
           </p>
         </div>
+
+        <CloudBackups />
 
         <div className="card">
           <header className="module-head">
