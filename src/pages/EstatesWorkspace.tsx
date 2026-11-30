@@ -51,6 +51,7 @@ type Tab = 'file' | 'heirs' | 'assets' | 'sessions' | 'exhibits' | 'distribution
 type AnyRow = Record<string, any>;
 
 const SIGNER_CAPACITIES = ['حاضر شخصيًا', 'وكيل', 'وصي', 'ولي', 'نائب قانوني'];
+const CAPACITY_NEEDS_BASIS = ['وكيل', 'وصي', 'ولي', 'نائب قانوني'];
 const emptyHeir = (): AnyRow => ({
   name: '',
   gender: 'ذكر',
@@ -1426,6 +1427,22 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
   const heirsWithShare = (data.inheritance?.rows || []).filter((r: AnyRow) => r.percent > 0);
   const sharesTotal = data.inheritance?.totals?.shares_total;
 
+  /* نفس شرط الخادم قبل القفل: حاضر بلا صفة، أو وكيل/وصي بلا سند تمثيل */
+  const capacityGap = (() => {
+    const allHeirs: AnyRow[] = data.heirs || [];
+    const missing: string[] = [];
+    const withoutBasis: string[] = [];
+    for (const r of heirsWithShare) {
+      const heir = allHeirs.find((h) => h.id && h.id === r.heir_id) || allHeirs.find((h) => h.name === r.name);
+      if (!heir) continue; /* ورثة المناسخة الفرعيون ليس لهم سجل صفة */
+      if (!SIGNER_CAPACITIES.includes(heir.signer_capacity)) missing.push(r.name);
+      else if (CAPACITY_NEEDS_BASIS.includes(heir.signer_capacity) && !String(heir.capacity_basis || '').trim()) {
+        withoutBasis.push(r.name);
+      }
+    }
+    return { missing, withoutBasis, blocked: missing.length > 0 || withoutBasis.length > 0 };
+  })();
+
   const kinds: [string, string, boolean][] = [
     ['tarkeaz', 'تراكيز القسمة', true],
     ['farz', 'فروز القسمة', Boolean(data.distribution_locks?.tarkeaz)],
@@ -1434,6 +1451,28 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
 
   return (
     <div className="stack-sm">
+      {capacityGap.blocked && (
+        <div className="card arb-card" style={{ borderColor: '#b5892f' }}>
+          <div className="module-head">
+            <h3>⚠ لا يمكن قفل الأكليشة بعد</h3>
+            <span className="pill warn">صفة ناقصة</span>
+          </div>
+          {capacityGap.missing.length > 0 && (
+            <p className="small">
+              حاضرون بنصيب فعلي بلا <b>صفة موقّع</b>: <b>{capacityGap.missing.join('، ')}</b>.
+            </p>
+          )}
+          {capacityGap.withoutBasis.length > 0 && (
+            <p className="small">
+              يحضرون بوكالة أو وصاية بلا <b>سند تمثيل</b>: <b>{capacityGap.withoutBasis.join('، ')}</b>.
+            </p>
+          )}
+          <p className="muted small">
+            استكمل «صفة الموقّع» و«سند التمثيل» في تبويب <b>الورثة</b> ثم احفظ — القسمة بلا سند تمثيل معرّضة للإبطال،
+            والخادم يرفض القفل بهذه الحالة.
+          </p>
+        </div>
+      )}
       {kinds.map(([kind, label, enabled]) => {
         const doc = data.distributions?.[kind];
         return (
@@ -1531,7 +1570,8 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
                 />
                 <button
                   className="btn primary"
-                  disabled={!signed[kind]?.key}
+                  disabled={!signed[kind]?.key || capacityGap.blocked}
+                  title={capacityGap.blocked ? 'استكمل صفة الموقّع وسند التمثيل أولًا' : undefined}
                   onClick={() =>
                     run(
                       () =>
