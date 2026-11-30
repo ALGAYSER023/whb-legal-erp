@@ -167,20 +167,24 @@ jobs:
           ORG_GRADLE_PROJECT_WHB_VERSION_NAME: ${{ env.VERSION_NAME }}
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
+      # اسم الملف يحمل الإصدار ونوع البناء وبصمة الالتزام حتى لا تختلط نسخ الـAPK
       - name: تجهيز الملف النهائي
         run: |
+          set -euo pipefail
+          APK_NAME="WHB-Lex-Mobile-${VERSION_NAME}-${BUILD_VARIANT}-${GITHUB_SHA::7}.apk"
           if [ "$BUILD_VARIANT" = "release" ]; then
-            cp "$RELEASE_APK" WHB-Lex-Mobile.apk
+            cp "$RELEASE_APK" "$APK_NAME"
           else
-            cp android/app/build/outputs/apk/debug/app-debug.apk WHB-Lex-Mobile.apk
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
           fi
-          ls -lh WHB-Lex-Mobile.apk
+          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
+          ls -lh "$APK_NAME"
 
       - name: رفع الـ APK إلى Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: WHB-Lex-Mobile-${{ env.BUILD_VARIANT }}.apk
-          path: WHB-Lex-Mobile.apk
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_NAME }}
           if-no-files-found: error
           retention-days: 90
 
@@ -199,10 +203,13 @@ jobs:
       contents: write
 
     steps:
+      - name: تحديد اسم الـ APK الموحّد
+        run: echo "APK_NAME=WHB-Lex-Mobile-${GITHUB_REF_NAME#v}-release-${GITHUB_SHA::7}.apk" >> "$GITHUB_ENV"
+
       - name: تنزيل الـ APK من الـ Artifact
         uses: actions/download-artifact@v4
         with:
-          name: WHB-Lex-Mobile-release.apk
+          name: ${{ env.APK_NAME }}
           path: dist-apk
 
       - name: إنشاء بصمة SHA-256
@@ -211,9 +218,9 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          APK_NAME="WHB-Lex-Mobile-${TAG}-release.apk"
-          mv WHB-Lex-Mobile.apk "$APK_NAME"
-          sha256sum "$APK_NAME" > SHA256SUMS.txt
+          RELEASE_APK_NAME="WHB-Lex-Mobile-${TAG}-release.apk"
+          mv "$APK_NAME" "$RELEASE_APK_NAME"
+          sha256sum "$RELEASE_APK_NAME" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: رفع الـ APK إلى GitHub Release
