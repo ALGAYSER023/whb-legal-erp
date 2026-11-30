@@ -504,6 +504,43 @@ function TreeNode({ data, tab, onTab, onPrint }: { data: AnyRow; tab: Tab; onTab
       </button>
     </li>
   );
+  /* مجلد الطرف: يعرض مستنداته فعليًا (الكود المرجعي، رقم الجلسة، تاريخ التقديم) */
+  const folder = (label: string, icon: string, list: AnyRow[]) => {
+    const sorted = [...list].sort(
+      (a, b) =>
+        (Number(a.session_seq) || 0) - (Number(b.session_seq) || 0) ||
+        String(a.ref_code || '').localeCompare(String(b.ref_code || ''))
+    );
+    return (
+      <li>
+        <button
+          className={`arb-node${tab === 'exhibits' ? ' current' : ''}`}
+          onClick={() => onTab('exhibits')}
+        >
+          <span>{icon}</span>
+          <span>{label}</span>
+          <b>{list.length}</b>
+        </button>
+        <ul className="arb-doc-tree">
+          {sorted.length === 0 && <li className="arb-doc-empty">لا مستندات بعد</li>}
+          {sorted.map((x: AnyRow) => (
+            <li key={x.id}>
+              <button className="arb-doc-node" onClick={() => onTab('exhibits')} title={x.title || x.ref_code}>
+                <span className="arb-doc-ref" dir="ltr">
+                  {x.ref_code}
+                </span>
+                <span className="arb-doc-title">{x.title}</span>
+                <span className="arb-doc-meta">
+                  جلسة {x.session_seq ?? '—'} ·{' '}
+                  {x.submitted_at ? fmtDate(x.submitted_at) : 'تاريخ غير مسجل'}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </li>
+    );
+  };
   return (
     <ul className="arb-subtree">
       {node('وثيقة اتفاق التحكيم', '📜', 'file', undefined)}
@@ -513,8 +550,8 @@ function TreeNode({ data, tab, onTab, onPrint }: { data: AnyRow; tab: Tab; onTab
         'sessions',
         data.sessions.filter((s: AnyRow) => s.status === 'archived_locked').length
       )}
-      {node('حوافظ مستندات الطرف الأول', '📁', 'exhibits', cl.length)}
-      {node('حوافظ مستندات الطرف الثاني', '📁', 'exhibits', re.length)}
+      {folder('حوافظ مستندات الطرف الأول', '📁', cl)}
+      {folder('حوافظ مستندات الطرف الثاني', '📁', re)}
       {node(
         data.award ? `الحكم النهائي (${data.award.status === 'signed' ? 'موقّع' : data.award.status === 'issued' ? 'صادر' : 'مسودة'})` : 'الحكم النهائي',
         '⚖️',

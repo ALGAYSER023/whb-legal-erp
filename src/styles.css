@@ -823,6 +823,26 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; colo
 .arb-node:hover, .arb-node.current { background: #f4f7fc; color: var(--navy); }
 .arb-node span:nth-child(2) { flex: 1; }
 .arb-node b { font-size: 10.5px; color: var(--muted); }
+.arb-doc-tree {
+  list-style: none; margin: 2px 0 6px; padding: 0 7px 0 0;
+  border-right: 1px solid #e8eef8; display: flex; flex-direction: column; gap: 2px;
+}
+.arb-doc-node {
+  width: 100%; display: flex; flex-direction: column; gap: 1px; text-align: right;
+  background: transparent; border: 0; border-radius: 7px; padding: 4px 6px;
+  font: inherit; cursor: pointer;
+}
+.arb-doc-node:hover { background: #f4f7fc; }
+.arb-doc-ref {
+  font-size: 10.3px; font-weight: 600; color: var(--navy);
+  direction: ltr; text-align: right; overflow-wrap: anywhere; line-height: 1.35;
+}
+.arb-doc-title {
+  font-size: 10.8px; color: #3c4a63;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.arb-doc-meta { font-size: 10.2px; color: var(--muted); }
+.arb-doc-empty { font-size: 10.6px; color: var(--muted); padding: 3px 6px; }
 .arb-work { min-height: 420px; }
 .arb-empty { text-align: center; padding: 48px 20px; }
 .arb-empty-icon { font-size: 42px; margin-bottom: 8px; }
