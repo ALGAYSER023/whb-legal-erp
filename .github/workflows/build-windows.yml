@@ -53,10 +53,24 @@ jobs:
       - name: عرض ملفات المخرجات
         run: Get-ChildItem -Path release -Filter *.exe | Format-Table Name, Length
 
+      # اسم الملف يحمل الإصدار وبصمة الالتزام حتى لا تختلط نسخ المثبّت
+      - name: تسمية المثبّت بالإصدار وبصمة الالتزام
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          $src = Get-ChildItem release -Filter 'WHB-Lex-Setup-*.exe' | Select-Object -First 1
+          if (-not $src) { throw 'لم يُعثر على ملف مثبّت في مجلد release' }
+          $name = "WHB-Lex-Setup-$version-$sha.exe"
+          Rename-Item -Path $src.FullName -NewName $name
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+          "BUILD_SHA=$sha" >> $env:GITHUB_ENV
+          Get-ChildItem -Path release -Filter *.exe | Format-Table Name, Length
+
       - name: رفع مثبّت الويندوز إلى Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: WHB-Lex-Windows-Setup
-          path: release/*.exe
+          name: WHB-Lex-Setup-${{ env.APP_VERSION }}-${{ env.BUILD_SHA }}
+          path: release/WHB-Lex-Setup-${{ env.APP_VERSION }}-${{ env.BUILD_SHA }}.exe
           if-no-files-found: error
           retention-days: 90
