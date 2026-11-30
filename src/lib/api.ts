@@ -8,17 +8,33 @@ const apiBase = () => {
   return server ? `${server}/api` : '/api';
 };
 
+/** مهلة الطلب — يمنع بقاء زر الدخول «جارٍ الدخول…» بلا نهاية عند تعذّر الوصول للخادم */
+const REQUEST_TIMEOUT_MS = 20000;
+
 async function request(path: string, init: RequestInit = {}): Promise<any> {
   const token = getDeviceToken();
   const headers: Record<string, string> = {
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
-  const res = await fetch(apiBase() + path, {
-    credentials: token ? 'omit' : 'same-origin',
-    ...init,
-    headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(apiBase() + path, {
+      credentials: token ? 'omit' : 'same-origin',
+      ...init,
+      signal: controller.signal,
+      headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
+    });
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      throw new Error('انتهت مهلة الاتصال بخادم المكتب — تحقق من عنوان الخادم وأن الهاتف على الشبكة');
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   const text = await res.text();
   let data: any = null;
   try {
@@ -52,16 +68,31 @@ export const api = {
   upload: async (file: File) => {
     const form = new FormData();
     form.append('file', file);
+    return api.postForm('/files', form) as Promise<{ key: string; size: number; mime: string }>;
+  },
+  /** رفع نموذج (ملف) إلى مسار API — يستخدم عنوان خادم المكتب على الجوال */
+  postForm: async (path: string, form: FormData): Promise<any> => {
     const token = getDeviceToken();
-    const res = await fetch(apiBase() + '/files', {
-      method: 'POST',
-      body: form,
-      credentials: token ? 'omit' : 'same-origin',
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    let res: Response;
+    try {
+      res = await fetch(apiBase() + path, {
+        method: 'POST',
+        body: form,
+        credentials: token ? 'omit' : 'same-origin',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        signal: controller.signal,
+      });
+    } catch (e: any) {
+      if (e?.name === 'AbortError') throw new Error('انتهت مهلة رفع الملف — تحقق من الاتصال');
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data?.error || 'فشل رفع الملف');
-    return data as { key: string; size: number; mime: string };
+    return data;
   },
 };
 

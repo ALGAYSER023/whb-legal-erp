@@ -317,7 +317,7 @@ function cookieHeader(request, token, maxAge) {
 }
 
 /** بادئات تطبيق الجوال الأصلية — تُعامل كأصل موثوق، والمصادقة تبقى برمز الجهاز */
-const APP_ORIGINS = new Set([
+export const APP_ORIGINS = new Set([
   'https://localhost',
   'http://localhost',
   'capacitor://localhost',

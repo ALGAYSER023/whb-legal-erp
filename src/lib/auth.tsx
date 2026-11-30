@@ -104,9 +104,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const lic = await api.get('/license');
-      setLicense(lic);
-      if (!lic?.licensed) {
+      let lic: LicenseStatus | null = null;
+      try {
+        lic = await api.get('/license');
+        setLicense(lic);
+      } catch (e) {
+        // انقطاع الشبكة يُعامل كالمعتاد (عرض نسخة محفوظة). أما خادم لا يوفّر
+        // مسار الترخيص (نسخة مستضافة) فلا يجوز أن يمنع تسجيل الدخول.
+        if (isNetworkError(e)) throw e;
+        setLicense(null);
+      }
+      if (lic && !lic.licensed) {
         // لا تُطلب جلسة قبل التفعيل — شاشة التفعيل هي الأولى
         setNeedsSetup(false);
         setUser(null);
@@ -119,7 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const boot = await api.get('/bootstrap');
         setUser(boot.user);
         setPerms(boot.perms);
-        saveAuthCache(boot.user, boot.perms, lic);
+        if (lic) saveAuthCache(boot.user, boot.perms, lic);
       } else {
         setUser(null);
         setPerms(null);

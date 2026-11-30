@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../lib/api';
+import { api, isNetworkError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { getServerUrl, isNativeApp, saveDeviceToken } from '../lib/connection';
 import BrandLogo from '../components/BrandLogo';
@@ -24,14 +24,21 @@ export default function Login() {
     setError('');
     try {
       const res = await api.post('/auth/login', {
-        username,
+        username: username.trim(),
         password,
         ...(isNativeApp() ? { device: true } : {}),
       });
       if (res?.token) await saveDeviceToken(res.token);
       await refresh();
     } catch (e: any) {
-      setError(e.message || 'تعذر تسجيل الدخول');
+      const server = getServerUrl();
+      if (isNetworkError(e)) {
+        setError(
+          `تعذر الوصول إلى خادم المكتب${server ? ` (${server})` : ''} — تأكد أن الخادم يعمل وأن الهاتف على نفس الشبكة، أو امسح باركود الاستضافة من جديد.`
+        );
+      } else {
+        setError(e.message || 'تعذر تسجيل الدخول');
+      }
     } finally {
       setBusy(false);
     }

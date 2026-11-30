@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import worker, { currentUser, ensureSchema, runHearingReminders } from '../worker/index.js';
+import worker, { APP_ORIGINS, currentUser, ensureSchema, runHearingReminders } from '../worker/index.js';
 import { LocalD1 } from './d1.js';
 import { LocalBucket } from './files.js';
 import { registerLocalBackupRoutes, isRestoring } from './backup.js';
@@ -65,6 +65,26 @@ const env = {
 };
 
 const app = new Hono();
+
+/**
+ * رؤوس CORS لكل مسارات /api — بما فيها المسارات المحلية المعرّفة في هذا الملف
+ * (الترخيص ومعلومات الخادم) والتي لا تمر عبر worker.fetch.
+ * بدونها يرفض WebView تطبيق أندرويد قراءة رد /api/license بعد نجاح الدخول،
+ * فيُعاد المحامي إلى شاشة الدخول رغم صحة كلمة المرور.
+ */
+app.use('/api/*', async (c, next) => {
+  await next();
+  const origin = c.req.header('Origin') || '';
+  if (APP_ORIGINS.has(origin)) {
+    c.header('Access-Control-Allow-Origin', origin);
+    c.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    c.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+    c.header('Access-Control-Max-Age', '600');
+    c.header('Vary', 'Origin');
+  }
+});
+
+app.options('/api/*', (c) => c.body(null, 204));
 
 app.onError((err, c) => {
   console.error('server error', err && err.stack ? err.stack : err);

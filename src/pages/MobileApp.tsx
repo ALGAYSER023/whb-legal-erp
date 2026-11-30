@@ -303,13 +303,9 @@ function HearingsToday({
       const form = new FormData();
       form.append('file', file);
       if (decision[hearing.id]) form.append('decision', decision[hearing.id]);
-      const res = await fetch(`/api/hearings/${hearing.id}/minutes`, {
-        method: 'POST',
-        body: form,
-        credentials: 'same-origin',
-      });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload?.error || 'فشل رفع المحضر');
+      // على الجوال يكون الخادم أصلًا آخر، لذا يمر الرفع عبر نفس طبقة API
+      // التي تضيف عنوان المكتب ورمز الجهاز بدل مسار نسبي لا وجود له داخل التطبيق.
+      await api.postForm(`/hearings/${hearing.id}/minutes`, form);
       flash('تم حفظ محضر الجلسة في ملف القضية.');
       onRefresh();
     } catch (e: any) {
