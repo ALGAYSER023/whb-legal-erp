@@ -21,7 +21,8 @@
     "android:open": "cap open android",
     "electron": "electron .",
     "electron:dir": "npm run build && electron-builder --dir --win",
-    "dist:win": "npm run build && electron-builder --win nsis"
+    "dist:win": "npm run build && electron-builder --win nsis",
+    "test:arb": "node --test tests/arb-engine.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

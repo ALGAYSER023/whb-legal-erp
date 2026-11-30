@@ -4,6 +4,7 @@ import { api, fmtDate, isNetworkError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import FilePreview from '../components/FilePreview';
 import MobileHearingBag from '../components/MobileHearingBag';
+import MobileArbitration from '../components/MobileArbitration';
 import BrandLogo from '../components/BrandLogo';
 import { BRAND } from '../../shared/brand.js';
 import { ROLE_LABELS } from '../../shared/modules.js';
@@ -47,7 +48,7 @@ type MobileData = {
 };
 
 export default function MobileApp() {
-  const { user } = useAuth();
+  const { user, perms } = useAuth();
   const [data, setData] = useState<MobileData | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -161,6 +162,8 @@ export default function MobileApp() {
           )}
 
           <MobileHearingBag hearings={data.hearings} upcoming={data.upcoming} />
+
+          {perms?.modules?.includes('arbitration') && <MobileArbitration />}
 
           <CaptureCard cases={data.cases} onRefresh={load} flash={flash} defaultCategory={isTraineeView ? 'محضر' : 'صورة'} />
 

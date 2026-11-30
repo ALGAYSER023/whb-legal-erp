@@ -18,6 +18,7 @@ import { SCHEMA_SQL, ADDITIVE_COLUMNS, ADDITIVE_INDEXES } from './schema.js';
 import { buildPdfFromJpegs, jpegSize } from './pdf.js';
 import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
+import { handleArbRoutes, ensureArbSchema } from './arb-engine.js';
 import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
 import { handleDraftRoutes } from './drafts-extra.js';
@@ -252,6 +253,7 @@ export async function ensureSchema(env) {
         /* فهرس موجود أو غير قابل للإنشاء — لا يوقف العمل */
       }
     }
+    await ensureArbSchema(env);
     await ensureLibraryFts(env);
     await env.DB.prepare(
       "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES ('2026-11-23-rebuild-v2', ?)"
@@ -356,6 +358,8 @@ export async function currentUser(request, env) {
       // معاينة الملفات وسندات الطباعة داخل التطبيق الأصلي لا تستطيع إرسال ترويسة Authorization
       if (
         url.pathname.startsWith('/api/files/') ||
+        url.pathname.startsWith('/api/arb/') ||
+        url.pathname.startsWith('/api/arbitration/') ||
         /^\/api\/finance\/transactions\/[^/]+\/voucher$/.test(url.pathname)
       ) {
         token = url.searchParams.get('access_token') || null;
@@ -435,6 +439,12 @@ const RESTORE_ORDER = [
   'finance_charges',
   'finance_transactions',
   'arbitration_cases',
+  'arb_cases',
+  'arb_parties',
+  'arb_sessions',
+  'arb_exhibits',
+  'arb_awards',
+  'arb_post_award',
   'estate_cases',
   'estate_heirs',
   'estate_parcels',
@@ -1346,6 +1356,7 @@ const FILE_LINK_PERMS = {
   minutes: ['hearings', 'cases'],
   clients: ['clients'],
   archive: ['archive'],
+  arbitration: ['arbitration'],
 };
 
 /** يحدّد القضية/الموكل/الرافع الذي يملك هذا الملف من جداول الربط */
@@ -1409,6 +1420,26 @@ async function fileLink(env, key) {
     .first();
   if (source) return source;
 
+  // ملفات التحكيم المعزولة: اتفاق التحكيم، المحاضر الموقّعة، حوافظ الأطراف،
+  // الحكم الموقّع، وسندات التسليم والإيداع.
+  try {
+    const arb = await env.DB.prepare(
+      `SELECT case_id, 'arbitration' AS kind FROM (
+         SELECT id AS case_id, agreement_file_key AS k FROM arb_cases
+         UNION ALL SELECT case_id, minutes_file_key FROM arb_sessions
+         UNION ALL SELECT case_id, file_key FROM arb_exhibits
+         UNION ALL SELECT case_id, signed_file_key FROM arb_awards
+         UNION ALL SELECT case_id, delivery_receipt_key FROM arb_post_award
+         UNION ALL SELECT case_id, deposit_receipt_key FROM arb_post_award
+       ) WHERE k = ? LIMIT 1`
+    )
+      .bind(key)
+      .first();
+    if (arb?.case_id) return { case_id: null, client_id: null, owner_id: null, kind: 'arbitration', arb_case_id: arb.case_id };
+  } catch {
+    /* جداول التحكيم لم تُهيأ بعد */
+  }
+
   return null;
 }
 
@@ -1441,6 +1472,8 @@ async function canReadFile(env, user, key) {
   if (needed && !needed.some((p) => modules.includes(p))) return false;
   if (link.kind === 'finance' && !canViewFinance(user)) return false;
   if (link.kind === 'library' && !modules.includes('library')) return false;
+  // التحكيم معزول عن قضايا المكتب: الوصول لوحدة التحكيم فقط (تم التحقق أعلاه)
+  if (link.kind === 'arbitration') return true;
 
   // القضية أولًا: صلاحية الوصول لهذه القضية تحديدًا
   if (link.case_id) return canAccessCaseRecord(env, user, link.case_id);
@@ -3937,7 +3970,11 @@ async function handleApi(request, env, url) {
   const estateResponse = await handleEstateRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (estateResponse) return estateResponse;
 
-  /* ---- ملف التحكيم الكامل: أطراف/هيئة/جلسات/مستندات/مذكرة/اتفاقية/حكم ---- */
+  /* ---- منظومة التحكيم المستقلة: ملفات/أطراف/جلسات/حوافظ/أحكام/إيداع ---- */
+  const arbEngineResponse = await handleArbRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
+  if (arbEngineResponse) return arbEngineResponse;
+
+  /* ---- ملف التحكيم الكامل (الواجهة القديمة): أطراف/هيئة/جلسات/مستندات/مذكرة/اتفاقية/حكم ---- */
   const arbitrationResponse = await handleArbitrationRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (arbitrationResponse) return arbitrationResponse;
 

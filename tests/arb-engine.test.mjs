@@ -1,0 +1,278 @@
+/**
+ * اختبار تكاملي لمنظومة التحكيم المستقلة:
+ * المخطط، القيود الإلزامية، القفل التسلسلي للمحاضر، ترقيم الحوافظ،
+ * محرك الحكم، والقفل النهائي، وسجل التسليم والإيداع — إضافة إلى
+ * الطباعة بترويسة المكتب الديناميكية.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { LocalD1 } from '../server/d1.js';
+import {
+  ensureArbSchema,
+  handleArbRoutes,
+  formatCaseNo,
+  formatMinuteNo,
+  formatExhibitCode,
+  addMonths,
+  annulmentDeadline,
+} from '../worker/arb-engine.js';
+
+const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
+const ADMIN = { id: 'u-admin', name: 'مدير المكتب', username: 'admin', role: 'admin' };
+const PERMS = { modules: ['arbitration'], canEdit: true, canDelete: true };
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whb-arb-'));
+const db = new LocalD1(path.join(tmp, 'arb.db'));
+const env = {
+  DB: db,
+  // مخزن وهمي: يكفي للتحقق من وجود مفتاح الرفع
+  FILES: { head: async (key) => (String(key).startsWith('uploads/') ? { key } : null) },
+};
+
+async function call(method, url, body, { user = LAWYER, perms = PERMS } = {}) {
+  const pathname = url.split('?')[0];
+  const request = new Request(`http://localhost${url}`, {
+    method,
+    ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+  });
+  const res = await handleArbRoutes({
+    request,
+    env,
+    url: new URL(request.url),
+    path: pathname,
+    method,
+    seg: pathname.split('/').filter(Boolean),
+    user,
+    perms,
+    sameOrigin: () => true,
+  });
+  if (!res) return { status: 0, data: null };
+  const text = await res.text();
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = text;
+  }
+  return { status: res.status, data };
+}
+
+test('الدوال النقية: الترقيم والمهل', () => {
+  assert.equal(formatCaseNo(2026, 1), 'ARB-2026-001');
+  assert.equal(formatCaseNo(2026, 42), 'ARB-2026-042');
+  assert.equal(formatMinuteNo('ARB-2026-001', 2), 'ARB-2026-001-MIN-2');
+  assert.equal(formatExhibitCode('ARB-2026-001', 1, 'CL', 1), 'ARB-2026-001-MIN1-CL-01');
+  assert.equal(formatExhibitCode('ARB-2026-001', 3, 'RE', 12), 'ARB-2026-001-MIN3-RE-12');
+  assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
+  assert.equal(addMonths('2026-11-30', 6), '2027-05-30');
+  assert.equal(annulmentDeadline('2026-03-01'), '2026-03-31');
+});
+
+test('منظومة التحكيم: من فتح الملف إلى إيداع الحكم', async () => {
+  await ensureArbSchema(env);
+  await db
+    .prepare('CREATE TABLE IF NOT EXISTS office_settings (setting_key TEXT PRIMARY KEY, setting_value TEXT)')
+    .run();
+  await db
+    .prepare('INSERT INTO office_settings (setting_key, setting_value) VALUES (?, ?)')
+    .bind('minute_letterhead', JSON.stringify({ officeName: 'مكتب النور للمحاماة', phone: '777000111', address: 'صنعاء' }))
+    .run();
+
+  /* --- وثيقة الاتفاق إلزامية --- */
+  const noAgreement = await call('POST', '/api/arb/cases', {
+    subject: 'نزاع مقاولة',
+    parties: [{ side: 'CL', name: 'شركة الأمل' }, { side: 'RE', name: 'مؤسسة البناء' }],
+  });
+  assert.equal(noAgreement.status, 400);
+  assert.match(noAgreement.data.error, /اتفاق التحكيم/);
+
+  /* --- إنشاء الملف --- */
+  const created = await call('POST', '/api/arb/cases', {
+    subject: 'نزاع مقاولة على مستحقات',
+    applicable_law: 'القانون اليمني',
+    request_date: '2026-01-05',
+    parties: [
+      { side: 'CL', name: 'شركة الأمل', representative: 'المحامي أحمد' },
+      { side: 'RE', name: 'مؤسسة البناء', representative: 'المحامي سالم' },
+    ],
+    agreement: { type: 'مشارطة تحكيم مستقلة', date: '2026-01-02', author: 'الطرفان', file_key: 'uploads/2026/01/agreement.pdf', file_name: 'اتفاق.pdf' },
+    tribunal_type: 'هيئة ثلاثية',
+    secretary: 'أمين السر',
+    arbitrators: [
+      { name: 'د. علي', role: 'رئيس الهيئة' },
+      { name: 'أ. سامي', role: 'محكم' },
+      { name: 'أ. هدى', role: 'محكم' },
+    ],
+    deadline_months: 6,
+    deadline_start: '2026-01-05',
+  });
+  assert.equal(created.status, 201);
+  const caseId = created.data.case.id;
+  assert.equal(created.data.case.case_no, 'ARB-2026-001');
+  assert.equal(created.data.deadline.due, '2026-07-05');
+  assert.equal(created.data.parties.length, 2);
+  assert.equal(created.data.tribunal.arbitrators.length, 3);
+  assert.equal(created.data.rules.can_schedule, true);
+
+  /* --- محاولة الحكم قبل أي جلسة --- */
+  const earlyAward = await call('POST', `/api/arb/cases/${caseId}/award/generate`);
+  assert.equal(earlyAward.status, 409);
+
+  /* --- الجلسة الأولى --- */
+  const s1 = await call('POST', `/api/arb/cases/${caseId}/sessions`, { session_date: '2026-02-01', place: 'قاعة التحكيم' });
+  assert.equal(s1.status, 201);
+  const session1 = s1.data.sessions[0];
+  assert.equal(session1.minute_no, 'ARB-2026-001-MIN-1');
+  assert.equal(session1.status, 'draft');
+
+  /* --- مستند في الجلسة الأولى بكود مرجعي --- */
+  const exhibit = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
+    session_id: session1.id,
+    side: 'CL',
+    title: 'عقد المقاولة',
+    doc_type: 'سند رسمي',
+    minute_page: '3',
+    file_key: 'uploads/2026/02/contract.pdf',
+    file_name: 'عقد.pdf',
+  });
+  assert.equal(exhibit.status, 201);
+  assert.equal(exhibit.data.created, 'ARB-2026-001-MIN1-CL-01');
+  const second = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
+    session_id: session1.id,
+    side: 'CL',
+    title: 'محضر معاينة',
+    file_key: 'uploads/2026/02/site.pdf',
+  });
+  assert.equal(second.data.created, 'ARB-2026-001-MIN1-CL-02');
+
+  /* --- القفل التسلسلي: لا جلسة ثانية قبل أرشفة الأولى --- */
+  const blocked = await call('POST', `/api/arb/cases/${caseId}/sessions`, { session_date: '2026-03-01' });
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.data.error, /أرشفة/);
+
+  const archiveNoFile = await call('POST', `/api/arb/cases/${caseId}/sessions/${session1.id}/archive`, { decisions: 'استمعت' });
+  assert.equal(archiveNoFile.status, 400);
+  const archived1 = await call('POST', `/api/arb/cases/${caseId}/sessions/${session1.id}/archive`, {
+    decisions: 'تقديم المستندات وتحديد جلسة خبرة',
+    tags: 'خبرة، مستندات',
+    file_key: 'uploads/2026/02/min1.pdf',
+    file_name: 'محضر1.pdf',
+  });
+  assert.equal(archived1.status, 200);
+  assert.equal(archived1.data.sessions[0].status, 'archived_locked');
+  assert.equal(archived1.data.exhibits.every((x) => x.locked === 1), true);
+
+  /* --- الجلسة الثانية ثم أرشفتها --- */
+  const s2 = await call('POST', `/api/arb/cases/${caseId}/sessions`, { session_date: '2026-03-10' });
+  assert.equal(s2.status, 201);
+  assert.equal(s2.data.sessions[1].minute_no, 'ARB-2026-001-MIN-2');
+  const delArchived = await call('DELETE', `/api/arb/cases/${caseId}/sessions/${session1.id}`);
+  assert.equal(delArchived.status, 423);
+
+  const beforeArchiveAward = await call('POST', `/api/arb/cases/${caseId}/award/generate`);
+  assert.equal(beforeArchiveAward.status, 409);
+  const archived2 = await call('POST', `/api/arb/cases/${caseId}/sessions/${s2.data.sessions[1].id}/archive`, {
+    decisions: 'ختام المرافعة وحجز القضية للحكم',
+    file_key: 'uploads/2026/03/min2.pdf',
+    file_name: 'محضر2.pdf',
+  });
+  assert.equal(archived2.status, 200);
+
+  /* --- توليد الحكم --- */
+  const generated = await call('POST', `/api/arb/cases/${caseId}/award/generate`);
+  assert.equal(generated.status, 200);
+  assert.equal(generated.data.case.status, 'محجوز للحكم');
+  assert.equal(generated.data.award.snapshot.sessions.length, 2);
+  assert.equal(generated.data.award.snapshot.counts.exhibits, 2);
+
+  const issueEmpty = await call('POST', `/api/arb/cases/${caseId}/award/issue`);
+  assert.equal(issueEmpty.status, 400);
+
+  const saved = await call('PUT', `/api/arb/cases/${caseId}/award`, {
+    reasons: 'حيث إن العقد صحيح وملزم…',
+    operative: 'ألزمت المؤسسة بأداء المبلغ…',
+  });
+  assert.equal(saved.status, 200);
+
+  const issued = await call('POST', `/api/arb/cases/${caseId}/award/issue`);
+  assert.equal(issued.status, 200);
+  assert.equal(issued.data.award.status, 'issued');
+  assert.equal(issued.data.case.status, 'حكم قطعي صادر');
+
+  /* --- رفض تسليم حكم غير موقّع --- */
+  const earlyDelivery = await call('POST', `/api/arb/cases/${caseId}/post-award/delivery`, {
+    delivered_at: '2026-04-01',
+    receipt_key: 'uploads/2026/04/delivery.pdf',
+  });
+  assert.equal(earlyDelivery.status, 409);
+
+  /* --- الإقفال بالنسخة الموقّعة --- */
+  const signedNoFile = await call('POST', `/api/arb/cases/${caseId}/award/sign`, {});
+  assert.equal(signedNoFile.status, 400);
+  const signed = await call('POST', `/api/arb/cases/${caseId}/award/sign`, {
+    file_key: 'uploads/2026/04/award-signed.pdf',
+    file_name: 'حكم.pdf',
+  });
+  assert.equal(signed.status, 200);
+  assert.equal(signed.data.case.award_locked, 1);
+  assert.equal(signed.data.award.status, 'signed');
+
+  /* --- القفل: المحامي لا يعدّل، المدير يستطيع --- */
+  const lawyerEdit = await call('PATCH', `/api/arb/cases/${caseId}`, { subject: 'تغيير' });
+  assert.equal(lawyerEdit.status, 423);
+  const adminEdit = await call('PATCH', `/api/arb/cases/${caseId}`, { secretary: 'أمين سر جديد' }, { user: ADMIN });
+  assert.equal(adminEdit.status, 200);
+
+  /* --- التسليم وعدّاد البطلان --- */
+  const delivery = await call('POST', `/api/arb/cases/${caseId}/post-award/delivery`, {
+    delivered_at: '2026-04-10',
+    receipt_key: 'uploads/2026/04/receipt.pdf',
+    receipt_name: 'سند.pdf',
+    notes: 'تسلّم الطرفان',
+  });
+  assert.equal(delivery.status, 200);
+  assert.equal(delivery.data.postAward.annulment_deadline, '2026-05-10');
+
+  /* --- الإيداع --- */
+  const depositNoNumber = await call('POST', `/api/arb/cases/${caseId}/post-award/deposit`, {
+    filed_at: '2026-04-15',
+    receipt_key: 'uploads/2026/04/court.pdf',
+  });
+  assert.equal(depositNoNumber.status, 400);
+  const deposit = await call('POST', `/api/arb/cases/${caseId}/post-award/deposit`, {
+    filed_at: '2026-04-15',
+    filing_no: '4521',
+    court: 'محكمة استئناف صنعاء',
+    final_status: 'محصّن',
+    receipt_key: 'uploads/2026/04/court.pdf',
+  });
+  assert.equal(deposit.status, 200);
+  assert.equal(deposit.data.case.status, 'مودع بالمحكمة');
+  assert.equal(deposit.data.postAward.filing_no, '4521');
+
+  /* --- الطباعة بترويسة المكتب الديناميكية --- */
+  const print = await call('GET', `/api/arb/cases/${caseId}/print/case`);
+  assert.equal(print.status, 200);
+  assert.match(print.data, /مكتب النور للمحاماة/);
+  assert.match(print.data, /ARB-2026-001/);
+  const awardPrint = await call('GET', `/api/arb/cases/${caseId}/print/award-final`);
+  assert.match(awardPrint.data, /حيث إن العقد صحيح وملزم/);
+  assert.match(awardPrint.data, /مكتب النور للمحاماة/);
+  assert.doesNotMatch(awardPrint.data, /وَهْب ليكس/);
+
+  /* --- العزل: بلا صلاحية تحكيم يرفض الخادم --- */
+  const denied = await call('GET', '/api/arb/cases', null, { perms: { modules: ['cases'], canEdit: true } });
+  assert.equal(denied.status, 403);
+});
+
+test.after(() => {
+  try {
+    db.close();
+  } catch {
+    /* ignore */
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+});

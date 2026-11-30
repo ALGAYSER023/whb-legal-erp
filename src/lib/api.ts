@@ -99,7 +99,9 @@ export const api = {
 export const printUrl = (path: string) => {
   const base = getServerUrl() ? `${getServerUrl()}/api` : '/api';
   const token = getDeviceToken();
-  return `${base}${path.startsWith('/') ? path : `/${path}`}${token ? `?access_token=${encodeURIComponent(token)}` : ''}`;
+  const full = `${base}${path.startsWith('/') ? path : `/${path}`}`;
+  if (!token) return full;
+  return `${full}${full.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(token)}`;
 };
 
 export const fileUrl = (key: string) =>
