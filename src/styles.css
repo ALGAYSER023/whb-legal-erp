@@ -273,7 +273,14 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; colo
 .est-step.done { color: var(--ok); border-color: #cfe7d9; }
 .est-wizard-body { padding: 16px 18px; overflow-y: auto; }
 .est-wizard-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--line); background: #fbfcfe; margin: 0; }
-.est-login-field { width: min(460px, 100%); }
+.field-portal { display: flex; justify-content: center; align-items: flex-start; padding-block: 34px; }
+.field-portal-inner { width: min(760px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.field-portal-head { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; color: #fff; }
+.field-portal-head h1 { margin: 0; font-size: 19px; }
+.field-portal-head p { margin: 0; color: rgba(255, 255, 255, 0.72); max-width: 560px; line-height: 1.7; }
+.field-portal-foot { text-align: center; }
+.field-portal-foot .link { color: #e3c98a; font-size: 12.5px; }
+.auth-field-link { border-top: 1px dashed var(--line); padding-top: 10px; text-align: center; }
 .est-mobile { margin-top: 0; }
 .est-mobile label { display: block; margin-bottom: 8px; font-size: 12.5px; }
 .est-field-case { display: flex; flex-direction: column; gap: 2px; background: #f7f9fe; border: 1px solid #e3e8f2; border-radius: 10px; padding: 9px 11px; }

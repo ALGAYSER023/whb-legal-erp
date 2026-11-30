@@ -4,7 +4,6 @@ import { api, isNetworkError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { getServerUrl, isNativeApp, saveDeviceToken } from '../lib/connection';
 import BrandLogo from '../components/BrandLogo';
-import MobileEstates from '../components/MobileEstates';
 import { BRAND } from '../../shared/brand.js';
 
 export default function Login() {
@@ -67,6 +66,9 @@ export default function Login() {
         <button type="button" className="link like-link" onClick={() => setResetOpen((v) => !v)}>
           نسيت كلمة المرور؟
         </button>
+        <p className="muted small auth-field-link">
+          عدلٌ أو مهندس مساح؟ <Link className="link" to="/field">بوابة الميدان للعدول والمهندسين ←</Link>
+        </p>
         {resetOpen && (
           <div className="card">
             <p className="muted small">
@@ -135,9 +137,6 @@ export default function Login() {
           </>
         )}
       </form>
-      <div className="est-login-field">
-        <MobileEstates />
-      </div>
     </div>
   );
 }

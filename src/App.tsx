@@ -10,6 +10,7 @@ import NotificationBell from './components/NotificationBell';
 import OfficeLinks from './components/OfficeLinks';
 import { BRAND } from '../shared/brand.js';
 import Login from './pages/Login';
+import FieldPortal from './pages/FieldPortal';
 import Dashboard from './pages/Dashboard';
 import ModulePage from './pages/ModulePage';
 import CasesPage from './pages/CasesPage';
@@ -147,6 +148,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const { user, loading, needsSetup, license } = useAuth();
+  const location = useLocation();
 
   if (loading) return <div className="splash">جارٍ التحميل…</div>;
 
@@ -159,6 +161,7 @@ export default function App() {
       return (
         <Routes>
           <Route path="/connect" element={<Connect />} />
+          <Route path="/field" element={<FieldPortal />} />
           <Route path="*" element={<Login />} />
         </Routes>
       );
@@ -166,6 +169,7 @@ export default function App() {
     return (
       <Routes>
         <Route path="/connect" element={<Connect />} />
+        <Route path="/field" element={<FieldPortal />} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="/mobile" element={<NativeShell><MobileApp /></NativeShell>} />
         <Route path="*" element={<Navigate to="/mobile" replace />} />
@@ -175,6 +179,10 @@ export default function App() {
 
   if (license && !license.licensed && !license.read_only) return <Activate status={license} />;
   if (needsSetup) return <Setup />;
+
+  /* بوابة الميدان شاشة مستقلة: تُفتح بمسارها قبل أي جلسة مكتب */
+  if (location.pathname === '/field') return <FieldPortal />;
+
   if (!user) return <Login />;
 
   return (
