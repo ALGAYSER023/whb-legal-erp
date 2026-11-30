@@ -166,6 +166,7 @@ export default function ArbitrationWorkspace() {
   const [selected, setSelected] = useState<AnyRow | null>(null);
   const [data, setData] = useState<AnyRow | null>(null);
   const [tab, setTab] = useState<Tab>('file');
+  const [focusExhibit, setFocusExhibit] = useState<{ id: string; at: number } | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [wizard, setWizard] = useState(false);
@@ -314,6 +315,14 @@ export default function ArbitrationWorkspace() {
                       tab={tab}
                       onTab={setTab}
                       onPrint={() => openPrint(c.id, 'case')}
+                      onExhibit={(x: AnyRow) => {
+                        if (x.file_key) {
+                          window.open(fileUrl(x.file_key), '_blank', 'noopener,noreferrer');
+                          return;
+                        }
+                        setTab('exhibits');
+                        setFocusExhibit({ id: x.id, at: Date.now() });
+                      }}
                     />
                   )}
                 </li>
@@ -376,7 +385,9 @@ export default function ArbitrationWorkspace() {
 
               {tab === 'file' && <FileTab data={data} canEdit={canEdit} run={run} id={selected.id} />}
               {tab === 'sessions' && <SessionsTab data={data} canEdit={canEdit} run={run} id={selected.id} openPrint={openPrint} />}
-              {tab === 'exhibits' && <ExhibitsTab data={data} canEdit={canEdit} run={run} id={selected.id} isAdmin={isAdmin} />}
+              {tab === 'exhibits' && (
+                <ExhibitsTab data={data} canEdit={canEdit} run={run} id={selected.id} isAdmin={isAdmin} focus={focusExhibit} />
+              )}
               {tab === 'award' && <AwardTab data={data} canEdit={canEdit} run={run} id={selected.id} openPrint={openPrint} />}
               {tab === 'post' && <PostAwardTab data={data} canEdit={canEdit} run={run} id={selected.id} openPrint={openPrint} />}
             </div>
@@ -489,7 +500,19 @@ export default function ArbitrationWorkspace() {
 /* ==================================================================== */
 /* شجرة القضية                                                          */
 /* ==================================================================== */
-function TreeNode({ data, tab, onTab, onPrint }: { data: AnyRow; tab: Tab; onTab: (t: Tab) => void; onPrint: () => void }) {
+function TreeNode({
+  data,
+  tab,
+  onTab,
+  onPrint,
+  onExhibit,
+}: {
+  data: AnyRow;
+  tab: Tab;
+  onTab: (t: Tab) => void;
+  onPrint: () => void;
+  onExhibit: (x: AnyRow) => void;
+}) {
   const cl = data.exhibits.filter((x: AnyRow) => x.side === 'CL');
   const re = data.exhibits.filter((x: AnyRow) => x.side === 'RE');
   const node = (label: string, icon: string, target?: Tab, count?: number, action?: () => void) => (
@@ -525,7 +548,11 @@ function TreeNode({ data, tab, onTab, onPrint }: { data: AnyRow; tab: Tab; onTab
           {sorted.length === 0 && <li className="arb-doc-empty">لا مستندات بعد</li>}
           {sorted.map((x: AnyRow) => (
             <li key={x.id}>
-              <button className="arb-doc-node" onClick={() => onTab('exhibits')} title={x.title || x.ref_code}>
+              <button
+                className="arb-doc-node"
+                onClick={() => onExhibit(x)}
+                title={x.file_key ? `فتح الملف المرفق — ${x.title || x.ref_code}` : `${x.title || x.ref_code} — إبراز في الحوافظ`}
+              >
                 <span className="arb-doc-ref" dir="ltr">
                   {x.ref_code}
                 </span>
@@ -533,6 +560,7 @@ function TreeNode({ data, tab, onTab, onPrint }: { data: AnyRow; tab: Tab; onTab
                 <span className="arb-doc-meta">
                   جلسة {x.session_seq ?? '—'} ·{' '}
                   {x.submitted_at ? fmtDate(x.submitted_at) : 'تاريخ غير مسجل'}
+                  {x.file_key ? ' · 📎' : ''}
                 </span>
               </button>
             </li>
@@ -1008,7 +1036,30 @@ function SessionsTab({
 /* ==================================================================== */
 /* تبويب الحوافظ                                                        */
 /* ==================================================================== */
-function ExhibitsTab({ data, canEdit, run, id, isAdmin }: { data: AnyRow; canEdit: boolean; run: any; id: string; isAdmin: boolean }) {
+function ExhibitsTab({
+  data,
+  canEdit,
+  run,
+  id,
+  isAdmin,
+  focus,
+}: {
+  data: AnyRow;
+  canEdit: boolean;
+  run: any;
+  id: string;
+  isAdmin: boolean;
+  focus?: { id: string; at: number } | null;
+}) {
+  const [highlight, setHighlight] = useState('');
+  useEffect(() => {
+    if (!focus?.id) return;
+    setHighlight(focus.id);
+    const el = document.getElementById(`arb-ex-${focus.id}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const timer = window.setTimeout(() => setHighlight(''), 4000);
+    return () => window.clearTimeout(timer);
+  }, [focus]);
   const [form, setForm] = useState({
     session_id: data.sessions[data.sessions.length - 1]?.id || '',
     side: 'CL',
@@ -1119,7 +1170,7 @@ function ExhibitsTab({ data, canEdit, run, id, isAdmin }: { data: AnyRow; canEdi
             ) : (
               <ul className="arb-exhibit-list">
                 {grouped(side).map((x: AnyRow) => (
-                  <li key={x.id}>
+                  <li key={x.id} id={`arb-ex-${x.id}`} className={highlight === x.id ? 'arb-exhibit-focus' : ''}>
                     <div>
                       <b dir="ltr">{x.ref_code}</b>
                       <span>{x.title}</span>
