@@ -44,3 +44,6 @@ jobs:
 
       - name: اختبارات الفروض الشرعية
         run: npm run test:farz
+
+      - name: اختبارات منظومة التحكيم المستقلة
+        run: npm run test:arb
