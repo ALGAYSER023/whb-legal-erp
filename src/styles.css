@@ -704,3 +704,20 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; colo
   width: 56px; height: 56px; object-fit: contain;
   border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 4px;
 }
+
+/* ---------------- مراجع المكتبة داخل العرائض ---------------- */
+.draft-refs { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.draft-refs h4 { margin: 0; font-size: 14px; color: var(--brand); }
+.ref-item {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface-2, #f7f9fd); margin-bottom: 8px;
+}
+.ref-item .ref-quote { margin: 5px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+.used-refs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.used-refs .chip button {
+  background: none; border: 0; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 0 0 4px;
+}
+@media (max-width: 700px) {
+  .ref-item { flex-direction: column; }
+}

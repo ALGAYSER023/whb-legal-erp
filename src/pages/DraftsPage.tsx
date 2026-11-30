@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmtDate } from '../lib/api';
 import { getDeviceToken, getServerUrl } from '../lib/connection';
 
@@ -11,6 +11,8 @@ import { getDeviceToken, getServerUrl } from '../lib/connection';
 const KINDS = ['عريضة دعوى', 'مذكرة دفاع', 'إنذار قانوني', 'طلب/التماس', 'مراسلة', 'أخرى'];
 const STATUSES = ['مسودة', 'معتمدة'];
 
+type UsedRef = { id: string; reference: string; law?: string; quote?: string };
+
 type DraftForm = {
   id?: string;
   kind: string;
@@ -18,9 +20,10 @@ type DraftForm = {
   title: string;
   body: string;
   status: string;
+  library_refs: UsedRef[];
 };
 
-const EMPTY: DraftForm = { kind: KINDS[0], case_id: '', title: '', body: '', status: 'مسودة' };
+const EMPTY: DraftForm = { kind: KINDS[0], case_id: '', title: '', body: '', status: 'مسودة', library_refs: [] };
 
 function printUrl(id: string) {
   const base = getServerUrl() ? `${getServerUrl()}/api` : '/api';
@@ -113,6 +116,9 @@ export default function DraftsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
+  const [refs, setRefs] = useState<any[]>([]);
+  const [refsLoading, setRefsLoading] = useState(false);
+  const bodyRef = useRef<HTMLTextAreaElement | null>(null);
 
   const load = useCallback(async () => {
     const [drafts, caseList] = await Promise.all([
@@ -132,6 +138,50 @@ export default function DraftsPage() {
     [cases, form.case_id]
   );
 
+  /* مراجع المكتبة المرتبطة بالقضية — تُقترح عند اختيار القضية */
+  useEffect(() => {
+    let alive = true;
+    if (!form.case_id) {
+      setRefs([]);
+      return;
+    }
+    setRefsLoading(true);
+    api
+      .get(`/drafts/reference-options?case_id=${encodeURIComponent(form.case_id)}`)
+      .then((res) => alive && setRefs(res.items || []))
+      .catch(() => alive && setRefs([]))
+      .finally(() => alive && setRefsLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [form.case_id]);
+
+  const insertReference = (ref: any) => {
+    const quote = String(ref.quote || ref.excerpt || '').trim();
+    const citation = `قال ${ref.reference}${ref.law ? ` (${ref.law})` : ''}: «${quote}».`;
+    const textarea = bodyRef.current;
+    const start = textarea?.selectionStart ?? form.body.length;
+    const end = textarea?.selectionEnd ?? form.body.length;
+    const before = form.body.slice(0, start);
+    const after = form.body.slice(end);
+    const nextBody = `${before}${before && !before.endsWith('\n') ? '\n\n' : ''}${citation}${after ? `\n\n${after}` : ''}`;
+    setForm((f) => ({
+      ...f,
+      body: nextBody,
+      library_refs: f.library_refs.some((r) => r.id === ref.id)
+        ? f.library_refs
+        : [...f.library_refs, { id: ref.id, reference: ref.reference, law: ref.law || '', quote }],
+    }));
+    requestAnimationFrame(() => {
+      const pos = before.length + citation.length + (before ? 2 : 0);
+      bodyRef.current?.focus();
+      bodyRef.current?.setSelectionRange(pos, pos);
+    });
+  };
+
+  const removeReference = (id: string) =>
+    setForm((f) => ({ ...f, library_refs: f.library_refs.filter((r) => r.id !== id) }));
+
   const reset = () => {
     setForm(EMPTY);
     setSaved('');
@@ -150,6 +200,7 @@ export default function DraftsPage() {
         title: form.title.trim(),
         body: form.body,
         status: form.status,
+        library_refs: form.library_refs,
       };
       if (form.id) await api.put(`/drafts/${form.id}`, payload);
       else {
@@ -173,6 +224,7 @@ export default function DraftsPage() {
       title: row.title || '',
       body: row.body || '',
       status: row.status || 'مسودة',
+      library_refs: Array.isArray(row.library_refs) ? row.library_refs : [],
     });
     setSaved('');
     setError('');
@@ -251,6 +303,7 @@ export default function DraftsPage() {
           <label className="span-2">
             المتن
             <textarea
+              ref={bodyRef}
               className="draft-body"
               rows={16}
               value={form.body}
@@ -258,7 +311,57 @@ export default function DraftsPage() {
               placeholder="اكتب هنا، واترك سطرًا فارغًا بين الفقرات…"
             />
           </label>
+          {form.library_refs.length > 0 && (
+            <div className="span-2 used-refs">
+              <span className="muted small">المراجع المستخدمة (تُحفظ مع المستند وتُطبع):</span>
+              {form.library_refs.map((ref) => (
+                <span className="chip" key={ref.id}>
+                  {ref.reference}
+                  <button type="button" onClick={() => removeReference(ref.id)} aria-label="إزالة المرجع">
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
+
+        {form.case_id && (
+          <section className="draft-refs">
+            <header className="module-head">
+              <h4>مراجع المكتبة المرتبطة بالقضية</h4>
+              <span className="muted small">
+                {refsLoading ? 'جارٍ التحميل…' : `${refs.length} مرجع`}
+              </span>
+            </header>
+            {!refsLoading && refs.length === 0 && (
+              <p className="muted small">
+                لا توجد مراجع مرتبطة بهذه القضية. اربطها من صفحة القضية أو من «ربط المكتبة» لتظهر هنا.
+              </p>
+            )}
+            {refs.map((ref) => (
+              <article className="ref-item" key={ref.id}>
+                <div>
+                  <strong>{ref.reference}</strong>
+                  <span className="muted small">
+                    {ref.kind ? ` · ${ref.kind}` : ''}
+                    {ref.law ? ` · ${ref.law}` : ''}
+                    {ref.year ? ` · ${ref.year}` : ''}
+                  </span>
+                  <p className="ref-quote">«{ref.excerpt || '—'}»</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  disabled={form.library_refs.some((r) => r.id === ref.id)}
+                  onClick={() => insertReference(ref)}
+                >
+                  {form.library_refs.some((r) => r.id === ref.id) ? 'أُدرج' : 'إدراج اقتباس'}
+                </button>
+              </article>
+            ))}
+          </section>
+        )}
 
         <footer className="modal-foot drafts-actions">
           <button

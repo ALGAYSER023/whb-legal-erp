@@ -3,6 +3,14 @@ import ModulePanel from '../components/ModulePanel';
 import { api, fileUrl, fmtDate } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Field } from '../components/FormField';
+import { getDeviceToken, getServerUrl } from '../lib/connection';
+
+/** رابط طباعة مستند التحكيم على ترويسة المكتب (كوكي على الويب، رمز جهاز في التطبيق) */
+function arbPrintUrl(id: string, kind: 'draft' | 'agreement') {
+  const base = getServerUrl() ? `${getServerUrl()}/api` : '/api';
+  const token = getDeviceToken();
+  return `${base}/arbitration/${id}/${kind}/print${token ? `?access_token=${encodeURIComponent(token)}` : ''}`;
+}
 
 type Tab = 'overview' | 'parties' | 'sessions' | 'draft' | 'agreement' | 'award' | 'docs';
 
@@ -467,7 +475,12 @@ function DraftTab({ id, draft, sections, canEdit, run }: any) {
     <section className="card">
       <header className="module-head">
         <h3>مذكرة التحكيم</h3>
-        <span className="pill">{draft?.status || 'لم تُحرَّر'}</span>
+        <div className="actions">
+          <span className="pill">{draft?.status || 'لم تُحرَّر'}</span>
+          <a className="btn ghost small" href={arbPrintUrl(id, 'draft')} target="_blank" rel="noreferrer">
+            طباعة على الترويسة
+          </a>
+        </div>
       </header>
       {sections.map((s: any) => (
         <Field key={s.key} label={s.label}>
@@ -511,7 +524,12 @@ function AgreementTab({ id, agreement, canEdit, run }: any) {
     <section className="card">
       <header className="module-head">
         <h3>اتفاقية التحكيم</h3>
-        <span className="pill">{agreement?.signed_key ? 'موقعة' : 'مسودة'}</span>
+        <div className="actions">
+          <span className="pill">{agreement?.signed_key ? 'موقعة' : 'مسودة'}</span>
+          <a className="btn ghost small" href={arbPrintUrl(id, 'agreement')} target="_blank" rel="noreferrer">
+            طباعة على الترويسة
+          </a>
+        </div>
       </header>
       <div className="form-grid">
         <Field label="العنوان">

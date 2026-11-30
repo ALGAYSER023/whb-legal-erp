@@ -6,7 +6,9 @@
  * بلا جداول جديدة: كل مورد فرعي يُخزَّن ويُحدَّث داخل عموده.
  */
 
-const ok = (data) => Response.json(data);
+import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc } from './letterhead.js';
+
+const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
 const uid = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
@@ -65,6 +67,88 @@ const DRAFT_SECTIONS = [
   ['operative', 'منطوق الحكم'],
 ];
 
+
+/** ورقة طباعة موحّدة لملفات التحكيم — ترويسة المكتب + بيانات الملف + المتن */
+function arbPrintPage({ office, record, parties, arbitrators, kind, title, bodyHtml, signatureHtml = '' }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const ref = record.ref || `ARB-${String(record.id).slice(0, 6).toUpperCase()}`;
+  const partyLine = (parties || [])
+    .filter((p) => p?.name)
+    .map((p) => `${esc(p.name)}${p.role ? ` (${esc(p.role)})` : ''}`)
+    .join(' — ');
+  const tribunalLine = (arbitrators || [])
+    .filter((a) => a?.name)
+    .map((a) => `${esc(a.name)}${a.role ? ` (${esc(a.role)})` : ''}`)
+    .join(' — ');
+  const rows = [
+    ['رقم الملف', ref],
+    ['عنوان النزاع', record.title],
+    ['موضوع التحكيم', record.subject],
+    ['المرحلة', record.status],
+    ['تشكيل الهيئة', record.tribunal_type],
+    ['أمين السر', record.secretary],
+    ['الأطراف', partyLine],
+    ['هيئة التحكيم', tribunalLine],
+  ].filter(([, value]) => value);
+
+  return `<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} — ${esc(office.name)}</title>
+<style>${sheetStyles({ page: 'A4 portrait' })}
+  .arb-section { margin-bottom: 14px; }
+  .arb-section h3 { font-size: 14px; color: var(--navy); margin: 0 0 4px; padding-bottom: 3px; border-bottom: 1px solid #e3e8f2; }
+  .arb-section .body { margin-top: 6px; }
+  .sig-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px 26px; margin-top: 34px; }
+  .sig-grid div { border-top: 1px dashed #a9b6cf; padding-top: 8px; text-align: center; font-size: 12px; color: var(--muted); }
+</style></head>
+<body>
+  <div class="sheet">
+    ${letterheadHeader(office)}
+    <div class="doc-meta">
+      <span>المرجع: ${esc(ref)}</span>
+      <span>التاريخ: ${esc(today)}</span>
+    </div>
+    <div class="doc-kind">${esc(kind)}</div>
+    <h1 class="doc-title">${esc(title)}</h1>
+    ${rows.length ? `<section class="case-box">${rows.map(([label, value]) => `<div><b>${esc(label)}</b><span>${esc(value)}</span></div>`).join('')}</section>` : ''}
+    ${bodyHtml}
+    ${signatureHtml}
+    ${letterheadFooter(office)}
+  </div>
+  <div class="actions">
+    <button onclick="window.print()">طباعة / حفظ PDF</button>
+    <div class="hint">اختر «حفظ كـ PDF» في نافذة الطباعة لحفظ نسخة إلكترونية.</div>
+  </div>
+</body></html>`;
+}
+
+const htmlResponse = (html) =>
+  new Response(html, {
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Frame-Options': 'SAMEORIGIN',
+    },
+  });
+
+function paragraphs(value) {
+  const blocks = String(value || '')
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (!blocks.length) return '<p class="body muted">— لم يُحرَّر بعد —</p>';
+  return blocks
+    .map(
+      (block) =>
+        `<div class="body"><p>${block
+          .split('\n')
+          .map((line) => esc(line))
+          .join('<br>')}</p></div>`
+    )
+    .join('');
+}
+
 export async function handleArbitrationRoutes(ctx) {
   const { request, env, url, method, seg, user, perms, sameOrigin } = ctx;
   if (seg[1] !== 'arbitration' || !seg[2] || !seg[3]) return null;
@@ -98,6 +182,55 @@ export async function handleArbitrationRoutes(ctx) {
       .bind(JSON.stringify(value), stamp(), caseId)
       .run();
   };
+
+
+  /* -------- طباعة مذكرة التحكيم على ترويسة المكتب -------- */
+  if (resource === 'draft' && seg[4] === 'print' && method === 'GET') {
+    const office = await readOffice(env);
+    const sectionsHtml = DRAFT_SECTIONS.map(([key, label]) => {
+      const value = draft?.sections?.[key];
+      if (!String(value || '').trim()) return '';
+      return `<section class="arb-section"><h3>${esc(label)}</h3>${paragraphs(value)}</section>`;
+    })
+      .filter(Boolean)
+      .join('');
+    const html = arbPrintPage({
+      office,
+      record,
+      parties,
+      arbitrators,
+      kind: 'مذكرة تحكيم',
+      title: record.title || 'مذكرة تحكيم',
+      bodyHtml: sectionsHtml || '<div class="body"><p>لم تُحرَّر المذكرة بعد.</p></div>',
+      signatureHtml: `<div class="sign"><div class="sign-box"><div>${esc(office.name)}</div><div class="sign-line">المحامي المختص</div></div></div>`,
+    });
+    return htmlResponse(html);
+  }
+
+  /* -------- طباعة اتفاقية التحكيم على ترويسة المكتب -------- */
+  if (resource === 'agreement' && seg[4] === 'print' && method === 'GET') {
+    const office = await readOffice(env);
+    const signedNote = agreement?.signed_key
+      ? `<p class="small muted">نسخة موقّعة مرفقة بالملف${agreement.signed_name ? `: ${esc(agreement.signed_name)}` : ''}${
+          agreement.signed_at ? ` — ${esc(String(agreement.signed_at).slice(0, 10))}` : ''
+        }</p>`
+      : '';
+    const signatureRows = (parties || [])
+      .filter((p) => p?.name)
+      .map((p) => `<div>${esc(p.name)}${p.role ? ` — ${esc(p.role)}` : ''}</div>`)
+      .join('');
+    const html = arbPrintPage({
+      office,
+      record,
+      parties,
+      arbitrators,
+      kind: 'اتفاقية تحكيم',
+      title: agreement?.title || 'اتفاقية تحكيم',
+      bodyHtml: `${paragraphs(agreement?.clauses)}${signedNote}`,
+      signatureHtml: `<div class="sig-grid">${signatureRows || '<div>الطرف الأول</div><div>الطرف الثاني</div>'}<div>هيئة التحكيم</div><div>${esc(office.name)}</div></div>`,
+    });
+    return htmlResponse(html);
+  }
 
   /* -------- الملف الكامل -------- */
   if (resource === 'full' && method === 'GET') {

@@ -574,7 +574,8 @@ CREATE TABLE IF NOT EXISTS case_drafts (
   status TEXT NOT NULL DEFAULT 'مسودة',
   created_by TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  library_refs TEXT NOT NULL DEFAULT '[]'
 );
 
 `;
@@ -606,6 +607,8 @@ export const ADDITIVE_COLUMNS = [
   ['estate_cases', 'concentration_json', 'TEXT'],
   // ترتيب الملف داخل ملف القضية عند الأرشفة التلقائية
   ['archive_documents', 'case_file_order', 'INTEGER'],
+  // المراجع المكتبية المستخدمة في العرائض والمذكرات (إضافة فقط)
+  ['case_drafts', 'library_refs', "TEXT NOT NULL DEFAULT '[]'"],
 ];
 
 export const ADDITIVE_INDEXES = [

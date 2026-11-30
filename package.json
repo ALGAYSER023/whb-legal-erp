@@ -37,7 +37,7 @@
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.26.2",
+    "react-router-dom": "^7.18.7",
     "unzipper": "^0.12.5"
   },
   "devDependencies": {
@@ -50,10 +50,20 @@
     "png-to-ico": "^3.0.2",
     "sharp": "^0.35.5",
     "typescript": "^5.6.2",
-    "vite": "^5.4.8"
+    "vite": "^6.4.6"
   },
   "main": "electron/main.cjs",
   "author": {
     "name": "وَهْب ليكس | WHB Lex"
+  },
+  "overrides": {
+    "archiver": {
+      "readdir-glob": {
+        "minimatch": "^11.0.1"
+      }
+    },
+    "app-builder-lib": {
+      "minimatch": "^11.0.1"
+    }
   }
 }
