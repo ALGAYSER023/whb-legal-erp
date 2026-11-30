@@ -43,7 +43,7 @@ export default function Login() {
         <BrandLogo size={78} />
         <h1>{BRAND.full}</h1>
         <p className="muted">{BRAND.tagline}</p>
-        <p className="muted small">سجّل الدخول للمتابعة إلى النظام</p>
+        <p className="muted small">سجّل الدخول باسم المستخدم وكلمة المرور التي أرسلها لك مدير المكتب.</p>
         <label>
           اسم الدخول أو البريد
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
@@ -122,7 +122,7 @@ export default function Login() {
               {getServerUrl() || 'لم يُضبط خادم المكتب بعد'}
             </p>
             <Link className="link" to="/connect">
-              تغيير اتصال خادم المكتب
+              تغيير اتصال خادم المكتب أو مسح باركود الاستضافة
             </Link>
           </>
         )}

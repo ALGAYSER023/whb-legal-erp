@@ -57,13 +57,7 @@
     "name": "وَهْب ليكس | WHB Lex"
   },
   "overrides": {
-    "archiver": {
-      "readdir-glob": {
-        "minimatch": "^11.0.1"
-      }
-    },
-    "app-builder-lib": {
-      "minimatch": "^11.0.1"
-    }
+    "minimatch@^9.0.0": "^11.0.1",
+    "minimatch@^10.0.0": "^11.0.1"
   }
 }

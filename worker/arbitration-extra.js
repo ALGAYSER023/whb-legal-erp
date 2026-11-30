@@ -6,7 +6,7 @@
  * بلا جداول جديدة: كل مورد فرعي يُخزَّن ويُحدَّث داخل عموده.
  */
 
-import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc } from './letterhead.js';
+import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -122,15 +122,6 @@ function arbPrintPage({ office, record, parties, arbitrators, kind, title, bodyH
   </div>
 </body></html>`;
 }
-
-const htmlResponse = (html) =>
-  new Response(html, {
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Frame-Options': 'SAMEORIGIN',
-    },
-  });
 
 function paragraphs(value) {
   const blocks = String(value || '')

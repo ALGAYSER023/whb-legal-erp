@@ -65,6 +65,12 @@ export const api = {
   },
 };
 
+export const printUrl = (path: string) => {
+  const base = getServerUrl() ? `${getServerUrl()}/api` : '/api';
+  const token = getDeviceToken();
+  return `${base}${path.startsWith('/') ? path : `/${path}`}${token ? `?access_token=${encodeURIComponent(token)}` : ''}`;
+};
+
 export const fileUrl = (key: string) =>
   `${apiBase()}/files/${key.split('/').map(encodeURIComponent).join('/')}${getDeviceToken() ? `?access_token=${encodeURIComponent(getDeviceToken())}` : ''}`;
 

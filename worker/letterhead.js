@@ -6,6 +6,7 @@
  * إضافي مصادَق عليه. تُستخدم الترويسة في العرائض والمذكرات وسندات القبض/الصرف.
  */
 import { BRAND } from '../shared/brand.js';
+import { OFFICE_LINK_FIELDS, normalizeOfficeUrl, normalizeWhatsAppNumber } from '../shared/office-links.js';
 
 export const esc = (v) =>
   String(v ?? '')
@@ -54,6 +55,10 @@ export async function readOffice(env) {
     logoKey: String(letter.logoKey || '').trim(),
     logo: '',
   };
+  for (const field of OFFICE_LINK_FIELDS) {
+    office[field.key] =
+      field.kind === 'phone' ? normalizeWhatsAppNumber(letter[field.key]) : normalizeOfficeUrl(letter[field.key]);
+  }
   if (office.logoKey && env.FILES) {
     try {
       const obj = await env.FILES.get(office.logoKey);
@@ -77,6 +82,17 @@ export async function readOffice(env) {
   }
   return office;
 }
+
+
+/** استجابة HTML موحّدة لصفحات الطباعة */
+export const htmlResponse = (html) =>
+  new Response(html, {
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Frame-Options': 'SAMEORIGIN',
+    },
+  });
 
 /** أنماط الورقة A4 المشتركة بين كل المستندات المطبوعة */
 export function sheetStyles({ page = 'A4 portrait' } = {}) {
@@ -120,10 +136,20 @@ export function sheetStyles({ page = 'A4 portrait' } = {}) {
 
 /** رأس الترويسة: الشعار + اسم المكتب + بيانات التواصل */
 export function letterheadHeader(office) {
+  let website = null;
+  try {
+    const parsed = new URL(String(office.website || ''));
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') website = parsed;
+  } catch {
+    website = null;
+  }
   const contact = [
     office.phone ? `هاتف: ${esc(office.phone)}` : '',
     office.email ? `بريد: ${esc(office.email)}` : '',
     office.address ? esc(office.address) : '',
+    website
+      ? `<a href="${esc(website.href)}" target="_blank" rel="noreferrer">${esc(website.host.replace(/^www\./, ''))}</a>`
+      : '',
   ]
     .filter(Boolean)
     .join('<br>');

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, fmtDate } from '../lib/api';
-import { getDeviceToken, getServerUrl } from '../lib/connection';
+import { api, fmtDate, printUrl } from '../lib/api';
+import { useAuth } from '../lib/auth';
 
 /**
  * العرائض والمذكرات — محرّر بسيط ثم طباعة على A4 بترويسة المكتب.
@@ -9,7 +9,6 @@ import { getDeviceToken, getServerUrl } from '../lib/connection';
  */
 
 const KINDS = ['عريضة دعوى', 'مذكرة دفاع', 'إنذار قانوني', 'طلب/التماس', 'مراسلة', 'أخرى'];
-const STATUSES = ['مسودة', 'معتمدة'];
 
 type UsedRef = { id: string; reference: string; law?: string; quote?: string };
 
@@ -19,17 +18,24 @@ type DraftForm = {
   case_id: string;
   title: string;
   body: string;
-  status: string;
   library_refs: UsedRef[];
+  locked?: number;
+  version?: number;
+  approved_by_name?: string;
+  approved_at?: string;
+  approved_sha256?: string;
+  approved_pdf_size?: number;
+  returned_reason?: string;
+  returned_by_name?: string;
 };
 
-const EMPTY: DraftForm = { kind: KINDS[0], case_id: '', title: '', body: '', status: 'مسودة', library_refs: [] };
-
-function printUrl(id: string) {
-  const base = getServerUrl() ? `${getServerUrl()}/api` : '/api';
-  const token = getDeviceToken();
-  return `${base}/drafts/${id}/print${token ? `?access_token=${encodeURIComponent(token)}` : ''}`;
-}
+const EMPTY: DraftForm = {
+  kind: KINDS[0],
+  case_id: '',
+  title: '',
+  body: '',
+  library_refs: [],
+};
 
 function templateFor(kind: string, c: any) {
   const court = c?.court || '…………';
@@ -110,6 +116,8 @@ function templateFor(kind: string, c: any) {
 }
 
 export default function DraftsPage() {
+  const { user } = useAuth();
+  const canApprove = user?.role === 'admin' || user?.role === 'lawyer';
   const [items, setItems] = useState<any[]>([]);
   const [cases, setCases] = useState<any[]>([]);
   const [form, setForm] = useState<DraftForm>(EMPTY);
@@ -118,6 +126,15 @@ export default function DraftsPage() {
   const [saved, setSaved] = useState('');
   const [refs, setRefs] = useState<any[]>([]);
   const [refsLoading, setRefsLoading] = useState(false);
+  const [inbox, setInbox] = useState<{
+    items: any[];
+    count: number;
+    delegation: any;
+    delegated_from: any[];
+  }>({ items: [], count: 0, delegation: null, delegated_from: [] });
+  const [lawyers, setLawyers] = useState<any[]>([]);
+  const [delegateTo, setDelegateTo] = useState('');
+  const [delegateUntil, setDelegateUntil] = useState('');
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
 
   const load = useCallback(async () => {
@@ -127,11 +144,47 @@ export default function DraftsPage() {
     ]);
     setItems(drafts.items || []);
     setCases(caseList.items || []);
-  }, []);
+    if (!canApprove) return;
+    const [box, staff] = await Promise.all([
+      api.get('/drafts/approval-inbox').catch(() => null),
+      user?.role === 'lawyer' ? api.get('/staff-list').catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
+    ]);
+    if (box) {
+      setInbox({
+        items: box.items || [],
+        count: Number(box.count) || 0,
+        delegation: box.delegation || null,
+        delegated_from: box.delegated_from || [],
+      });
+    }
+    setLawyers(
+      (staff.items || []).filter((u: any) => u.role === 'lawyer' && u.id !== user?.id)
+    );
+  }, [canApprove, user?.id, user?.role]);
 
   useEffect(() => {
     load().catch((e) => setError(e.message));
   }, [load]);
+
+  const locked = Boolean(form.locked);
+
+  const applyItem = (item: any) =>
+    setForm({
+      id: item.id,
+      kind: item.kind || KINDS[0],
+      case_id: item.case_id || '',
+      title: item.title || '',
+      body: item.body || '',
+      library_refs: Array.isArray(item.library_refs) ? item.library_refs : [],
+      locked: Number(item.locked) || 0,
+      version: Number(item.version) || 1,
+      approved_by_name: item.approved_by_name || '',
+      approved_at: item.approved_at || '',
+      approved_sha256: item.approved_sha256 || '',
+      approved_pdf_size: Number(item.approved_pdf_size) || 0,
+      returned_reason: item.returned_reason || '',
+      returned_by_name: item.returned_by_name || '',
+    });
 
   const selectedCase = useMemo(
     () => cases.find((c) => c.id === form.case_id),
@@ -157,25 +210,27 @@ export default function DraftsPage() {
   }, [form.case_id]);
 
   const insertReference = (ref: any) => {
-    const quote = String(ref.quote || ref.excerpt || '').trim();
+    const quote = String(ref.quote || '').trim();
     const citation = `قال ${ref.reference}${ref.law ? ` (${ref.law})` : ''}: «${quote}».`;
     const textarea = bodyRef.current;
     const start = textarea?.selectionStart ?? form.body.length;
     const end = textarea?.selectionEnd ?? form.body.length;
     const before = form.body.slice(0, start);
     const after = form.body.slice(end);
-    const nextBody = `${before}${before && !before.endsWith('\n') ? '\n\n' : ''}${citation}${after ? `\n\n${after}` : ''}`;
+    const prefix = before && !before.endsWith('\n') ? '\n\n' : '';
+    const suffix = after ? '\n\n' : '';
+    const insertion = `${prefix}${citation}${suffix}`;
+    const cursor = start + prefix.length + citation.length;
     setForm((f) => ({
       ...f,
-      body: nextBody,
+      body: `${before}${insertion}${after}`,
       library_refs: f.library_refs.some((r) => r.id === ref.id)
         ? f.library_refs
         : [...f.library_refs, { id: ref.id, reference: ref.reference, law: ref.law || '', quote }],
     }));
     requestAnimationFrame(() => {
-      const pos = before.length + citation.length + (before ? 2 : 0);
       bodyRef.current?.focus();
-      bodyRef.current?.setSelectionRange(pos, pos);
+      bodyRef.current?.setSelectionRange(cursor, cursor);
     });
   };
 
@@ -194,21 +249,23 @@ export default function DraftsPage() {
     setSaved('');
     try {
       if (!form.title.trim()) throw new Error('اكتب عنوان المستند أولًا');
+      if (locked) throw new Error('المستند معتمد ومقفل — أنشئ نسخة جديدة للتعديل');
       const payload = {
         kind: form.kind,
         case_id: form.case_id || null,
         title: form.title.trim(),
         body: form.body,
-        status: form.status,
         library_refs: form.library_refs,
       };
-      if (form.id) await api.put(`/drafts/${form.id}`, payload);
-      else {
+      if (form.id) {
+        const updated = await api.put(`/drafts/${form.id}`, payload);
+        if (updated.item) applyItem(updated.item);
+      } else {
         const created = await api.post('/drafts', payload);
-        setForm((f) => ({ ...f, id: created.item?.id }));
+        if (created.item) applyItem(created.item);
       }
       await load();
-      setSaved(form.id ? 'حُفظ التعديل.' : 'حُفظ المستند وأصبح جاهزًا للطباعة بترويسة المكتب.');
+      setSaved(form.id ? 'حُفظ التعديل.' : 'حُفظ المستند وأصبح جاهزًا للاعتماد والطباعة بترويسة المكتب.');
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -217,18 +274,104 @@ export default function DraftsPage() {
   };
 
   const edit = (row: any) => {
-    setForm({
-      id: row.id,
-      kind: row.kind || KINDS[0],
-      case_id: row.case_id || '',
-      title: row.title || '',
-      body: row.body || '',
-      status: row.status || 'مسودة',
-      library_refs: Array.isArray(row.library_refs) ? row.library_refs : [],
-    });
+    applyItem(row);
     setSaved('');
     setError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const approveDraft = async (id: string) => {
+    if (!window.confirm('بعد الاعتماد يُقفل متن المستند ولا يمكن تعديله إلا بنسخة جديدة. متابعة؟')) return;
+    setBusy(true);
+    setError('');
+    setSaved('');
+    try {
+      const res = await api.post(`/drafts/${id}/approve`);
+      if (res.item && form.id === id) applyItem(res.item);
+      await load();
+      setSaved('اعتُمد المستند وأُقفل متنه، وحُفظت نسخته الأصلية PDF ببصمة SHA-256، وسُجّل الاعتماد في سجل التدقيق.');
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approve = () => (form.id ? approveDraft(form.id) : undefined);
+
+  const returnDraft = async (row: any) => {
+    const reason = window.prompt(`سبب إرجاع «${row.title}» للتعديل؟`);
+    if (reason === null) return;
+    const trimmed = reason.trim();
+    if (trimmed.length < 3) {
+      setError('اكتب سبب الإرجاع (3 أحرف على الأقل)');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setSaved('');
+    try {
+      const res = await api.post(`/drafts/${row.id}/return`, { reason: trimmed });
+      if (res.item) applyItem(res.item);
+      await load();
+      setSaved('أُعيد المستند إلى محرِّره مع السبب، وسُجّل الإرجاع في سجل التدقيق.');
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveDelegation = async () => {
+    if (!delegateTo) return setError('اختر المحامي المفوَّض');
+    if (!delegateUntil) return setError('اختر تاريخ انتهاء التفويض');
+    setBusy(true);
+    setError('');
+    setSaved('');
+    try {
+      await api.post('/drafts/delegation', { to_user_id: delegateTo, expires_at: delegateUntil });
+      setDelegateTo('');
+      setDelegateUntil('');
+      await load();
+      setSaved('فُوّض اعتماد المستندات مؤقتًا، وأُشعر المحامي المفوَّض.');
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelDelegation = async () => {
+    setBusy(true);
+    setError('');
+    setSaved('');
+    try {
+      await api.del('/drafts/delegation');
+      await load();
+      setSaved('أُلغي التفويض المؤقت.');
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const newVersion = async () => {
+    if (!form.id) return;
+    setBusy(true);
+    setError('');
+    setSaved('');
+    try {
+      const res = await api.post(`/drafts/${form.id}/new-version`);
+      if (res.item) applyItem(res.item);
+      await load();
+      setSaved(`أُنشئت نسخة جديدة (${res.item?.version || ''}) قابلة للتعديل.`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const remove = async (row: any) => {
@@ -244,6 +387,100 @@ export default function DraftsPage() {
 
   return (
     <div className="drafts-page">
+      {canApprove && (
+        <div className="card approval-inbox">
+          <header className="module-head">
+            <div>
+              <h3>بانتظار اعتمادي</h3>
+              <p className="muted small">
+                مستندات طلب محرِّروها اعتمادها، والمسندة إليك أو المفوَّضة إليك مؤقتًا.
+              </p>
+            </div>
+            <span className="pill">{inbox.count} مستند</span>
+          </header>
+
+          {user?.role === 'lawyer' && (
+            <div className="draft-delegation">
+              {inbox.delegation ? (
+                <span className="pill ok">
+                  مفوَّض إلى {inbox.delegation.to_name} حتى {fmtDate(inbox.delegation.expires_at)}
+                  <button type="button" onClick={cancelDelegation} disabled={busy} title="إلغاء التفويض">
+                    إلغاء
+                  </button>
+                </span>
+              ) : (
+                <div className="delegation-controls">
+                  <select value={delegateTo} onChange={(e) => setDelegateTo(e.target.value)}>
+                    <option value="">تفويض مؤقت إلى…</option>
+                    {lawyers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    min={new Date().toISOString().slice(0, 10)}
+                    value={delegateUntil}
+                    onChange={(e) => setDelegateUntil(e.target.value)}
+                  />
+                  <button type="button" className="btn ghost small" onClick={saveDelegation} disabled={busy}>
+                    تفويض الاعتماد
+                  </button>
+                </div>
+              )}
+              {inbox.delegated_from.length > 0 && (
+                <p className="muted small">
+                  مفوَّض إليك من:{' '}
+                  {inbox.delegated_from
+                    .map((d: any) => `${d.name} حتى ${fmtDate(d.approval_delegate_until)}`)
+                    .join(' · ')}
+                </p>
+              )}
+            </div>
+          )}
+
+          {inbox.items.length === 0 ? (
+            <p className="muted small">لا مستندات بانتظار اعتمادك حاليًا.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>العنوان</th>
+                    <th>القضية</th>
+                    <th>طلبه</th>
+                    <th>وقت الطلب</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {inbox.items.map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.title}</td>
+                      <td>{row.case_number || row.client_name || '—'}</td>
+                      <td>{row.created_by_name || '—'}</td>
+                      <td className="muted small">{fmtDate(row.approval_requested_at)}</td>
+                      <td className="row-actions">
+                        <button className="btn ghost small" onClick={() => edit(row)}>
+                          فتح
+                        </button>
+                        <button className="btn primary small" onClick={() => approveDraft(row.id)} disabled={busy}>
+                          اعتماد
+                        </button>
+                        <button className="btn ghost small danger" onClick={() => returnDraft(row)} disabled={busy}>
+                          إرجاع
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="card">
         <header className="module-head">
           <div>
@@ -261,11 +498,17 @@ export default function DraftsPage() {
 
         {error && <div className="alert">{error}</div>}
         {saved && <div className="ok">{saved}</div>}
+        {!locked && form.returned_reason && (
+          <div className="alert">
+            أُعيد المستند للتعديل: {form.returned_reason}
+            {form.returned_by_name ? ` — ${form.returned_by_name}` : ''}
+          </div>
+        )}
 
         <div className="form-grid">
           <label>
             نوع المستند
-            <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+            <select disabled={locked} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
               {KINDS.map((k) => (
                 <option key={k}>{k}</option>
               ))}
@@ -274,6 +517,7 @@ export default function DraftsPage() {
           <label>
             القضية (اختياري)
             <select
+              disabled={locked}
               value={form.case_id}
               onChange={(e) => {
                 const c = cases.find((x) => x.id === e.target.value);
@@ -295,6 +539,7 @@ export default function DraftsPage() {
           <label className="span-2">
             العنوان
             <input
+              disabled={locked}
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
               placeholder="مثال: مذكرة دفاع في الدعوى رقم …"
@@ -304,6 +549,7 @@ export default function DraftsPage() {
             المتن
             <textarea
               ref={bodyRef}
+              disabled={locked}
               className="draft-body"
               rows={16}
               value={form.body}
@@ -317,9 +563,11 @@ export default function DraftsPage() {
               {form.library_refs.map((ref) => (
                 <span className="chip" key={ref.id}>
                   {ref.reference}
-                  <button type="button" onClick={() => removeReference(ref.id)} aria-label="إزالة المرجع">
-                    ×
-                  </button>
+                  {!locked && (
+                    <button type="button" onClick={() => removeReference(ref.id)} aria-label="إزالة المرجع">
+                      ×
+                    </button>
+                  )}
                 </span>
               ))}
             </div>
@@ -348,12 +596,12 @@ export default function DraftsPage() {
                     {ref.law ? ` · ${ref.law}` : ''}
                     {ref.year ? ` · ${ref.year}` : ''}
                   </span>
-                  <p className="ref-quote">«{ref.excerpt || '—'}»</p>
+                  <p className="ref-quote">«{String(ref.quote || '').replace(/\s+/g, ' ').slice(0, 220) || '—'}»</p>
                 </div>
                 <button
                   type="button"
                   className="btn ghost small"
-                  disabled={form.library_refs.some((r) => r.id === ref.id)}
+                  disabled={locked || form.library_refs.some((r) => r.id === ref.id)}
                   onClick={() => insertReference(ref)}
                 >
                   {form.library_refs.some((r) => r.id === ref.id) ? 'أُدرج' : 'إدراج اقتباس'}
@@ -364,38 +612,66 @@ export default function DraftsPage() {
         )}
 
         <footer className="modal-foot drafts-actions">
+          {locked ? (
+            <span
+              className="pill ok"
+              title={form.approved_sha256 ? `SHA-256: ${form.approved_sha256}` : undefined}
+            >
+              معتمد — النسخة {form.version || 1}
+              {form.approved_by_name ? ` · ${form.approved_by_name}` : ''}
+              {form.approved_at ? ` · ${fmtDate(form.approved_at)}` : ''}
+              {form.approved_sha256 ? ` · بصمة ${form.approved_sha256.slice(0, 12)}…` : ''}
+            </span>
+          ) : (
+            <span className="pill">{form.id ? 'مسودة' : 'جديد'}</span>
+          )}
           <button
             type="button"
             className="btn ghost"
-            onClick={() =>
-              setForm({ ...form, body: templateFor(form.kind, selectedCase) })
-            }
+            disabled={locked}
+            onClick={() => setForm({ ...form, body: templateFor(form.kind, selectedCase) })}
             title="يُدرج هيكلًا جاهزًا مع بيانات القضية"
           >
             إدراج قالب {form.kind}
           </button>
-          <select
-            value={form.status}
-            onChange={(e) => setForm({ ...form, status: e.target.value })}
-            aria-label="حالة المستند"
-          >
-            {STATUSES.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-          <button type="button" className="btn primary" onClick={save} disabled={busy}>
-            {busy ? 'جارٍ الحفظ…' : form.id ? 'حفظ التعديل' : 'حفظ المستند'}
-          </button>
+          {!locked && (
+            <button type="button" className="btn primary" onClick={save} disabled={busy}>
+              {busy ? 'جارٍ الحفظ…' : form.id ? 'حفظ التعديل' : 'حفظ المستند'}
+            </button>
+          )}
+          {!locked && form.id && canApprove && (
+            <button type="button" className="btn primary" onClick={approve} disabled={busy}>
+              اعتماد المستند
+            </button>
+          )}
+          {locked && (
+            <button type="button" className="btn primary" onClick={newVersion} disabled={busy}>
+              نسخة جديدة للتعديل
+            </button>
+          )}
           <button
             type="button"
             className="btn"
             disabled={!form.id}
-            onClick={() => form.id && window.open(printUrl(form.id), '_blank', 'noopener')}
-            title={form.id ? 'طباعة بترويسة المكتب' : 'احفظ المستند أولًا'}
+            onClick={() => form.id && window.open(printUrl(`/drafts/${form.id}/print`), '_blank', 'noopener')}
+            title={form.id ? (locked ? 'طباعة ملف PDF الأصلي المحفوظ عند الاعتماد' : 'طباعة بترويسة المكتب') : 'احفظ المستند أولًا'}
           >
-            معاينة وطباعة
+            {locked ? 'طباعة الأصل' : 'معاينة وطباعة'}
           </button>
+          {form.id && (
+            <a
+              className="btn"
+              href={printUrl(`/drafts/${form.id}/export`)}
+              download
+              title={locked ? 'تنزيل ملف PDF الأصلي المحفوظ عند الاعتماد' : 'تنزيل نسخة HTML كاملة بترويسة المكتب'}
+            >
+              {locked ? 'تصدير PDF' : 'تصدير'}
+            </a>
+          )}
         </footer>
+        {!locked && form.id && !canApprove && (
+          <p className="muted small">اعتماد المستند متاح للمحامي أو مدير المكتب. يمكنك حفظه كمسودة وإرساله للمراجعة.</p>
+        )}
       </div>
 
       <div className="card">
@@ -413,6 +689,7 @@ export default function DraftsPage() {
                   <th>العنوان</th>
                   <th>النوع</th>
                   <th>القضية</th>
+                  <th>النسخة</th>
                   <th>الحالة</th>
                   <th>آخر تعديل</th>
                   <th />
@@ -424,8 +701,15 @@ export default function DraftsPage() {
                     <td>{row.title}</td>
                     <td>{row.kind}</td>
                     <td>{row.case_number || row.client_name || '—'}</td>
+                    <td className="muted small">v{row.version || 1}</td>
                     <td>
-                      <span className={`pill${row.status === 'معتمدة' ? ' ok' : ''}`}>{row.status}</span>
+                      <span className={`pill${row.locked ? ' ok' : ''}`}>
+                        {row.locked
+                          ? `معتمد · ${row.approved_by_name || ''}`
+                          : row.returned_reason
+                            ? `مُعاد · ${row.returned_by_name || ''}`
+                            : 'مسودة'}
+                      </span>
                     </td>
                     <td>{fmtDate(row.updated_at)}</td>
                     <td className="row-actions">
@@ -434,11 +718,19 @@ export default function DraftsPage() {
                       </button>
                       <button
                         className="btn ghost small"
-                        onClick={() => window.open(printUrl(row.id), '_blank', 'noopener')}
+                        onClick={() => window.open(printUrl(`/drafts/${row.id}/print`), '_blank', 'noopener')}
                       >
-                        طباعة
+                        {row.locked ? 'طباعة الأصل' : 'طباعة'}
                       </button>
-                      <button className="btn ghost small danger" onClick={() => remove(row)}>
+                      <a className="btn ghost small" href={printUrl(`/drafts/${row.id}/export`)} download>
+                        {row.locked ? 'PDF' : 'تصدير'}
+                      </a>
+                      <button
+                        className="btn ghost small danger"
+                        onClick={() => remove(row)}
+                        disabled={Boolean(row.locked)}
+                        title={row.locked ? 'المستند المعتمد لا يُحذف نهائيًا — أنشئ نسخة جديدة للتعديل' : undefined}
+                      >
                         حذف
                       </button>
                     </td>

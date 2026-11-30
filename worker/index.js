@@ -24,6 +24,7 @@ import { handleDraftRoutes } from './drafts-extra.js';
 import { handleCaseLibraryRoutes } from './cases-library-extra.js';
 import { handleCloudRoutes, handleBackupPreview } from './cloud-extra.js';
 import { BRAND } from '../shared/brand.js';
+import { OFFICE_LINK_FIELDS, normalizeOfficeUrl, normalizeWhatsAppNumber } from '../shared/office-links.js';
 
 /** عملات المكتب الموحّدة — القائمة نفسها المستخدمة في الواجهة */
 /** نافذة معدّل محاولات استيراد حزم الجلسات — لكل مستخدم */
@@ -1027,6 +1028,11 @@ async function readOfficeSettings(env) {
     letter = {};
   }
   const rem = parseReminderSettings(map);
+  const officeLinks = {};
+  for (const field of OFFICE_LINK_FIELDS) {
+    officeLinks[field.key] =
+      field.kind === 'phone' ? normalizeWhatsAppNumber(letter[field.key]) : normalizeOfficeUrl(letter[field.key]);
+  }
   return {
     office_name: letter.officeName || BRAND.full,
     department: letter.department || '',
@@ -1035,6 +1041,7 @@ async function readOfficeSettings(env) {
     email: letter.email || '',
     letterhead: letter.footer || `${BRAND.full} — ${BRAND.tagline}`,
     logo_key: letter.logoKey || '',
+    ...officeLinks,
     brand_name: BRAND.full,
     brand_tagline: BRAND.tagline,
     currency: 'YER',
@@ -2063,6 +2070,24 @@ async function handleApi(request, env, url) {
     const map = { office_name: 'officeName', department: 'department', address: 'address', phone: 'phone', email: 'email', letterhead: 'footer', logo_key: 'logoKey' };
     for (const [key, target] of Object.entries(map)) {
       if (key in body) letter[target] = body[key] === '' ? '' : String(body[key]);
+    }
+    // روابط الموقع ومنصات التواصل: http(s) فقط، وواتساب رقم دولي بأرقام فقط.
+    for (const field of OFFICE_LINK_FIELDS) {
+      if (!(field.key in body)) continue;
+      const raw = String(body[field.key] ?? '').trim();
+      if (!raw) {
+        letter[field.key] = '';
+        continue;
+      }
+      if (field.kind === 'phone') {
+        const digits = normalizeWhatsAppNumber(raw);
+        if (!digits) return err(`رقم ${field.label} غير صالح — أدخل الرقم الدولي بأرقام فقط (7 إلى 15 رقمًا)`, 400);
+        letter[field.key] = digits;
+      } else {
+        const link = normalizeOfficeUrl(raw);
+        if (!link) return err(`رابط ${field.label} غير صالح — يجب أن يبدأ بـ http:// أو https://`, 400);
+        letter[field.key] = link;
+      }
     }
     await env.DB.prepare(
       `INSERT INTO office_settings (setting_key, setting_value, updated_by, updated_at) VALUES ('minute_letterhead', ?, ?, ?)
@@ -3925,7 +3950,7 @@ async function handleApi(request, env, url) {
   if (financeResponse) return financeResponse;
 
   /* ---- العرائض والمذكرات: تحرير وطباعة بترويسة المكتب ---- */
-  const draftResponse = await handleDraftRoutes({ request, env, path, method, seg, user, perms, sameOrigin });
+  const draftResponse = await handleDraftRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (draftResponse) return draftResponse;
 
   /* ---- ربط القضية بمراجع المكتبة القانونية + الاقتراح التلقائي ---- */

@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, fileUrl, fmtDate, fmtMoney } from '../lib/api';
-import { getDeviceToken, getServerUrl } from '../lib/connection';
+import { api, fileUrl, fmtDate, fmtMoney, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
-
-/** رابط سند الطباعة — يعمل على الويب بالكوكي، وفي التطبيق الأصلي برمز الجهاز */
-function voucherUrl(transactionId: string) {
-  const base = getServerUrl() ? `${getServerUrl()}/api` : '/api';
-  const token = getDeviceToken();
-  return `${base}/finance/transactions/${transactionId}/voucher${token ? `?access_token=${encodeURIComponent(token)}` : ''}`;
-}
 
 /* ------------------------- اتفاقيات الأتعاب ------------------------- */
 export function AgreementsPanel() {
@@ -241,7 +233,7 @@ export function VouchersPanel() {
                 <td className="actions">
                   <button
                     className="btn ghost small"
-                    onClick={() => window.open(voucherUrl(row.id), '_blank', 'noopener')}
+                    onClick={() => window.open(printUrl(`/finance/transactions/${row.id}/voucher`), '_blank', 'noopener')}
                   >
                     طباعة السند
                   </button>

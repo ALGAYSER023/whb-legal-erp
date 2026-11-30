@@ -7,6 +7,7 @@ import NavIcon from './components/NavIcon';
 import BrandLogo, { BrandMark } from './components/BrandLogo';
 import LicenseNotice from './components/LicenseNotice';
 import NotificationBell from './components/NotificationBell';
+import OfficeLinks from './components/OfficeLinks';
 import { BRAND } from '../shared/brand.js';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -75,6 +76,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
         <div className="sidebar-foot">
+          <OfficeLinks compact />
           <div className="who">
             <strong>{user?.full_name}</strong>
             <span>{ROLE_LABELS[(user?.role || '') as keyof typeof ROLE_LABELS] || user?.role}</span>
@@ -132,6 +134,9 @@ function NativeShell({ children }: { children: React.ReactNode }) {
         <LicenseNotice />
         {children}
       </main>
+      <footer className="native-office">
+        <OfficeLinks />
+      </footer>
     </div>
   );
 }

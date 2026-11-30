@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { api, fileUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import ModulePanel from '../components/ModulePanel';
 import CloudBackups from '../components/CloudBackups';
 import { ROLE_LABELS } from '../../shared/modules.js';
 import BrandLogo, { SupportContact } from '../components/BrandLogo';
+import OfficeLinks from '../components/OfficeLinks';
 import { BRAND } from '../../shared/brand.js';
 
 export default function Settings() {
@@ -37,6 +39,13 @@ export default function Settings() {
   const [resetCode, setResetCode] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
   const [resetMsg, setResetMsg] = useState('');
+  const [inviteStaff, setInviteStaff] = useState<any[]>([]);
+  const [inviteId, setInviteId] = useState('');
+  const [invitePassword, setInvitePassword] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteMsg, setInviteMsg] = useState('');
+  const [inviteText, setInviteText] = useState('');
+  const [inviteQr, setInviteQr] = useState('');
 
   useEffect(() => {
     api
@@ -63,7 +72,114 @@ export default function Settings() {
       .get('/admin/remote-access')
       .then(setRemote)
       .catch((e) => setRemoteMsg(e.message));
+    api
+      .get('/staff')
+      .then((res) =>
+        setInviteStaff(
+          (res.items || []).filter(
+            (u: any) => Number(u.active) !== 0 && (u.role === 'lawyer' || u.role === 'trainee')
+          )
+        )
+      )
+      .catch(() => setInviteStaff([]));
   }, [isAdmin, tab]);
+
+  /** عنوان الاستضافة الذي سيُرسل للمحامي: نفق خارجي إن وجد، وإلا عنوان الشبكة المحلية. */
+  const inviteBase =
+    remote?.running?.mobile_url || serverInfo?.mobile_urls?.[0] || remote?.server?.mobile_urls?.[0] || '';
+
+  useEffect(() => {
+    let alive = true;
+    if (!inviteBase) {
+      setInviteQr('');
+      return;
+    }
+    QRCode.toDataURL(inviteBase, {
+      width: 260,
+      margin: 1,
+      color: { dark: '#0f3b33', light: '#ffffff' },
+    })
+      .then((url) => alive && setInviteQr(url))
+      .catch(() => alive && setInviteQr(''));
+    return () => {
+      alive = false;
+    };
+  }, [inviteBase]);
+
+  const generateInvitePassword = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%';
+    const bytes = crypto.getRandomValues(new Uint8Array(14));
+    const value = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    setInvitePassword(value);
+    setInviteMsg('');
+    setInviteText('');
+  };
+
+  const shareInvite = async () => {
+    const target = inviteStaff.find((u) => u.id === inviteId);
+    if (!target) {
+      setInviteMsg('اختر المحامي أولًا.');
+      return;
+    }
+    if (!inviteBase) {
+      setInviteMsg('لا يوجد عنوان استضافة جاهز — شغّل النفق أو تحقق من اتصال الشبكة المحلية.');
+      return;
+    }
+    if (invitePassword.length < 8) {
+      setInviteMsg('كلمة المرور يجب أن تكون 8 أحرف على الأقل.');
+      return;
+    }
+    setInviteBusy(true);
+    setInviteMsg('');
+    try {
+      // المدير يعيّن كلمة المرور من حسابه؛ لا تُحفظ في الواجهة بعد مشاركة الدعوة.
+      await api.patch(`/staff/${target.id}`, { password: invitePassword });
+      const text =
+        `دعوة للدخول إلى ${BRAND.full}\n` +
+        `رابط الاستضافة: ${inviteBase}\n` +
+        `اسم المستخدم: ${target.username}\n` +
+        `كلمة المرور: ${invitePassword}\n` +
+        `افتح الرابط أو تطبيق الجوال، وأدخل بيانات الدخول أعلاه.`;
+      setInviteText(text);
+      let shared = false;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: `دعوة الدخول إلى ${BRAND.full}`, text });
+          shared = true;
+        } catch (e: any) {
+          if (e?.name === 'AbortError') {
+            setInviteMsg('حُفظت كلمة المرور، لكن أُلغيت المشاركة. انسخ الدعوة الظاهرة أدناه أو أعد المحاولة.');
+            setInviteBusy(false);
+            return;
+          }
+        }
+      }
+      let copied = false;
+      if (!shared && navigator.clipboard) {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch {
+          /* المتصفح قد يمنع الحافظة — نُبقي كلمة المرور ظاهرة للنسخ اليدوي */
+        }
+      }
+      if (shared || copied) {
+        setInviteMsg(
+          shared
+            ? 'أُرسلت الدعوة بكلمة المرور. اطلب من المحامي تغييرها بعد أول دخول.'
+            : 'نُسخت الدعوة (الرابط واسم المستخدم وكلمة المرور) — أرسلها للمحامي بالطريقة التي تفضّلها.'
+        );
+        setInvitePassword('');
+        setInviteText('');
+      } else {
+        setInviteMsg('حُفظت كلمة المرور، لكن تعذّرت المشاركة التلقائية. انسخ الدعوة الظاهرة أدناه وأرسلها للمحامي.');
+      }
+    } catch (e: any) {
+      setInviteMsg(e?.message || 'تعذّر تجهيز الدعوة.');
+    } finally {
+      setInviteBusy(false);
+    }
+  };
 
   const loadRemote = async () => {
     try {
@@ -379,6 +495,18 @@ export default function Settings() {
             {field('department', 'القسم')}
             {field('phone', 'الهاتف')}
             {field('email', 'البريد')}
+            <div className="span-2 office-links-heading">
+              <strong>الموقع ومنصات التواصل</strong>
+              <span className="muted small">اختياري — تظهر كروابط سريعة في النظام والجوال، ويُضاف الموقع إلى الترويسة.</span>
+            </div>
+            {field('website', 'موقع المكتب')}
+            {field('facebook', 'فيسبوك')}
+            {field('instagram', 'إنستغرام')}
+            {field('twitter', 'X / تويتر')}
+            {field('linkedin', 'لينكدإن')}
+            {field('youtube', 'يوتيوب')}
+            {field('tiktok', 'تيك توك')}
+            {field('whatsapp', 'واتساب (رقم دولي)')}
             <label className="span-2">
               العنوان
               <input value={settings.address ?? ''} onChange={(e) => setSettings({ ...settings, address: e.target.value })} />
@@ -416,6 +544,10 @@ export default function Settings() {
                 onChange={(e) => setSettings({ ...settings, letterhead: e.target.value })}
               />
             </label>
+          </div>
+          <div className="office-links-preview">
+            <div className="muted small">روابط المكتب كما ستظهر في الشريط الجانبي وتطبيق الجوال:</div>
+            <OfficeLinks settings={settings} />
           </div>
           {saved && <div className="ok">{saved}</div>}
           <footer className="modal-foot">
@@ -666,7 +798,8 @@ export default function Settings() {
                   <div className="remote-qr">
                     <img className="qr-image" src={remote.qr} alt="رمز QR للوصول إلى تطبيق الجوال" />
                     <div className="muted small">
-                      يمسحه المحامي بكاميرا الجوال فيفتح تطبيق المكتب عليه ويسجّل دخوله بحسابه.
+                      يمسحه المحامي بكاميرا الجوال مباشرة (بلا التقاط صورة) فيُضبط عنوان الاستضافة، ثم يدخل باسمه
+                      وكلمة المرور التي أرسلتها له.
                     </div>
                   </div>
                 )}
@@ -730,6 +863,99 @@ export default function Settings() {
                 </footer>
               </div>
             )}
+          </div>
+
+          <div className="card">
+            <header className="module-head">
+              <h3>دعوة محامٍ إلى تطبيق الجوال</h3>
+              <span className={`pill${inviteBase ? ' ok-pill' : ''}`}>
+                {inviteBase ? 'الاستضافة جاهزة' : 'الاستضافة غير محددة'}
+              </span>
+            </header>
+            <p className="muted small">
+              يعيّن مدير المكتب كلمة مرور المحامي ثم يشاركها معه مع رابط الاستضافة. يدخل المحامي من الرابط أو
+              يمسح الباركود من شاشة الاتصال — والباركود يُقرأ بكاميرا مباشرة دون تصوير.
+            </p>
+            <label>
+              رابط الاستضافة المُرسَل
+              <input
+                dir="ltr"
+                readOnly
+                value={inviteBase}
+                placeholder="شغّل النفق الآمن أو تحقق من اتصال الشبكة المحلية"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </label>
+            {inviteQr && (
+              <div className="remote-qr">
+                <img className="qr-image" src={inviteQr} alt="باركود ربط تطبيق المحامي بالاستضافة" />
+                <div className="muted small">
+                  اعرض هذا الباركود للمحامي ليمسحه من شاشة «ربط الهاتف» — قراءة مباشرة بالكاميرا دون تصوير. يبقى
+                  عليه إدخال اسم المستخدم وكلمة المرور اللذين سترسلهما له.
+                </div>
+              </div>
+            )}
+            {inviteStaff.length === 0 ? (
+              <p className="muted small">لا يوجد محامٍ أو متدرب نشط. أضفه من «الفريق والصلاحيات» أولًا.</p>
+            ) : (
+              <div className="form-grid">
+                <label>
+                  المحامي
+                  <select value={inviteId} onChange={(e) => setInviteId(e.target.value)}>
+                    <option value="">اختر…</option>
+                    {inviteStaff.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} — {u.username}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  كلمة المرور
+                  <input
+                    type="password"
+                    value={invitePassword}
+                    onChange={(e) => setInvitePassword(e.target.value)}
+                    autoComplete="new-password"
+                    minLength={8}
+                    placeholder="8 أحرف على الأقل"
+                  />
+                </label>
+                <div className="span-2 actions">
+                  <button type="button" className="btn ghost small" onClick={generateInvitePassword}>
+                    توليد كلمة مرور
+                  </button>
+                  <button
+                    type="button"
+                    className="btn primary small"
+                    onClick={shareInvite}
+                    disabled={inviteBusy || !inviteId || invitePassword.length < 8 || !inviteBase}
+                  >
+                    {inviteBusy ? 'جارٍ التجهيز…' : 'حفظ ومشاركة الدعوة'}
+                  </button>
+                </div>
+              </div>
+            )}
+            {inviteMsg && (
+              <div className={inviteMsg.startsWith('أُرسلت') || inviteMsg.startsWith('نُسخت') ? 'ok' : 'alert'}>
+                {inviteMsg}
+              </div>
+            )}
+            {inviteText && (
+              <label>
+                نص الدعوة (انسخه يدويًا)
+                <textarea
+                  readOnly
+                  rows={5}
+                  value={inviteText}
+                  dir="auto"
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+              </label>
+            )}
+            <p className="muted small">
+              لا تُخزَّن كلمة المرور كنص في النظام؛ تُحفظ كبصمة على الخادم فقط، وتُرسل مرة واحدة عند المشاركة.
+            </p>
           </div>
 
           <div className="card">

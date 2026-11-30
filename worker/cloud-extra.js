@@ -158,8 +158,14 @@ export async function handleCloudRoutes(ctx) {
   if (path === '/api/notifications' && method === 'GET') {
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 30, 1), 100);
     const [rows, unread] = await Promise.all([
-      env.DB.prepare('SELECT * FROM notifications ORDER BY at DESC LIMIT ?').bind(limit).all(),
-      env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE unread = 1').first(),
+      env.DB.prepare(
+        'SELECT * FROM notifications WHERE user_id IS NULL OR user_id = ? ORDER BY at DESC LIMIT ?'
+      )
+        .bind(user.id, limit)
+        .all(),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE unread = 1 AND (user_id IS NULL OR user_id = ?)')
+        .bind(user.id)
+        .first(),
     ]);
     return ok({ items: rows.results || [], unread: Number(unread?.n || 0) });
   }
@@ -179,13 +185,17 @@ export async function handleCloudRoutes(ctx) {
 
   if (path === '/api/notifications/read-all' && method === 'POST') {
     if (!sameOrigin(request)) return fail('طلب غير مسموح', 403);
-    await env.DB.prepare('UPDATE notifications SET unread = 0 WHERE unread = 1').run();
+    await env.DB.prepare('UPDATE notifications SET unread = 0 WHERE unread = 1 AND (user_id IS NULL OR user_id = ?)')
+      .bind(user.id)
+      .run();
     return ok({ ok: true });
   }
 
   if (seg[1] === 'notifications' && seg[2] && seg[3] === 'read' && method === 'POST') {
     if (!sameOrigin(request)) return fail('طلب غير مسموح', 403);
-    await env.DB.prepare('UPDATE notifications SET unread = 0 WHERE id = ?').bind(seg[2]).run();
+    await env.DB.prepare('UPDATE notifications SET unread = 0 WHERE id = ? AND (user_id IS NULL OR user_id = ?)')
+      .bind(seg[2], user.id)
+      .run();
     return ok({ ok: true });
   }
 

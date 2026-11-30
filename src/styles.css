@@ -698,6 +698,17 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; colo
 }
 .drafts-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
 .drafts-actions select { width: auto; min-width: 120px; }
+.approval-inbox { border-color: #d5ddeb; }
+.draft-delegation {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  margin: 4px 0 12px; padding: 8px 10px;
+  background: var(--surface-2, #f7f9fd); border: 1px solid var(--line); border-radius: 8px;
+}
+.delegation-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.draft-delegation select, .draft-delegation input { width: auto; }
+.draft-delegation .pill button {
+  background: none; border: 0; color: inherit; cursor: pointer; padding: 0 0 0 6px; font-size: 13px;
+}
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .logo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0; }
 .office-logo-preview {
@@ -721,3 +732,46 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; colo
 @media (max-width: 700px) {
   .ref-item { flex-direction: column; }
 }
+
+/* ---- ماسح باركود الاستضافة (بث كاميرا مباشر بلا تصوير) ---- */
+.scan-modal { width: min(460px, 100%); text-align: center; }
+.scan-stage {
+  position: relative; margin: 12px 0; border-radius: 14px; overflow: hidden;
+  background: #06110e; aspect-ratio: 4 / 3;
+}
+.scan-video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.scan-frame {
+  position: absolute; inset: 18% 14%; border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 16px; box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.scan-frame::after {
+  content: ''; position: absolute; left: 8%; right: 8%; top: 50%; height: 2px;
+  background: var(--gold); box-shadow: 0 0 12px var(--gold); border-radius: 2px;
+}
+
+/* ---- روابط المكتب: الموقع ومنصات التواصل ---- */
+.office-links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.office-links a {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--navy); background: #fff; text-decoration: none; font-size: 11.5px;
+}
+.office-links a:hover { border-color: var(--gold); color: var(--brand); }
+.office-link-icon {
+  width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center;
+  background: var(--gold-soft); color: #6a4f16; font-size: 10px; font-weight: 800; line-height: 1;
+}
+.office-links.compact .office-link-text { display: none; }
+.office-links.compact a { padding: 5px; }
+.sidebar .office-links { margin-bottom: 12px; }
+.sidebar .office-links a {
+  color: #cbd6ea; background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.sidebar .office-links .office-link-icon { background: rgba(181, 139, 63, 0.28); color: #f7e5a6; }
+.office-links-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.office-links-preview { margin-top: 12px; display: grid; gap: 6px; }
+.native-office { background: #f4f6fb; border-top: 1px solid var(--line); padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); }
+.native-office .office-links { justify-content: center; }
+.lh-contact a { color: inherit; text-decoration: underline; }

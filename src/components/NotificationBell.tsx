@@ -3,7 +3,8 @@ import { api } from '../lib/api';
 
 /**
  * جرس الإشعارات في الشريط العلوي — يعرض آخر إشعارات المكتب وعدد غير المقروء.
- * الإشعارات على مستوى المكتب (جدول notifications)، فقراءتها تُعلَّم للجميع.
+ * الإشعارات من جدول notifications المشترك: إشعارات شخصية لمستخدم واحد (user_id)
+ * وإشعارات عامة للمكتب (user_id فارغ)، وتعليم المقروء يخص المستخدم الحالي.
  */
 export default function NotificationBell() {
   const [open, setOpen] = useState(false);

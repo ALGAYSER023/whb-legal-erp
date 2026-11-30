@@ -14,7 +14,10 @@ CREATE TABLE IF NOT EXISTS users (
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   email TEXT,
-  permissions TEXT
+  permissions TEXT,
+  -- تفويض مؤقت لاعتماد المستندات (يُقرأ فقط ما لم ينتهِ وقته)
+  approval_delegate_id TEXT,
+  approval_delegate_until TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -424,7 +427,9 @@ CREATE TABLE IF NOT EXISTS notifications (
   text TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'نظام',
   at TEXT NOT NULL,
-  unread INTEGER NOT NULL DEFAULT 1
+  unread INTEGER NOT NULL DEFAULT 1,
+  -- مستلم محدَّد (إشعار شخصي)؛ NULL = إشعار عام لكل المكتب
+  user_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS password_resets (
@@ -571,11 +576,24 @@ CREATE TABLE IF NOT EXISTS case_drafts (
   kind TEXT NOT NULL DEFAULT 'مذكرة دفاع',
   title TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'مسودة',
   created_by TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  library_refs TEXT NOT NULL DEFAULT '[]'
+  library_refs TEXT NOT NULL DEFAULT '[]',
+  version INTEGER NOT NULL DEFAULT 1,
+  parent_id TEXT,
+  locked INTEGER NOT NULL DEFAULT 0,
+  approved_by_name TEXT,
+  approved_at TEXT,
+  -- النسخة المعتمدة الأصلية: PDF محفوظ + بصمة SHA-256 (لا يُعاد توليدها عند الطباعة)
+  approved_pdf_key TEXT,
+  approved_sha256 TEXT,
+  approved_pdf_size INTEGER,
+  -- طلب الاعتماد (يضعه من لا يملك الاعتماد)، وبيانات آخر إرجاع
+  approval_requested_at TEXT,
+  returned_reason TEXT,
+  returned_by_name TEXT,
+  returned_at TEXT
 );
 
 `;
@@ -609,6 +627,26 @@ export const ADDITIVE_COLUMNS = [
   ['archive_documents', 'case_file_order', 'INTEGER'],
   // المراجع المكتبية المستخدمة في العرائض والمذكرات (إضافة فقط)
   ['case_drafts', 'library_refs', "TEXT NOT NULL DEFAULT '[]'"],
+  // دورة الاعتماد: نسخة مرقّمة، سلف، قفل المتن، ومن اعتمد ومتى
+  ['case_drafts', 'version', 'INTEGER NOT NULL DEFAULT 1'],
+  ['case_drafts', 'parent_id', 'TEXT'],
+  ['case_drafts', 'locked', 'INTEGER NOT NULL DEFAULT 0'],
+  ['case_drafts', 'approved_by_name', 'TEXT'],
+  ['case_drafts', 'approved_at', 'TEXT'],
+  // ملف PDF الأصلي للنسخة المعتمدة وبصمته — إضافة فقط
+  ['case_drafts', 'approved_pdf_key', 'TEXT'],
+  ['case_drafts', 'approved_sha256', 'TEXT'],
+  ['case_drafts', 'approved_pdf_size', 'INTEGER'],
+  // صندوق «بانتظار اعتمادي»: وقت الطلب وبيانات الإرجاع بسبب
+  ['case_drafts', 'approval_requested_at', 'TEXT'],
+  ['case_drafts', 'returned_reason', 'TEXT'],
+  ['case_drafts', 'returned_by_name', 'TEXT'],
+  ['case_drafts', 'returned_at', 'TEXT'],
+  // تفويض مؤقت لمحامٍ آخر بتاريخ انتهاء
+  ['users', 'approval_delegate_id', 'TEXT'],
+  ['users', 'approval_delegate_until', 'TEXT'],
+  // إشعارات شخصية داخل المركز نفسه (NULL = إشعار عام)
+  ['notifications', 'user_id', 'TEXT'],
 ];
 
 export const ADDITIVE_INDEXES = [
@@ -631,5 +669,7 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_user ON hearing_reminders(user_id, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_case_drafts_case ON case_drafts(case_id)',
   'CREATE INDEX IF NOT EXISTS idx_case_drafts_updated ON case_drafts(updated_at)',
+  'CREATE INDEX IF NOT EXISTS idx_case_drafts_pending ON case_drafts(approval_requested_at, locked)',
   'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_hearing ON hearing_reminders(hearing_id, recipient, channel)',
+  'CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, at)',
 ];

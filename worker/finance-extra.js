@@ -7,7 +7,7 @@
  * الوكلاء الماليون أنفسهم يُدارون عبر CRUD العام بعد إضافة وحدة `agents`.
  */
 
-import { readOffice, sheetStyles, letterheadHeader, letterheadFooter } from './letterhead.js';
+import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, htmlResponse } from './letterhead.js';
 
 const ok = (data) => Response.json(data);
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -247,13 +247,7 @@ export async function handleFinanceRoutes(ctx) {
   <div class="actions"><button onclick="window.print()">طباعة السند</button></div>
 </body></html>`;
 
-    return new Response(html, {
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'X-Frame-Options': 'SAMEORIGIN',
-      },
-    });
+    return htmlResponse(html);
   }
 
   return null;
