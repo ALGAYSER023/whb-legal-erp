@@ -13,6 +13,7 @@
 
 import { computeFarz } from './farz.js';
 import { buildEstatePdf } from './pdf-estate.js';
+import { SIGNER_CAPACITIES, capacityGap, caseCapacityText, capacityBlockMessage } from '../shared/signer-capacity.js';
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { BRAND } from '../shared/brand.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
@@ -646,34 +647,6 @@ async function fileStoredProblem(env, key, required = true) {
 
 const canEditEst = (perms) => Boolean(perms?.canEdit);
 
-/* صفات الموقّع على الأكليشة، وما يستلزم منها سندًا مرفقًا */
-export const SIGNER_CAPACITIES = ['حاضر شخصيًا', 'وكيل', 'وصي', 'ولي', 'نائب قانوني'];
-const CAPACITY_NEEDS_BASIS = ['وكيل', 'وصي', 'ولي', 'نائب قانوني'];
-
-/**
- * فجوات الصفة في أكليشة: حاضر بلا صفة، أو وكيل/وصي بلا سند تمثيل.
- * تُحسب على الورثة ذوي الأنصبة الفعلية لا المحجوبين.
- */
-export function capacityGap(data) {
-  const heirs = data?.heirs || [];
-  const rows = (data?.inheritance?.rows || []).filter((r) => num(r.percent) > 0);
-  const heirOf = (row) =>
-    heirs.find((h) => h.id && h.id === row.heir_id) || heirs.find((h) => h.name === row.name) || null;
-  const missing = [];
-  const withoutBasis = [];
-  for (const row of rows) {
-    const heir = heirOf(row);
-    /* ورثة المناسخة الفرعيون ليس لهم سجل في جدول الورثة — لا يُطلب لهم سند هنا */
-    if (!heir) continue;
-    const capacity = String(heir.signer_capacity || '').trim();
-    if (!SIGNER_CAPACITIES.includes(capacity)) missing.push(row.name);
-    else if (CAPACITY_NEEDS_BASIS.includes(capacity) && !String(heir.capacity_basis || '').trim()) {
-      withoutBasis.push(row.name);
-    }
-  }
-  return { missing, withoutBasis };
-}
-
 /* ------------------------------------------------------------------ */
 /* قراءة المكتب — ترويسة ديناميكية                                      */
 /* ------------------------------------------------------------------ */
@@ -851,8 +824,7 @@ export async function loadEstCase(env, caseId, schoolOverride) {
   const archived = sessions.filter((s) => s.status === 'archived_locked');
   const byKind = Object.fromEntries(distributions.map((d) => [d.kind, { ...d, payload: parseJson(d.payload_json, {}) }]));
   const proofReady = Boolean(row.proof_file_key);
-
-  return {
+  const payload = {
     case: row,
     experts: experts.map((e) => ({ ...e, password_hash: undefined, field_token_hash: undefined })),
     heirs: heirRows,
@@ -884,6 +856,9 @@ export async function loadEstCase(env, caseId, schoolOverride) {
       minor_majority_age: MINOR_MAJORITY_AGE,
     },
   };
+  /* فجوة صفة الموقّع تُحسب في مكان واحد وتُرسل للواجهة بدل تكرار القواعد */
+  payload.capacity_gap = capacityGap(payload);
+  return payload;
 }
 
 async function auditEst(env, user, caseId, action, summary, entity = 'est_cases', entityId = null) {
@@ -1256,7 +1231,7 @@ function heirAllocationBlock(data, heir) {
   const debtsShare = heirDebts(data, heir);
   return `<div class="est-section heir-block">
     <h3>المتعين لـ${esc(heir.name)} — ${esc(heirSharesText(heir))} (${numText(heir.amount)} ريال)</h3>
-    ${capacityLine(data, heir.name) ? `<p class="small">${esc(capacityLine(data, heir.name))}</p>` : ''}
+    ${caseCapacityText(data, heir.name) ? `<p class="small">${esc(caseCapacityText(data, heir.name))}</p>` : ''}
     ${
       data.assets.length
         ? `<table class="kv"><thead><tr><th>البيان</th><th>المساحة</th><th>الثمن</th></tr></thead><tbody>
@@ -1282,7 +1257,7 @@ function heirFarzNarrative(data, heir) {
   });
   const debtsShare = heirDebts(data, heir);
   return `<div class="est-section heir-block">
-    ${capacityLine(data, heir.name) ? `<p class="small">${esc(capacityLine(data, heir.name))}</p>` : ''}
+    ${caseCapacityText(data, heir.name) ? `<p class="small">${esc(caseCapacityText(data, heir.name))}</p>` : ''}
     <p>فالذي تعيّن لـ(${esc(heir.name)}) من تركة مورثه، والنصيب الشرعي ${esc(heirSharesText(heir))} من أصل ${
       data.inheritance.totals.shares_total ? numText(data.inheritance.totals.shares_total) : '—'
     }، بما قيمته ${numText(heir.amount)} ريال، هو ما يلي: ${
@@ -1315,8 +1290,7 @@ function deliveryBody(data) {
         .map((r) => {
           const shares =
             r.share != null ? `${sharesTextOf(r.share)} (${numText(r.percent)}%)` : `${numText(r.percent)}%`;
-          const capacity = capacityLine(data, r.name) ||
-            (r.capacity ? `الصفة: ${r.capacity}${r.capacity_basis ? ` — سند التمثيل: ${r.capacity_basis}` : ''}` : '');
+          const capacity = caseCapacityText(data, r.name, { capacity: r.capacity, capacity_basis: r.capacity_basis });
           return `<tr><td>${esc(r.name)}${capacity ? `<div class="small muted">${esc(capacity)}</div>` : ''}</td><td>${esc(
             shares
           )}</td><td>${esc(r.allocation || data.assets.map((a) => a.title).join(' / '))}</td><td>${numText(r.area_sqm)}</td><td>${numText(r.amount)}</td><td>${esc(
@@ -1326,15 +1300,6 @@ function deliveryBody(data) {
         .join('')}
     </tbody></table>
     <div class="sig-grid"><div>أمين السر</div><div>ختم المكتب</div></div>`;
-}
-
-/** سطر صفة الموقّع وسند تمثيله كما يُطبع في الأكليشة */
-function capacityLine(data, heirName) {
-  const heir = (data.heirs || []).find((h) => h.name === heirName);
-  if (!heir?.signer_capacity) return '';
-  return `الصفة: ${heir.signer_capacity}${
-    heir.capacity_basis ? ` — سند التمثيل: ${heir.capacity_basis}` : ''
-  }`;
 }
 
 /** صفحات متتالية، كل واحدة بعد الأولى تبدأ صفحة طباعة جديدة */
@@ -2622,13 +2587,8 @@ export async function handleEstRoutes(ctx) {
       const existing = kind ? caseData.distributions[kind] : null;
       if (!kind || !existing) return fail('ولّد الأكليشة أولًا ثم ارفع النسخة الموقّعة', 409);
       /* القسمة الرضائية بلا سند تمثيل معرّضة للإبطال — لا تُقفل قبل استكمال الصفة */
-      const gap = capacityGap(caseData);
-      if (gap.missing.length) {
-        return fail(`لا يمكن قفل الأكليشة: حاضر بلا صفة موقّع — ${gap.missing.join('، ')}`, 409);
-      }
-      if (gap.withoutBasis.length) {
-        return fail(`سند التمثيل إلزامي لمن يحضر بوكالة أو وصاية — ${gap.withoutBasis.join('، ')}`, 409);
-      }
+      const blocked = capacityBlockMessage(caseData.capacity_gap);
+      if (blocked) return fail(blocked, 409);
       if (existing.locked && !isAdmin(user)) return fail('الأكليشة مقفلة — التعديل لمدير المكتب فقط', 423);
       const problem = await fileStoredProblem(env, body.file_key, true);
       if (problem) return fail(`نسخة الأكليشة الموقّعة إلزامية — ${problem}`, 400);

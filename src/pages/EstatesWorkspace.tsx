@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, fileUrl, fmtDate, fmtMoney, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Field } from '../components/FormField';
+import { SIGNER_CAPACITIES } from '../../shared/signer-capacity.js';
 
 /* ==================================================================== */
 /* ثوابت مشتركة                                                          */
@@ -50,8 +51,6 @@ const DOC_TYPES = ['بصيرة', 'صك', 'هوية', 'وكالة', 'تقرير �
 type Tab = 'file' | 'heirs' | 'assets' | 'sessions' | 'exhibits' | 'distributions' | 'liabilities' | 'team';
 type AnyRow = Record<string, any>;
 
-const SIGNER_CAPACITIES = ['حاضر شخصيًا', 'وكيل', 'وصي', 'ولي', 'نائب قانوني'];
-const CAPACITY_NEEDS_BASIS = ['وكيل', 'وصي', 'ولي', 'نائب قانوني'];
 const emptyHeir = (): AnyRow => ({
   name: '',
   gender: 'ذكر',
@@ -1427,21 +1426,12 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
   const heirsWithShare = (data.inheritance?.rows || []).filter((r: AnyRow) => r.percent > 0);
   const sharesTotal = data.inheritance?.totals?.shares_total;
 
-  /* نفس شرط الخادم قبل القفل: حاضر بلا صفة، أو وكيل/وصي بلا سند تمثيل */
-  const capacityGap = (() => {
-    const allHeirs: AnyRow[] = data.heirs || [];
-    const missing: string[] = [];
-    const withoutBasis: string[] = [];
-    for (const r of heirsWithShare) {
-      const heir = allHeirs.find((h) => h.id && h.id === r.heir_id) || allHeirs.find((h) => h.name === r.name);
-      if (!heir) continue; /* ورثة المناسخة الفرعيون ليس لهم سجل صفة */
-      if (!SIGNER_CAPACITIES.includes(heir.signer_capacity)) missing.push(r.name);
-      else if (CAPACITY_NEEDS_BASIS.includes(heir.signer_capacity) && !String(heir.capacity_basis || '').trim()) {
-        withoutBasis.push(r.name);
-      }
-    }
-    return { missing, withoutBasis, blocked: missing.length > 0 || withoutBasis.length > 0 };
-  })();
+  /* شرط القفل يُحسب في الخادم ويصل مع بيانات القضية، فلا تتكرر القواعد هنا */
+  const capacityGap = (data.capacity_gap || { missing: [], withoutBasis: [], blocked: false }) as {
+    missing: string[];
+    withoutBasis: string[];
+    blocked: boolean;
+  };
 
   const kinds: [string, string, boolean][] = [
     ['tarkeaz', 'تراكيز القسمة', true],

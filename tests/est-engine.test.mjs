@@ -425,6 +425,9 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   });
   assert.equal(withCapacity.status, 200);
   assert.equal(withCapacity.data.heirs.find((h) => h.relation === 'son').signer_capacity, 'وكيل');
+  /* ضابط الاكتمال يُرسل مع بيانات القضية لتعرضه الواجهة دون تكرار القواعد */
+  assert.equal(withCapacity.data.capacity_gap.blocked, false);
+  assert.deepEqual(withCapacity.data.capacity_gap.missing, []);
 
   const signTarkeaz = await call('POST', `/api/est/cases/${caseId}/distributions/sign`, {
     kind: 'tarkeaz',
@@ -472,6 +475,14 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   const farzPrint = await call('GET', `/api/est/cases/${caseId}/print/farz?heir=${encodeURIComponent('سعاد')}`);
   assert.equal(farzPrint.status, 200);
   assert.match(farzPrint.data, /فالذي تعيّن لـ\(سعاد\)/);
+  /* الصفة والسند في مطبوع الفروز */
+  assert.match(farzPrint.data, /الصفة: حاضر شخصيًا/);
+
+  /* استمارة التسليم تعرض الصفة والسند لكل وارث */
+  const deliveryPrint = await call('GET', `/api/est/cases/${caseId}/print/delivery`);
+  assert.equal(deliveryPrint.status, 200);
+  assert.match(deliveryPrint.data, /الصفة: حاضر شخصيًا/);
+  assert.match(deliveryPrint.data, /الصفة: وكيل — سند التمثيل: وكالة رقم 55\/2026/);
 
   const minutesPrint = await call('GET', `/api/est/cases/${caseId}/print/minutes?session=${sessionId}`);
   assert.match(minutesPrint.data, /EST-2026-001-MIN-1/);
