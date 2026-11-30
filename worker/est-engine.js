@@ -1926,6 +1926,10 @@ export async function handleEstRoutes(ctx) {
     const data = await loadEstCase(env, caseId);
     const distribution = data.distributions[kind];
     if (!distribution) return fail('ولّد الأكليشة أولًا ثم اطلب نسخة PDF مرتبطة بسجلها', 409);
+    /* الأكليشة الموقّعة لا يُعاد توليد ملفها إلا لمدير المكتب (وتبقى المقارنة ظاهرة في التحقق) */
+    if (distribution.locked && !isAdmin(user)) {
+      return fail('الأكليشة مقفلة — نسخة PDF المؤرشفة لا تُعاد توليدها إلا لمدير المكتب', 423);
+    }
     const heirName = kind === 'farz' ? new URL(request.url).searchParams.get('heir') || '' : '';
     const version = Number(distribution.pdf_version || 0) + 1;
     /* بصمة المحتوى = البيانات التي وُلّد منها الملف، لا بايتات الملف نفسه،

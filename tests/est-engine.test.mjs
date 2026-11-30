@@ -408,6 +408,15 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.equal(verifySigned.data.signed.pdf_sha256_at_signing, savedTwo);
   assert.equal(verifySigned.data.signed.unchanged_since_signing, true);
 
+  /* الموقّعة لا يُعاد توليد PDF لها إلا لمدير المكتب */
+  const pdfAfterSign = await callBytes('GET', `/api/est/cases/${caseId}/pdf/tarkeaz`);
+  assert.equal(pdfAfterSign.status, 423);
+  const pdfAfterSignAdmin = await callBytes('GET', `/api/est/cases/${caseId}/pdf/tarkeaz`, { user: ADMIN });
+  assert.equal(pdfAfterSignAdmin.status, 200);
+  assert.equal(pdfAfterSignAdmin.headers.get('x-document-version'), '3');
+  const verifyDrift = await call('GET', `/api/est/cases/${caseId}/prints/tarkeaz`);
+  assert.equal(verifyDrift.data.signed.unchanged_since_signing, false);
+
   const farz = await call('POST', `/api/est/cases/${caseId}/distributions/generate`, {
     kind: 'farz',
     court_reg_no: 'ق-55',
