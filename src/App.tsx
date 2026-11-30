@@ -13,6 +13,8 @@ import Login from './pages/Login';
 import FieldPortal from './pages/FieldPortal';
 import Dashboard from './pages/Dashboard';
 import ModulePage from './pages/ModulePage';
+import ArchiveWorkspace from './pages/ArchiveWorkspace';
+import GlobalSearchBar from './components/GlobalSearchBar';
 import CasesPage from './pages/CasesPage';
 import HearingsPage from './pages/HearingsPage';
 import FinancePage from './pages/FinancePage';
@@ -97,6 +99,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             ☰
           </button>
           <h1>{NAV.find((n) => n.path === location.pathname)?.label || 'نظام المكتب'}</h1>
+          <GlobalSearchBar />
           <NotificationBell />
           <span className="today">{new Date().toLocaleDateString('ar-LY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
         </header>
@@ -193,7 +196,7 @@ export default function App() {
         <Route path="/hearings" element={<HearingsPage />} />
         <Route path="/clients" element={<ModulePage moduleKey="clients" />} />
         <Route path="/clients/:id" element={<ClientPage />} />
-        <Route path="/archive" element={<ModulePage moduleKey="archive" />} />
+        <Route path="/archive" element={<ArchiveWorkspace />} />
         <Route path="/library" element={<ModulePage moduleKey="library" />} />
         <Route path="/finance" element={<FinancePage />} />
         <Route path="/arbitration" element={<ArbitrationWorkspace />} />

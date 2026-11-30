@@ -23,7 +23,8 @@
     "electron:dir": "npm run build && electron-builder --dir --win",
     "dist:win": "npm run build && electron-builder --win nsis",
     "test:arb": "node --test tests/arb-engine.test.mjs",
-    "test:est": "node --test tests/est-engine.test.mjs"
+    "test:est": "node --test tests/est-engine.test.mjs",
+    "test:arc": "node --test tests/arc-engine.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",
@@ -40,7 +41,9 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.18.7",
-    "unzipper": "^0.12.5"
+    "tesseract.js": "^5.1.1",
+    "unzipper": "^0.12.5",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
@@ -50,7 +53,6 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "png-to-ico": "^3.0.2",
-    "sharp": "^0.35.5",
     "typescript": "^5.6.2",
     "vite": "^6.4.6"
   },

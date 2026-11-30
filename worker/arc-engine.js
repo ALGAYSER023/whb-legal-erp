@@ -1,0 +1,1339 @@
+/**
+ * منظومة الأرشيف الذكي والبحث النصي الفائق والربط الآلي بالسوابق
+ * Smart Archiving & Legal Knowledge Base — يعمل محليًا بلا إنترنت.
+ *
+ * - ملفات مشفّرة ساكنًا AES-256-GCM عبر مخزن FILES نفسه، وبصمة SHA-256 لكل
+ *   مستند تُحسب من البايتات الفعلية وتُتحقق منها عند الطلب (كشف العبث).
+ * - قفل عدم قابلية التعديل: المستند المقفل لا يُحذف ولا تُعدّل بياناته إلا
+ *   لمدير المكتب الأصيل (role === 'admin')، وكل استثناء يُسجّل في الأحداث.
+ * - فهرس SQLite FTS5 على نص الصفحات بعد تجريد الجذور العربية، مع تطبيع
+ *   الحروف وتجاوز البحث الضبابي لأخطاء الـOCR.
+ * - المخرجات المطبوعة تأخذ اسم المكتب وشعاره وترويسته من إعدادات المكتب.
+ */
+import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
+
+const ok = (data, status = 200) => Response.json(data, { status });
+const fail = (message, status = 400) => Response.json({ error: message }, { status });
+const uid = () => crypto.randomUUID();
+const stamp = () => new Date().toISOString();
+const today = () => stamp().slice(0, 10);
+const text = (v, max = 500) => String(v ?? '').trim().slice(0, max);
+const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+const parseJson = (value, fallback) => {
+  if (!value) return fallback;
+  try {
+    return JSON.parse(value) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+export const ARCHIVE_KINDS = ['تاريخي', 'ساري', 'مرجع'];
+export const ARCHIVE_KIND_LABELS = {
+  تاريخي: 'أرشيف تاريخي قديم (1990–2025)',
+  ساري: 'قضية سارية قيد الإجراءات',
+  مرجع: 'سابقة ومرجع قانوني للمكتبة الذكية',
+};
+export const CASE_CATEGORIES = [
+  'قسمة وتركات',
+  'مدني',
+  'تجاري',
+  'عقارات وأراضٍ',
+  'أحوال شخصية',
+  'جزائي',
+  'تحكيم',
+];
+export const DOC_KINDS = [
+  'ملف القضية الكلي',
+  'عريضة دعوى',
+  'إجابة ودفع',
+  'محضر جلسة',
+  'تقرير خبير',
+  'بصيرة ملكية',
+  'حكم قضائي نهائي',
+  'فصل فرز وقسمة',
+  'مذكرة ورد',
+  'أخرى',
+];
+export const STAGES = ['ابتدائية', 'استئناف', 'عليا', 'لجنة تحكيم', 'قسمة فرز شرعي'];
+export const CASE_STATES = [
+  'منتهية بحكم قطعي ومنفذة بالكامل',
+  'منتهية بحكم قضائي غير منفذة',
+  'سارية قيد النظر والمرافعة',
+  'منتهية بتصالح واتفاق رضائي',
+];
+export const CLIENT_ROLES = ['مدعي', 'مدعى عليه', 'طالب قسمة', 'وريث', 'محكم له', 'مستأنف', 'مستأنف عليه'];
+
+/* ==================== تطبيع النص العربي وتجريد الجذور ==================== */
+const DIACRITICS = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u06DD]/g;
+const ARABIC_DIGITS = /[\u0660-\u0669\u06F0-\u06F9]/g;
+
+/** تطبيع للمقارنة: حروف موحّدة، بلا تشكيل ولا تطويل، أرقام لاتينية */
+export function normalizeArabic(input) {
+  let s = String(input ?? '');
+  s = s.replace(ARABIC_DIGITS, (d) => {
+    const code = d.charCodeAt(0);
+    return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+  });
+  s = s
+    .replace(DIACRITICS, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .toLowerCase();
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+const STOP_WORDS = new Set(
+  'من في على عن الي الى مع هذا هذه ذلك التي الذي الذين ما لا لم لن قد كان كانت يكون ان او و ثم كما بين عند بعد قبل كل بعض غير حيث هو هي هم نحن انت انا'.split(
+    ' '
+  )
+);
+
+/** تجريد جذري خفيف: أداة التعريف واللواصق واللواحق الشائعة (وهيب/وهب، قسمة/التقسيم/متقاسمين) */
+export function stemArabic(word) {
+  let w = normalizeArabic(word);
+  if (!w || w.length < 3) return w;
+  for (let pass = 0; pass < 2; pass += 1) {
+    let stripped = false;
+    for (const prefix of ['وال', 'بال', 'كال', 'فال', 'است', 'مت', 'لل', 'ال', 'و', 'ف', 'ل', 'ت', 'ن', 'م', 'ي']) {
+      if (w.length - prefix.length >= 3 && w.startsWith(prefix)) {
+        w = w.slice(prefix.length);
+        stripped = true;
+        break;
+      }
+    }
+    if (!stripped) break;
+  }
+  for (const suffix of ['هما', 'هم', 'ها', 'كم', 'كن', 'نا', 'ون', 'ين', 'ات', 'ان', 'يه', 'ه', 'ي']) {
+    if (w.length - suffix.length >= 3 && w.endsWith(suffix)) {
+      w = w.slice(0, -suffix.length);
+      break;
+    }
+  }
+  /* حروف العلة الداخلية: تقسيم/قاسم/وهيب ← قسم/قسم/وهب */
+  if (w.length >= 4) {
+    const skeleton = w.replace(/[اوي]/g, '');
+    if (skeleton.length >= 3) w = skeleton;
+  }
+  return w.replace(/ا+$/g, '');
+}
+
+export function tokensOf(input) {
+  return normalizeArabic(input)
+    .split(' ')
+    .filter((t) => t.length > 1 && !STOP_WORDS.has(t));
+}
+
+export function queryTokens(query) {
+  const seen = new Set();
+  const out = [];
+  for (const word of tokensOf(query)) {
+    const stem = stemArabic(word);
+    if (stem.length > 1 && !seen.has(stem)) {
+      seen.add(stem);
+      out.push({ word, stem });
+    }
+  }
+  return out;
+}
+
+/** تشابه دايس على الثنائيات — يتجاوز «وهيب/وهب» و«قسمه/تقسيم» */
+export function similarity(a, b) {
+  const s1 = normalizeArabic(a);
+  const s2 = normalizeArabic(b);
+  if (s1 === s2) return 1;
+  if (s1.length < 2 || s2.length < 2) return 0;
+  const grams = (s) => {
+    const set = new Map();
+    for (let i = 0; i < s.length - 1; i += 1) {
+      const g = s.slice(i, i + 2);
+      set.set(g, (set.get(g) || 0) + 1);
+    }
+    return set;
+  };
+  const g1 = grams(s1);
+  const g2 = grams(s2);
+  let overlap = 0;
+  for (const [g, count] of g1) overlap += Math.min(count, g2.get(g) || 0);
+  const dice = (2 * overlap) / (s1.length - 1 + s2.length - 1);
+
+  /* مسافة التحرير تتجاوز حرفًا زائدًا أو ناقصًا كما في «وهيب/وهب» */
+  const prev = Array.from({ length: s2.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= s1.length; i += 1) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= s2.length; j += 1) {
+      const saved = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (s1[i - 1] === s2[j - 1] ? 0 : 1));
+      diag = saved;
+    }
+  }
+  const edit = 1 - prev[s2.length] / Math.max(s1.length, s2.length);
+  return Math.max(dice, edit);
+}
+
+/** صفحة مقسّمة: يقبل \f أو مصفوفة صفحات أو نصًا واحدًا */
+export function splitPages(input) {
+  if (Array.isArray(input)) return input.map((p) => String(p ?? ''));
+  const raw = String(input ?? '');
+  if (raw.includes('\f')) return raw.split('\f');
+  return [raw];
+}
+
+/* ==================== المخطط ==================== */
+export async function ensureArcSchema(env) {
+  const statements = [
+    `CREATE TABLE IF NOT EXISTS arc_cases (
+      id TEXT PRIMARY KEY,
+      archive_no TEXT NOT NULL UNIQUE,
+      archive_kind TEXT NOT NULL,
+      court_case_no TEXT,
+      title TEXT NOT NULL,
+      subject TEXT,
+      category TEXT NOT NULL,
+      open_year INTEGER,
+      client_name TEXT NOT NULL,
+      client_role TEXT,
+      client_phone TEXT,
+      client_id_no TEXT,
+      opponents_json TEXT NOT NULL DEFAULT '[]',
+      lawyer_id TEXT,
+      lawyer_name TEXT,
+      court TEXT,
+      bench TEXT,
+      experts TEXT,
+      stage TEXT,
+      status TEXT,
+      judgment_date TEXT,
+      summary TEXT,
+      tags TEXT,
+      source_case_id TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      locked INTEGER NOT NULL DEFAULT 0,
+      locked_at TEXT,
+      locked_by TEXT,
+      search_text TEXT NOT NULL DEFAULT ''
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_arc_cases_kind ON arc_cases(archive_kind, open_year)`,
+    `CREATE INDEX IF NOT EXISTS idx_arc_cases_source ON arc_cases(source_case_id)`,
+    `CREATE TABLE IF NOT EXISTS arc_documents (
+      id TEXT PRIMARY KEY,
+      arc_id TEXT NOT NULL,
+      doc_kind TEXT NOT NULL,
+      title TEXT,
+      file_key TEXT NOT NULL,
+      file_name TEXT,
+      mime TEXT,
+      size INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL,
+      pages INTEGER NOT NULL DEFAULT 0,
+      ocr_text TEXT NOT NULL DEFAULT '',
+      ocr_status TEXT NOT NULL DEFAULT 'pending',
+      ocr_engine TEXT,
+      tags TEXT,
+      upload_source TEXT NOT NULL DEFAULT 'web',
+      immutable INTEGER NOT NULL DEFAULT 1,
+      uploaded_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_arc_docs_case ON arc_documents(arc_id, created_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_arc_docs_hash ON arc_documents(sha256)`,
+    `CREATE TABLE IF NOT EXISTS arc_pages (
+      id TEXT PRIMARY KEY,
+      arc_id TEXT NOT NULL,
+      doc_id TEXT NOT NULL,
+      page_no INTEGER NOT NULL,
+      body TEXT NOT NULL DEFAULT '',
+      norm TEXT NOT NULL DEFAULT '',
+      UNIQUE(doc_id, page_no)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_arc_pages_case ON arc_pages(arc_id, page_no)`,
+    `CREATE VIRTUAL TABLE IF NOT EXISTS arc_fts USING fts5(
+      norm,
+      page_id UNINDEXED,
+      doc_id UNINDEXED,
+      arc_id UNINDEXED,
+      page_no UNINDEXED,
+      tokenize='unicode61 remove_diacritics 2'
+    )`,
+    `CREATE TABLE IF NOT EXISTS arc_events (
+      id TEXT PRIMARY KEY,
+      arc_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      title TEXT,
+      ref_id TEXT,
+      happened_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_arc_events_case ON arc_events(arc_id, happened_at)`,
+    `CREATE TABLE IF NOT EXISTS arc_links (
+      id TEXT PRIMARY KEY,
+      arc_id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(arc_id, source, source_id)
+    )`,
+  ];
+  for (const sql of statements) {
+    try {
+      await env.DB.prepare(sql).run();
+    } catch {
+      /* نسخة SQLite قد لا تدعم FTS5 — يبقى البحث بـ LIKE */
+    }
+  }
+}
+
+/* ==================== أدوات مساعدة ==================== */
+const caseSearchText = (row) =>
+  normalizeArabic(
+    [
+      row.archive_no,
+      row.court_case_no,
+      row.title,
+      row.subject,
+      row.category,
+      row.client_name,
+      row.client_role,
+      (row.opponents || []).map((o) => `${o.name} ${o.role || ''}`).join(' '),
+      row.tags,
+      row.summary,
+      row.court,
+      row.bench,
+      row.lawyer_name,
+      row.experts,
+      row.status,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+
+async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function fileBytes(env, key) {
+  const obj = await env.FILES?.get?.(key);
+  if (!obj) return null;
+  return new Uint8Array(obj.arrayBuffer ? await obj.arrayBuffer() : await new Response(obj.body).arrayBuffer());
+}
+
+async function nextArchiveNo(env, kind, year) {
+  const prefix = kind === 'ساري' ? `CAS-${year}-` : kind === 'مرجع' ? `REF-${year}-` : `ARC-${year}-`;
+  const row = await env.DB.prepare(
+    `SELECT MAX(CAST(substr(archive_no, ${prefix.length + 1}) AS INTEGER)) AS n FROM arc_cases WHERE archive_no LIKE ?`
+  )
+    .bind(`${prefix}%`)
+    .first();
+  return `${prefix}${String(Number(row?.n || 0) + 1).padStart(3, '0')}`;
+}
+
+const canRead = (perms) => Boolean(perms?.modules?.includes('archive'));
+
+async function loadCase(env, id) {
+  const row = await env.DB.prepare('SELECT * FROM arc_cases WHERE id = ?').bind(id).first();
+  if (!row) return null;
+  const [docs, events] = await Promise.all([
+    env.DB.prepare('SELECT * FROM arc_documents WHERE arc_id = ? ORDER BY created_at ASC').bind(id).all(),
+    env.DB.prepare('SELECT * FROM arc_events WHERE arc_id = ? ORDER BY happened_at DESC').bind(id).all(),
+  ]);
+  return {
+    ...row,
+    opponents: parseJson(row.opponents_json, []),
+    documents: (docs.results || []).map((d) => ({ ...d, tags: d.tags ? String(d.tags).split('،').map((t) => t.trim()) : [] })),
+    events: events.results || [],
+  };
+}
+
+async function auditArc(env, user, arcId, action, refId = null) {
+  await env.DB.prepare(
+    `INSERT INTO arc_events (id, arc_id, kind, title, ref_id, happened_at, created_at) VALUES (?,?,?,?,?,?,?)`
+  )
+    .bind(uid(), arcId, 'audit', `${user.name || user.username || 'مستخدم'}: ${action}`, refId, stamp(), stamp())
+    .run()
+    .catch(() => {});
+}
+
+async function indexDocument(env, arcId, docId, body, pageCountHint = 0) {
+  const pages = splitPages(body);
+  const count = Math.max(pages.length, pageCountHint || 0, 0);
+  await env.DB.prepare('DELETE FROM arc_pages WHERE doc_id = ?').bind(docId).run();
+  await env.DB.prepare('DELETE FROM arc_fts WHERE doc_id = ?').bind(docId).run().catch(() => {});
+  for (let i = 0; i < pages.length; i += 1) {
+    const raw = String(pages[i] || '').trim();
+    if (!raw) continue;
+    const norm = tokensOf(raw).map(stemArabic).join(' ');
+    const pageId = uid();
+    await env.DB.prepare('INSERT INTO arc_pages (id, arc_id, doc_id, page_no, body, norm) VALUES (?,?,?,?,?,?)')
+      .bind(pageId, arcId, docId, i + 1, raw, norm)
+      .run();
+    await env.DB.prepare(
+      `INSERT INTO arc_fts (rowid, norm, page_id, doc_id, arc_id, page_no)
+       SELECT rowid, ?, ?, ?, ?, ? FROM arc_pages WHERE id = ?`
+    )
+      .bind(norm, pageId, docId, arcId, i + 1, pageId)
+      .run()
+      .catch(() => {});
+  }
+  return Math.max(pages.filter((p) => String(p).trim()).length, count);
+}
+
+function markSnippet(raw, tokens) {
+  const source = String(raw || '');
+  let best = -1;
+  let bestToken = '';
+  for (const t of tokens) {
+    const idx = normalizeArabic(source).indexOf(normalizeArabic(t.stem));
+    if (idx >= 0 && (best < 0 || idx < best)) {
+      best = idx;
+      bestToken = t.stem;
+    }
+  }
+  if (best < 0) return esc(source.slice(0, 220)) + (source.length > 220 ? '…' : '');
+  const start = Math.max(0, best - 90);
+  const slice = source.slice(start, start + 260);
+  const words = slice.split(/\s+/);
+  const marked = words
+    .map((w) => {
+      const nw = normalizeArabic(w);
+      const hit = tokens.some((t) => {
+        if (nw.includes(normalizeArabic(t.stem))) return true;
+        const bare = nw.replace(/^و/, '');
+        return similarity(bare, t.stem) >= 0.62;
+      });
+      return hit ? `<mark>${esc(w)}</mark>` : esc(w);
+    })
+    .join(' ');
+  return `${start > 0 ? '…' : ''}${marked}${start + 260 < source.length ? '…' : ''}`;
+}
+
+/* ==================== البحث الفائق ==================== */
+/**
+ * بحث موحّد داخل: أسماء الأطراف، أرقام القضايا والأرشيف، الوسوم، وملخص الحكم
+ * ونص الصفحات المستخرج. يُرجع رقم الصفحة ومقتطفًا مُميّزًا، ويقيس الزمن فعليًا.
+ */
+export async function searchArchive(env, rawQuery, { limit = 20, category = '', kind = '' } = {}) {
+  const started = Date.now();
+  const tokens = queryTokens(rawQuery);
+  const empty = { query: rawQuery, tokens: tokens.map((t) => t.stem), total: 0, ms: Date.now() - started, results: [] };
+  if (!tokens.length) return empty;
+
+  const hits = new Map(); // doc_id|page_no -> hit
+  const ftsQuery = tokens.map((t) => `"${t.stem.replace(/"/g, '')}"*`).join(' OR ');
+  try {
+    const rows = await env.DB.prepare(
+      `SELECT page_id, doc_id, arc_id, page_no, bm25(arc_fts) AS rank
+         FROM arc_fts WHERE arc_fts MATCH ? ORDER BY rank LIMIT ?`
+    )
+      .bind(ftsQuery, Math.max(limit * 6, 40))
+      .all();
+    for (const row of rows.results || []) {
+      hits.set(`${row.doc_id}|${row.page_no}`, { ...row, score: -Number(row.rank || 0) });
+    }
+  } catch {
+    /* بلا FTS5 نكمل بالبحث المرن أدناه */
+  }
+
+  /* بحث ضبابي/جزئي داخل الصفحات (يتجاوز أخطاء OCR) */
+  if (hits.size < limit) {
+    for (const t of tokens.slice(0, 3)) {
+      const prefix = t.stem.slice(0, 2);
+      if (prefix.length < 2) continue;
+      let rows = { results: [] };
+      try {
+        rows = await env.DB.prepare(
+          `SELECT id AS page_id, doc_id, arc_id, page_no, norm FROM arc_pages
+            WHERE norm LIKE ? ORDER BY page_no ASC LIMIT 300`
+        )
+          .bind(`%${prefix}%`)
+          .all();
+      } catch {
+        rows = { results: [] };
+      }
+      for (const row of rows.results || []) {
+        const words = String(row.norm || '').split(' ');
+        const score = words.some((w) => similarity(w, t.stem) >= 0.62)
+          ? 0.5
+          : words.some((w) => w.startsWith(t.stem))
+            ? 0.8
+            : 0;
+        if (score) hits.set(`${row.doc_id}|${row.page_no}`, { ...row, score });
+      }
+    }
+  }
+
+  /* مطابقة بيانات القضية نفسها (الاسم/الرقم/الوسم/الملخص) */
+  const caseHits = new Map();
+  const like = `%${normalizeArabic(rawQuery)}%`;
+  try {
+    const rows = await env.DB.prepare(
+      `SELECT * FROM arc_cases WHERE search_text LIKE ? ${category ? 'AND category = ?' : ''} ${
+        kind ? 'AND archive_kind = ?' : ''
+      } ORDER BY updated_at DESC LIMIT 25`
+    )
+      .bind(like, ...[category, kind].filter(Boolean))
+      .all();
+    for (const row of rows.results || []) caseHits.set(row.id, row);
+  } catch {
+    /* تجاهل */
+  }
+
+  const docIds = [...new Set([...hits.values()].map((h) => h.doc_id))].slice(0, 60);
+  const docs = new Map();
+  if (docIds.length) {
+    try {
+      const rows = await env.DB.prepare(
+        `SELECT * FROM arc_documents WHERE id IN (${docIds.map(() => '?').join(',')})`
+      )
+        .bind(...docIds)
+        .all();
+      for (const d of rows.results || []) docs.set(d.id, d);
+    } catch {
+      /* تجاهل */
+    }
+  }
+  const arcIds = [...new Set([...[...hits.values()].map((h) => h.arc_id), ...caseHits.keys()])].slice(0, 60);
+  const cases = new Map();
+  if (arcIds.length) {
+    try {
+      const rows = await env.DB.prepare(`SELECT * FROM arc_cases WHERE id IN (${arcIds.map(() => '?').join(',')})`)
+        .bind(...arcIds)
+        .all();
+      for (const c of rows.results || []) cases.set(c.id, c);
+    } catch {
+      /* تجاهل */
+    }
+  }
+
+  /* الصفحات النصية لبناء المقتطفات */
+  const pageRows = new Map();
+  const limited = [...hits.values()].slice(0, 40);
+  for (const hit of limited) {
+    try {
+      const page = await env.DB.prepare('SELECT id, body, norm FROM arc_pages WHERE id = ?').bind(hit.page_id).first();
+      if (page) pageRows.set(hit.page_id, page);
+    } catch {
+      /* تجاهل */
+    }
+  }
+
+  const results = [];
+  for (const hit of limited) {
+    const doc = docs.get(hit.doc_id);
+    const arc = cases.get(hit.arc_id);
+    if (!doc || !arc) continue;
+    if (category && arc.category !== category) continue;
+    if (kind && arc.archive_kind !== kind) continue;
+    const page = pageRows.get(hit.page_id);
+    const tokensForSnippet = tokens;
+    results.push({
+      arc_id: arc.id,
+      archive_no: arc.archive_no,
+      title: arc.title,
+      category: arc.category,
+      archive_kind: arc.archive_kind,
+      open_year: arc.open_year,
+      client_name: arc.client_name,
+      opponents: parseJson(arc.opponents_json, []),
+      doc_id: doc.id,
+      doc_kind: doc.doc_kind,
+      doc_title: doc.title || doc.file_name,
+      page_no: Number(hit.page_no) || 1,
+      match_field: 'نص الصفحة',
+      snippet: markSnippet(page?.body || doc.ocr_text, tokensForSnippet),
+      score: Number(hit.score || 0),
+    });
+  }
+  for (const arc of caseHits.values()) {
+    if (results.some((r) => r.arc_id === arc.id)) continue;
+    results.push({
+      arc_id: arc.id,
+      archive_no: arc.archive_no,
+      title: arc.title,
+      category: arc.category,
+      archive_kind: arc.archive_kind,
+      open_year: arc.open_year,
+      client_name: arc.client_name,
+      opponents: parseJson(arc.opponents_json, []),
+      doc_id: '',
+      doc_kind: '',
+      doc_title: 'بيانات القضية',
+      page_no: 0,
+      match_field: 'بيانات الأرشيف',
+      snippet: markSnippet(arc.summary || arc.subject || arc.title, tokens),
+      score: 1.5,
+    });
+  }
+  results.sort((a, b) => b.score - a.score);
+
+  return {
+    query: rawQuery,
+    tokens: tokens.map((t) => t.stem),
+    total: results.length,
+    ms: Date.now() - started,
+    results: results.slice(0, limit),
+  };
+}
+
+/* ==================== الاقتراح الذكي للسوابق ==================== */
+export async function similarArchive(env, { query = '', arcId = '', limit = 6 } = {}) {
+  let seed = query;
+  let category = '';
+  let exclude = arcId;
+  if (arcId) {
+    const row = await env.DB.prepare('SELECT * FROM arc_cases WHERE id = ?').bind(arcId).first();
+    if (row) {
+      seed = [row.title, row.subject, row.summary, row.tags, row.category].filter(Boolean).join(' ');
+      category = row.category;
+    }
+  }
+  if (!tokensOf(seed).length) return { items: [], ms: 0, seed };
+  const found = await searchArchive(env, seed, { limit: limit * 5 });
+  const seen = new Set([exclude]);
+  const items = [];
+  for (const r of found.results) {
+    if (!r.arc_id || seen.has(r.arc_id)) continue;
+    seen.add(r.arc_id);
+    if (category) {
+      const row = await env.DB.prepare('SELECT category FROM arc_cases WHERE id = ?').bind(r.arc_id).first();
+      if (row && row.category !== category) continue;
+    }
+    const arc = await env.DB.prepare('SELECT * FROM arc_cases WHERE id = ?').bind(r.arc_id).first();
+    items.push({
+      ...r,
+      year: arc?.open_year || null,
+      status: arc?.status || '',
+      court: arc?.court || '',
+      citation: [arc?.archive_no, arc?.court, arc?.open_year].filter(Boolean).join(' — '),
+      insert_text:
+        (arc?.summary || '').trim() ||
+        `نقتبس من الأرشيف رقم ${arc?.archive_no} (${arc?.title}) ما قرّره ${arc?.court || 'القضاء'} بتاريخ ${
+          arc?.judgment_date || '...'
+        }: ${String(r.snippet || '').replace(/<\/?mark>/g, '')}`,
+    });
+    if (items.length >= limit) break;
+  }
+  return { items, ms: found.ms, seed };
+}
+
+/* ==================== الترويسة والغلاف والطباعة ==================== */
+const PRINT_CSS = `
+  * { box-sizing: border-box; }
+  body { margin:0; padding:18px; font-family:"Amiri","Segoe UI",Tahoma,sans-serif; background:#f4f1ea; color:#14232b; }
+  .sheet { background:#fff; width:210mm; min-height:290mm; margin:0 auto 16px; padding:16mm; position:relative; box-shadow:0 6px 24px rgba(0,0,0,.08); }
+  .lh { display:flex; align-items:center; gap:14px; justify-content:space-between; }
+  .lh-logo { height:64px; width:auto; }
+  .lh-name { margin:0; font-size:21px; color:#0f3b33; }
+  .lh-sub { font-size:12px; color:#6b7a72; }
+  .lh-contact { font-size:11px; color:#33413a; text-align:left; direction:ltr; }
+  .gold-rule { height:3px; background:linear-gradient(90deg,#c1a24e,#0f3b33); margin:10px 0 16px; }
+  .doc-foot { position:absolute; bottom:10mm; right:16mm; left:16mm; font-size:10px; color:#7a847e; border-top:1px solid #e2ded2; padding-top:6px; text-align:center; }
+  h1 { font-size:20px; margin:6px 0 14px; }
+  h2 { font-size:15px; margin:16px 0 6px; color:#0f3b33; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { border:1px solid #d8d2c2; padding:6px 8px; text-align:right; vertical-align:top; }
+  th { background:#f6f2e6; }
+  .muted { color:#7a847e; }
+  .small { font-size:11px; }
+  .cover-no { font-size:30px; letter-spacing:1px; color:#0f3b33; font-weight:700; direction:ltr; text-align:center; }
+  .qr { display:flex; justify-content:center; margin:10px 0; }
+  .qr svg { width:150px; height:150px; }
+  .barcode { font-family:monospace; letter-spacing:4px; text-align:center; font-size:18px; }
+  .actions { text-align:center; margin:10px auto 18px; }
+  .actions button { padding:8px 18px; border-radius:8px; border:1px solid #0f3b33; background:#0f3b33; color:#fff; cursor:pointer; }
+  .wm::before { content:attr(data-wm); position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    transform:rotate(-32deg); font-size:38px; color:rgba(15,59,51,.10); font-weight:700; pointer-events:none; z-index:5; white-space:nowrap; }
+  .doc-frame { width:100%; height:240mm; border:1px solid #e2ded2; }
+  .page-img { width:100%; display:block; border:1px solid #e2ded2; margin-bottom:10px; }
+  @media print { body { background:#fff; padding:0; } .sheet { box-shadow:none; margin:0; width:auto; min-height:auto; } .actions { display:none; } @page { size:A4; margin:12mm; } }
+`;
+
+async function qrSvg(value) {
+  try {
+    const { default: QRCode } = await import('qrcode');
+    return await QRCode.toString(value, { type: 'svg', margin: 1, width: 150, errorCorrectionLevel: 'M' });
+  } catch {
+    return '';
+  }
+}
+
+const pageShell = (office, title, body) => `<!doctype html><html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title><style>${PRINT_CSS}${sheetStyles()}</style></head>
+<body>${body}${letterheadFooter(office)}</body></html>`;
+
+async function printCover(env, arc) {
+  const office = await readOffice(env);
+  const qr = await qrSvg(`${arc.archive_no}|${arc.title}`);
+  const parties = (arc.opponents || []).map((o) => `${esc(o.name)}${o.role ? ` (${esc(o.role)})` : ''}`).join('، ') || '—';
+  const docs = arc.documents
+    .map(
+      (d, i) =>
+        `<tr><td>${i + 1}</td><td>${esc(d.doc_kind)}</td><td>${esc(d.title || d.file_name || '')}</td><td class="small">${esc(
+          String(d.sha256 || '').slice(0, 16)
+        )}…</td></tr>`
+    )
+    .join('');
+  const body = `<div class="actions"><button onclick="window.print()">طباعة الغلاف</button></div>
+  <div class="sheet">
+    ${letterheadHeader(office)}
+    <h1>غلاف ملف أرشيف — ${esc(ARCHIVE_KIND_LABELS[arc.archive_kind] || arc.archive_kind)}</h1>
+    <div class="qr">${qr || '<div class="barcode">' + esc(arc.archive_no) + '</div>'}</div>
+    <div class="cover-no">${esc(arc.archive_no)}</div>
+    <p class="muted small" style="text-align:center">${esc(arc.sha_label || 'امسح الرمز للوصول إلى الملف داخل المنظومة')}</p>
+    <table>
+      <tr><th>عنوان القضية</th><td>${esc(arc.title)}</td></tr>
+      <tr><th>رقم القضية بالمحكمة</th><td>${esc(arc.court_case_no || '—')}</td></tr>
+      <tr><th>التصنيف</th><td>${esc(arc.category)}</td></tr>
+      <tr><th>الموكل</th><td>${esc(arc.client_name)}${arc.client_role ? ` (${esc(arc.client_role)})` : ''}</td></tr>
+      <tr><th>الخصم والأطراف</th><td>${parties}</td></tr>
+      <tr><th>المحكمة / الجهة</th><td>${esc(arc.court || '—')}${arc.stage ? ` — ${esc(arc.stage)}` : ''}</td></tr>
+      <tr><th>الحالة</th><td>${esc(arc.status || '—')}</td></tr>
+      <tr><th>سنة الفتح</th><td>${esc(arc.open_year || '—')}</td></tr>
+      <tr><th>الوسوم</th><td>${esc(arc.tags || '—')}</td></tr>
+    </table>
+    <h2>محتويات الملف (${arc.documents.length} مستند)</h2>
+    <table><thead><tr><th>#</th><th>النوع</th><th>العنوان</th><th>البصمة</th></tr></thead><tbody>${
+      docs || '<tr><td colspan="4">لا مستندات</td></tr>'
+    }</tbody></table>
+    <p class="small muted" style="margin-top:18px">حُرّر هذا الغلاف بتاريخ ${esc(today())} — ويُلصق على الملف الورقي ويُربط بمسح رمزه.</p>
+  </div>`;
+  return pageShell(office, `غلاف ${arc.archive_no}`, body);
+}
+
+async function printDocument(env, arc, doc, pagesParam) {
+  const office = await readOffice(env);
+  const watermark = `صورة طبق الأصل — أرشيف ${office.name}`;
+  const isImage = String(doc.mime || '').startsWith('image/');
+  const fileUrl = `/api/files/${String(doc.file_key).split('/').map(encodeURIComponent).join('/')}`;
+  const range = String(pagesParam || '').trim();
+  const viewer = isImage
+    ? `<img class="page-img" src="${fileUrl}" alt="صفحة">`
+    : `<iframe class="doc-frame" src="${fileUrl}#page=${esc(range || '1')}&toolbar=0" title="مستند"></iframe>`;
+  const body = `<div class="actions"><button onclick="window.print()">طباعة بعلامة مائية</button></div>
+  <div class="sheet wm" data-wm="${esc(watermark)}">
+    ${letterheadHeader(office)}
+    <h1>${esc(doc.title || doc.file_name || doc.doc_kind)}</h1>
+    <p class="small muted">${esc(arc.archive_no)} · ${esc(arc.title)} · ${esc(doc.doc_kind)}${
+      range ? ` · الصفحات: ${esc(range)}` : ''
+    } · بصمة SHA-256: <span dir="ltr">${esc(String(doc.sha256).slice(0, 24))}…</span></p>
+    ${viewer}
+    <p class="small muted">طُبعت من أرشيف ${esc(office.name)} بتاريخ ${esc(today())} — نسخة مقيّدة لا تُعتمد إلا بمطابقة البصمة في السجل.</p>
+  </div>`;
+  return pageShell(office, `طباعة ${arc.archive_no}`, body);
+}
+
+/**
+ * ينشئ مجلد أرشيف للقضية (مرة واحدة) ويربط مستنداتها ومحاضر جلساتها.
+ * يُستدعى تلقائيًا عند إنشاء القضية/تحديثها وعند الرفع الميداني.
+ */
+export async function syncCaseToArchive(env, user, caseId) {
+  const row = await env.DB.prepare(
+      `SELECT c.*, cl.name AS client_name FROM cases c LEFT JOIN clients cl ON cl.id = c.client_id WHERE c.id = ?`
+    )
+      .bind(caseId)
+      .first();
+    if (!row) return { error: 'القضية غير موجودة', status: 404 };
+    const year = Number(String(row.opened_at || row.created_at || '').slice(0, 4)) || new Date().getFullYear();
+    if (row.assigned_lawyer_id && user.role !== 'admin' && row.assigned_lawyer_id !== user.id) {
+      return { error: 'القضية غير مسندة إليك', status: 403 };
+    }
+    let arc = await env.DB.prepare('SELECT * FROM arc_cases WHERE source_case_id = ?').bind(caseId).first();
+    if (!arc) {
+      const id = uid();
+      const archiveNo = await nextArchiveNo(env, 'ساري', year);
+      const fields = {
+        title: row.subject || row.case_number || 'قضية',
+        subject: row.subject || '',
+        category: EST_CATEGORY[row.case_type] || 'مدني',
+        client_name: row.client_name || 'موكل',
+        opponents: row.opponent_name ? [{ name: row.opponent_name, role: 'مدعى عليه' }] : [{ name: 'غير محدد', role: '' }],
+        tags: row.case_type || '',
+        court: row.court || '',
+        open_year: year,
+        summary: '',
+        status: '',
+        archive_no: archiveNo,
+      };
+      await env.DB.prepare(
+        `INSERT INTO arc_cases (id, archive_no, archive_kind, court_case_no, title, subject, category, open_year,
+          client_name, client_role, opponents_json, lawyer_id, lawyer_name, court, status, summary, tags, source_case_id,
+          created_by, created_at, updated_at, locked, search_text)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`
+      )
+        .bind(
+          id,
+          archiveNo,
+          'ساري',
+          row.case_number || '',
+          fields.title,
+          fields.subject,
+          fields.category,
+          year,
+          fields.client_name,
+          'مدعي',
+          JSON.stringify(fields.opponents),
+          row.assigned_lawyer_id || '',
+          '',
+          fields.court,
+          '',
+          '',
+          fields.tags,
+          caseId,
+          user.id,
+          stamp(),
+          stamp(),
+          caseSearchText(fields)
+        )
+        .run();
+      arc = { id, archive_no: archiveNo };
+      await auditArc(env, user, id, 'فتح مجلد أرشيف تلقائي للقضية');
+    }
+
+    /* ربط مستندات القضية والجلسات بالمجلد دون تكرار (بالبصمة) */
+    const linked = [];
+    const docs = await env.DB.prepare(
+      `SELECT id, title, file_key, file_name, mime, size, file_hash, created_at FROM case_documents WHERE case_id = ?`
+    )
+      .bind(caseId)
+      .all();
+    for (const d of docs.results || []) {
+      if (!d.file_key) continue;
+      const exists = await env.DB.prepare('SELECT id FROM arc_documents WHERE arc_id = ? AND file_key = ?')
+        .bind(arc.id, d.file_key)
+        .first();
+      if (exists) continue;
+      const created = await addDocument(env, user, arc.id, {
+        file_key: d.file_key,
+        doc_kind: d.title || 'مستند قضية',
+        title: d.title,
+        file_name: d.file_name,
+        mime: d.mime,
+        size: d.size,
+        pages: 1,
+        ocr_text: '',
+        ocr_status: 'pending',
+        tags: '',
+        upload_source: 'sync',
+      });
+      if (created) linked.push(created.id);
+    }
+    const hearings = await env.DB.prepare(
+      `SELECT id, date, minutes_key, minutes_name, minutes_mime, minutes_uploaded_at FROM hearings WHERE case_id = ? AND minutes_key IS NOT NULL`
+    )
+      .bind(caseId)
+      .all();
+    for (const h of hearings.results || []) {
+      const exists = await env.DB.prepare('SELECT id FROM arc_documents WHERE arc_id = ? AND file_key = ?')
+        .bind(arc.id, h.minutes_key)
+        .first();
+      if (exists) continue;
+      const created = await addDocument(env, user, arc.id, {
+        file_key: h.minutes_key,
+        doc_kind: 'محضر جلسة',
+        title: `محضر الجلسة ${h.date || ''}`.trim(),
+        file_name: h.minutes_name,
+        mime: h.minutes_mime,
+        pages: 1,
+        ocr_text: '',
+        ocr_status: 'pending',
+        tags: '',
+        upload_source: 'sync',
+      });
+      if (created) linked.push(created.id);
+    }
+  return { arc_id: arc.id, archive_no: arc.archive_no, linked: linked.length, case: await loadCase(env, arc.id) };
+}
+
+/** نسخة صامتة للمزامنة التلقائية — لا تُفشل حفظ القضية */
+export async function ensureArcFolder(env, user, caseId) {
+  try {
+    return await syncCaseToArchive(env, user, caseId);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * معالجة أولية للمسح الضوئي قبل القراءة الضوئية:
+ * تدرّج رمادي، تحسين تباين، تقويم ميلان تقريبي باختيار الزاوية الأعلى تباينًا
+ * في صفوف الصورة، ثم ثنائية وتنقية شوائب خفيفة. تعمل محليًا عبر sharp،
+ * وتعود بالبايتات الأصلية إن لم يكن متاحًا.
+ */
+async function preprocessScan(bytes) {
+  if (process.env.WHB_OCR_PREPROCESS === '0') return bytes;
+  try {
+    const { default: sharp } = await import('sharp');
+    const base = sharp(Buffer.from(bytes)).rotate().grayscale().normalize();
+    const probe = await base
+      .clone()
+      .resize({ width: 700, withoutEnlargement: true })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    let bestAngle = 0;
+    let bestScore = -1;
+    for (const angle of [-4, -3, -2, -1, 0, 1, 2, 3, 4]) {
+      const turned = await sharp(probe.data, { raw: probe.info })
+        .rotate(angle, { background: '#fff' })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const { width, height } = turned.info;
+      const rows = new Float64Array(height);
+      for (let y = 0; y < height; y += 1) {
+        let sum = 0;
+        for (let x = 0; x < width; x += 1) sum += 255 - turned.data[y * width + x];
+        rows[y] = sum;
+      }
+      let mean = 0;
+      for (const v of rows) mean += v;
+      mean /= height;
+      let variance = 0;
+      for (const v of rows) variance += (v - mean) ** 2;
+      variance /= height;
+      if (variance > bestScore) {
+        bestScore = variance;
+        bestAngle = angle;
+      }
+    }
+    return await base
+      .clone()
+      .rotate(bestAngle, { background: '#fff' })
+      .median(1)
+      .sharpen()
+      .threshold(170)
+      .png()
+      .toBuffer();
+  } catch {
+    return bytes;
+  }
+}
+
+/* ==================== المسارات ==================== */
+export async function handleArcRoutes(ctx) {
+  const { request, env, method, seg, user, perms, sameOrigin } = ctx;
+  if (seg[1] !== 'arc') return null;
+  if (!canRead(perms)) return fail('لا تملك صلاحية الوصول إلى الأرشيف الذكي', 403);
+  if (method !== 'GET' && !sameOrigin(request)) return fail('طلب غير مسموح', 403);
+  const url = new URL(request.url);
+
+  /* ---- لوحة ملخصة ---- */
+  if (seg[2] === 'summary' && method === 'GET') {
+    const [cases, docs, pages, recent] = await Promise.all([
+      env.DB.prepare('SELECT COUNT(*) AS n FROM arc_cases').first(),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM arc_documents').first(),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM arc_pages').first(),
+      env.DB.prepare('SELECT * FROM arc_cases ORDER BY updated_at DESC LIMIT 6').all(),
+    ]);
+    return ok({
+      cases: Number(cases?.n || 0),
+      documents: Number(docs?.n || 0),
+      pages: Number(pages?.n || 0),
+      recent: recent.results || [],
+    });
+  }
+
+  if (seg[2] === 'search' && method === 'GET') {
+    return ok(
+      await searchArchive(env, url.searchParams.get('q') || '', {
+        category: url.searchParams.get('category') || '',
+        kind: url.searchParams.get('kind') || '',
+        limit: Math.min(50, Math.max(1, num(url.searchParams.get('limit'), 20))),
+      })
+    );
+  }
+
+  if (seg[2] === 'similar' && method === 'GET') {
+    return ok(
+      await similarArchive(env, {
+        query: url.searchParams.get('q') || '',
+        arcId: url.searchParams.get('arc') || '',
+        limit: Math.min(12, Math.max(1, num(url.searchParams.get('limit'), 6))),
+      })
+    );
+  }
+
+  /* ---- القائمة ---- */
+  if (seg[2] === 'cases' && !seg[3] && method === 'GET') {
+    const q = text(url.searchParams.get('q'), 200);
+    const kind = ARCHIVE_KINDS.includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : '';
+    const category = CASE_CATEGORIES.includes(url.searchParams.get('category')) ? url.searchParams.get('category') : '';
+    const clauses = [];
+    const params = [];
+    if (kind) {
+      clauses.push('archive_kind = ?');
+      params.push(kind);
+    }
+    if (category) {
+      clauses.push('category = ?');
+      params.push(category);
+    }
+    if (q) {
+      clauses.push('(search_text LIKE ? OR archive_no LIKE ?)');
+      params.push(`%${normalizeArabic(q)}%`, `%${q}%`);
+    }
+    const rows = await env.DB.prepare(
+      `SELECT * FROM arc_cases ${clauses.length ? 'WHERE ' + clauses.join(' AND ') : ''} ORDER BY updated_at DESC LIMIT 300`
+    )
+      .bind(...params)
+      .all();
+    const docs = await env.DB.prepare('SELECT arc_id, COUNT(*) AS n FROM arc_documents GROUP BY arc_id').all();
+    const counts = new Map((docs.results || []).map((d) => [d.arc_id, Number(d.n)]));
+    return ok(
+      (rows.results || []).map((r) => ({
+        ...r,
+        opponents: parseJson(r.opponents_json, []),
+        documents: counts.get(r.id) || 0,
+        search_text: undefined,
+        opponents_json: undefined,
+      }))
+    );
+  }
+
+  /* ---- إنشاء/تحديث قيد أرشفة (بقيود التحقق الإجبارية) ---- */
+  if (seg[2] === 'cases' && !seg[3] && method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const id = text(body.id, 60);
+    const existing = id ? await loadCase(env, id) : null;
+    if (id && !existing) return fail('ملف الأرشيف غير موجود', 404);
+    if (existing?.locked && user.role !== 'admin') {
+      return fail('ملف الأرشيف مقفل للقراءة فقط — التعديل لمدير المكتب الأصيل', 423);
+    }
+
+    const kind = ARCHIVE_KINDS.includes(body.archive_kind) ? body.archive_kind : 'ساري';
+    const opponents = (Array.isArray(body.opponents) ? body.opponents : [])
+      .map((o) => ({ name: text(o?.name, 200), role: text(o?.role, 60) }))
+      .filter((o) => o.name)
+      .slice(0, 40);
+    const year = Math.min(2100, Math.max(1900, num(body.open_year, new Date().getFullYear())));
+    const fields = {
+      archive_kind: kind,
+      court_case_no: text(body.court_case_no, 120),
+      title: text(body.title, 300),
+      subject: text(body.subject, 500),
+      category: CASE_CATEGORIES.includes(body.category) ? body.category : '',
+      open_year: year,
+      client_name: text(body.client_name, 200),
+      client_role: CLIENT_ROLES.includes(body.client_role) ? body.client_role : '',
+      client_phone: text(body.client_phone, 40),
+      client_id_no: text(body.client_id_no, 40),
+      lawyer_id: text(body.lawyer_id, 60),
+      lawyer_name: text(body.lawyer_name, 200),
+      court: text(body.court, 200),
+      bench: text(body.bench, 200),
+      experts: text(body.experts, 300),
+      stage: STAGES.includes(body.stage) ? body.stage : '',
+      status: CASE_STATES.includes(body.status) ? body.status : '',
+      judgment_date: text(body.judgment_date, 10),
+      summary: text(body.summary, 900),
+      tags: text(body.tags, 400),
+    };
+    const missing = [];
+    if (!fields.client_name) missing.push('اسم الموكل');
+    if (!opponents.length) missing.push('اسم الخصم');
+    if (!fields.category) missing.push('تصنيف القضية');
+    if (!fields.title) missing.push('عنوان القضية');
+    const pendingFiles = (Array.isArray(body.files) ? body.files : [])
+      .filter((f) => text(f?.file_key, 300))
+      .slice(0, 200);
+    const documents = existing?.documents || [];
+    if (!documents.length && !pendingFiles.length) missing.push('ملف PDF/صور السكانر');
+    if (missing.length) return fail(`لا يمكن حفظ قيد الأرشفة قبل إدخال: ${missing.join('، ')}`, 400);
+
+    const now = stamp();
+    const searchText = caseSearchText({ ...fields, opponents, archive_no: existing?.archive_no || '' });
+    if (existing) {
+      await env.DB.prepare(
+        `UPDATE arc_cases SET archive_kind=?, court_case_no=?, title=?, subject=?, category=?, open_year=?,
+           client_name=?, client_role=?, client_phone=?, client_id_no=?, opponents_json=?, lawyer_id=?, lawyer_name=?,
+           court=?, bench=?, experts=?, stage=?, status=?, judgment_date=?, summary=?, tags=?, search_text=?, updated_at=?
+         WHERE id = ?`
+      )
+        .bind(
+          fields.archive_kind,
+          fields.court_case_no,
+          fields.title,
+          fields.subject,
+          fields.category,
+          fields.open_year,
+          fields.client_name,
+          fields.client_role,
+          fields.client_phone,
+          fields.client_id_no,
+          JSON.stringify(opponents),
+          fields.lawyer_id,
+          fields.lawyer_name,
+          fields.court,
+          fields.bench,
+          fields.experts,
+          fields.stage,
+          fields.status,
+          fields.judgment_date,
+          fields.summary,
+          fields.tags,
+          searchText,
+          now,
+          id
+        )
+        .run();
+      for (const file of pendingFiles) await addDocument(env, user, id, file);
+      await auditArc(env, user, id, 'تحديث قيد الأرشفة');
+      return ok(await loadCase(env, id));
+    }
+
+    const archiveNo = await nextArchiveNo(env, kind, year);
+    const newId = uid();
+    await env.DB.prepare(
+      `INSERT INTO arc_cases
+        (id, archive_no, archive_kind, court_case_no, title, subject, category, open_year, client_name, client_role,
+         client_phone, client_id_no, opponents_json, lawyer_id, lawyer_name, court, bench, experts, stage, status,
+         judgment_date, summary, tags, source_case_id, created_by, created_at, updated_at, locked, search_text)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`
+    )
+      .bind(
+        newId,
+        archiveNo,
+        fields.archive_kind,
+        fields.court_case_no,
+        fields.title,
+        fields.subject,
+        fields.category,
+        fields.open_year,
+        fields.client_name,
+        fields.client_role,
+        fields.client_phone,
+        fields.client_id_no,
+        JSON.stringify(opponents),
+        fields.lawyer_id,
+        fields.lawyer_name,
+        fields.court,
+        fields.bench,
+        fields.experts,
+        fields.stage,
+        fields.status,
+        fields.judgment_date,
+        fields.summary,
+        fields.tags,
+        text(body.source_case_id, 60),
+        user.id,
+        now,
+        now,
+        caseSearchText({ ...fields, opponents, archive_no: archiveNo })
+      )
+      .run();
+    for (const file of pendingFiles) await addDocument(env, user, newId, file);
+    await auditArc(env, user, newId, 'إنشاء قيد أرشفة');
+    return ok(await loadCase(env, newId), 201);
+  }
+
+  /* ---- مزامنة تلقائية مع قضية قائمة ---- */
+  if (seg[2] === 'sync' && seg[3] === 'case' && seg[4] && method === 'POST') {
+    const result = await syncCaseToArchive(env, user, seg[4]);
+    if (result.error) return fail(result.error, result.status || 400);
+    return ok(result);
+  }
+
+  /* ---- ملف واحد ---- */
+  if (seg[2] === 'cases' && seg[3] && !seg[4] && method === 'GET') {
+    const arc = await loadCase(env, seg[3]);
+    if (!arc) return fail('ملف الأرشيف غير موجود', 404);
+    const pages = await env.DB.prepare('SELECT COUNT(*) AS n FROM arc_pages WHERE arc_id = ?').bind(seg[3]).first();
+    return ok({ ...arc, pages_indexed: Number(pages?.n || 0) });
+  }
+
+  /* ---- قفل الملف (مدير المكتب) ---- */
+  if (seg[2] === 'cases' && seg[3] && seg[4] === 'lock' && method === 'POST') {
+    if (user.role !== 'admin') return fail('قفل ملف الأرشيف من صلاحية مدير المكتب الأصيل', 403);
+    const arc = await env.DB.prepare('SELECT id, locked FROM arc_cases WHERE id = ?').bind(seg[3]).first();
+    if (!arc) return fail('ملف الأرشيف غير موجود', 404);
+    await env.DB.prepare('UPDATE arc_cases SET locked = 1, locked_at = ?, locked_by = ?, updated_at = ? WHERE id = ?')
+      .bind(stamp(), user.id, stamp(), seg[3])
+      .run();
+    await auditArc(env, user, seg[3], 'قفل ملف الأرشيف للقراءة فقط');
+    return ok(await loadCase(env, seg[3]));
+  }
+
+  /* ---- طباعة الغلاف ---- */
+  if (seg[2] === 'cases' && seg[3] && seg[4] === 'cover' && method === 'GET') {
+    const arc = await loadCase(env, seg[3]);
+    if (!arc) return fail('ملف الأرشيف غير موجود', 404);
+    return htmlResponse(await printCover(env, arc));
+  }
+
+  /* ---- إضافة مستند بعد رفع الملف ---- */
+  if (seg[2] === 'cases' && seg[3] && seg[4] === 'docs' && method === 'POST') {
+    const arc = await env.DB.prepare('SELECT * FROM arc_cases WHERE id = ?').bind(seg[3]).first();
+    if (!arc) return fail('ملف الأرشيف غير موجود', 404);
+    if (arc.locked && user.role !== 'admin') return fail('ملف الأرشيف مقفل — الإضافة لمدير المكتب الأصيل', 423);
+    const body = await request.json().catch(() => ({}));
+    const doc = await addDocument(env, user, seg[3], body);
+    if (!doc) return fail('تعذّر إضافة المستند — تحقق من مفتاح الملف في المخزن', 400);
+    return ok(doc, 201);
+  }
+
+  if (seg[2] === 'docs' && seg[3] && method === 'GET' && !seg[4]) {
+    const doc = await env.DB.prepare('SELECT * FROM arc_documents WHERE id = ?').bind(seg[3]).first();
+    if (!doc) return fail('المستند غير موجود', 404);
+    const pages = await env.DB.prepare('SELECT page_no, body FROM arc_pages WHERE doc_id = ? ORDER BY page_no')
+      .bind(seg[3])
+      .all();
+    return ok({ ...doc, tags: doc.tags ? String(doc.tags).split('،').map((t) => t.trim()) : [], pages: pages.results || [] });
+  }
+
+  /* ---- حفظ نص التدقيق اليدوي بعد الـOCR ---- */
+  if (seg[2] === 'docs' && seg[3] && method === 'PATCH') {
+    const doc = await env.DB.prepare('SELECT * FROM arc_documents WHERE id = ?').bind(seg[3]).first();
+    if (!doc) return fail('المستند غير موجود', 404);
+    if (doc.immutable && user.role !== 'admin') {
+      return fail('المستند مقفل للقراءة فقط — تصحيح النص لمدير المكتب الأصيل', 423);
+    }
+    const body = await request.json().catch(() => ({}));
+    const ocrText = body.ocr_text != null ? String(body.ocr_text) : doc.ocr_text;
+    const tags = body.tags != null ? String(body.tags).slice(0, 300) : doc.tags;
+    const pageCount = await indexDocument(env, doc.arc_id, doc.id, ocrText);
+    await env.DB.prepare(
+      `UPDATE arc_documents SET ocr_text = ?, ocr_status = ?, pages = ?, tags = ?, updated_at = ? WHERE id = ?`
+    )
+      .bind(ocrText, pageCount ? 'reviewed' : 'pending', pageCount, tags, stamp(), doc.id)
+      .run();
+    await auditArc(env, user, doc.arc_id, 'تدقيق نص مستند', doc.id);
+    return ok({ id: doc.id, pages: pageCount });
+  }
+
+  /* ---- تشغيل OCR محليًا (Tesseract.js إن كان مثبتًا مع حزمة العربية) ---- */
+  if (seg[2] === 'docs' && seg[3] && seg[4] === 'ocr' && method === 'POST') {
+    const doc = await env.DB.prepare('SELECT * FROM arc_documents WHERE id = ?').bind(seg[3]).first();
+    if (!doc) return fail('المستند غير موجود', 404);
+    if (!String(doc.mime || '').startsWith('image/')) {
+      return fail('القراءة الضوئية المباشرة للصور فقط — حوّل صفحات PDF إلى صور من شاشة السكانر', 422);
+    }
+    const bytes = await fileBytes(env, doc.file_key);
+    if (!bytes) return fail('ملف المستند غير موجود في المخزن', 404);
+    let worker;
+    try {
+      const tesseract = await import('tesseract.js');
+      worker = await tesseract.createWorker('ara', 1, {
+        langPath: process.env.WHB_OCR_LANG_PATH || undefined,
+        cachePath: process.env.WHB_OCR_CACHE || undefined,
+        /* الحزمة المرفقة غير مضغوطة */
+        gzip: false,
+      });
+      const prepared = await preprocessScan(bytes);
+      const result = await worker.recognize(Buffer.from(prepared));
+      const ocrText = String(result?.data?.text || '').trim();
+      const pageCount = await indexDocument(env, doc.arc_id, doc.id, ocrText);
+      await env.DB.prepare(
+        `UPDATE arc_documents SET ocr_text = ?, ocr_status = 'ocr', pages = ?, ocr_engine = 'tesseract-ara', updated_at = ? WHERE id = ?`
+      )
+        .bind(ocrText, pageCount, stamp(), doc.id)
+        .run();
+      await auditArc(env, user, doc.arc_id, 'قراءة ضوئية آلية', doc.id);
+      return ok({ id: doc.id, pages: pageCount, chars: ocrText.length, text: ocrText });
+    } catch (error) {
+      return fail(
+        `محرك OCR غير جاهز محليًا (${String(error?.message || error).slice(0, 120)}) — ثبّت tesseract.js وحزمة ara في data/ocr ثم أعد المحاولة، أو أدخل النص يدويًا من شاشة التدقيق`,
+        503
+      );
+    } finally {
+      await worker?.terminate?.().catch?.(() => {});
+    }
+  }
+
+  /* ---- التحقق من البصمة (كشف العبث) ---- */
+  if (seg[2] === 'docs' && seg[3] && seg[4] === 'verify' && method === 'GET') {
+    const doc = await env.DB.prepare('SELECT * FROM arc_documents WHERE id = ?').bind(seg[3]).first();
+    if (!doc) return fail('المستند غير موجود', 404);
+    const bytes = await fileBytes(env, doc.file_key);
+    if (!bytes) return fail('ملف المستند غير موجود في المخزن', 404);
+    const current = await sha256Hex(bytes);
+    return ok({ id: doc.id, stored: doc.sha256, current, intact: current === doc.sha256 });
+  }
+
+  /* ---- حذف مستند: مدير المكتب فقط، ويُسجَّل ---- */
+  if (seg[2] === 'docs' && seg[3] && method === 'DELETE') {
+    if (user.role !== 'admin') return fail('الحذف من صلاحية مدير المكتب الأصيل فقط', 403);
+    const doc = await env.DB.prepare('SELECT * FROM arc_documents WHERE id = ?').bind(seg[3]).first();
+    if (!doc) return fail('المستند غير موجود', 404);
+    await env.DB.prepare('DELETE FROM arc_pages WHERE doc_id = ?').bind(doc.id).run();
+    await env.DB.prepare('DELETE FROM arc_fts WHERE doc_id = ?').bind(doc.id).run().catch(() => {});
+    await env.DB.prepare('DELETE FROM arc_documents WHERE id = ?').bind(doc.id).run();
+    await auditArc(env, user, doc.arc_id, 'حذف مستند من الأرشيف', doc.id);
+    return ok({ id: doc.id, deleted: true });
+  }
+
+  /* ---- طباعة مائية ---- */
+  if (seg[2] === 'docs' && seg[3] && seg[4] === 'print' && method === 'GET') {
+    const doc = await env.DB.prepare('SELECT * FROM arc_documents WHERE id = ?').bind(seg[3]).first();
+    if (!doc) return fail('المستند غير موجود', 404);
+    const arc = await loadCase(env, doc.arc_id);
+    if (!arc) return fail('ملف الأرشيف غير موجود', 404);
+    return htmlResponse(await printDocument(env, arc, doc, url.searchParams.get('pages')));
+  }
+
+  return fail('مسار الأرشيف غير معروف', 404);
+}
+
+const EST_CATEGORY = {
+  'قسمة وتركات': 'قسمة وتركات',
+  'مدني': 'مدني',
+  'تجاري': 'تجاري',
+  'عقارات': 'عقارات وأراضٍ',
+  'أحوال شخصية': 'أحوال شخصية',
+  'جزائي': 'جزائي',
+  'تحكيم': 'تحكيم',
+};
+
+/** إضافة مستند: بصمة من البايتات الفعلية + فهرسة صفحات النص */
+async function addDocument(env, user, arcId, body) {
+  const fileKey = text(body.file_key, 300);
+  if (!fileKey) return null;
+  const arc = await env.DB.prepare('SELECT * FROM arc_cases WHERE id = ?').bind(arcId).first();
+  if (!arc) return null;
+  const meta = env.FILES?.head ? await env.FILES.head(fileKey).catch(() => null) : null;
+  const bytes = await fileBytes(env, fileKey);
+  if (!bytes) return null;
+  const sha256 = await sha256Hex(bytes);
+  const kind = DOC_KINDS.includes(body.doc_kind) ? body.doc_kind : 'أخرى';
+  const ocrText = String(body.ocr_text || '');
+  const id = uid();
+  const now = stamp();
+  await env.DB.prepare(
+    `INSERT INTO arc_documents
+      (id, arc_id, doc_kind, title, file_key, file_name, mime, size, sha256, pages, ocr_text, ocr_status, tags,
+       upload_source, immutable, uploaded_by, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)`
+  )
+    .bind(
+      id,
+      arcId,
+      kind,
+      text(body.title || body.file_name, 200),
+      fileKey,
+      text(body.file_name, 200),
+      text(body.mime || meta?.httpMetadata?.contentType || 'application/octet-stream', 120),
+      bytes.length || num(body.size, 0),
+      sha256,
+      0,
+      ocrText,
+      ocrText ? 'reviewed' : 'pending',
+      text(body.tags, 300),
+      text(body.upload_source, 20) || 'web',
+      user.id,
+      now,
+      now
+    )
+    .run();
+  if (ocrText.trim()) {
+    const pages = await indexDocument(env, arcId, id, ocrText);
+    await env.DB.prepare('UPDATE arc_documents SET pages = ? WHERE id = ?').bind(pages, id).run();
+  }
+  await auditArc(env, user, arcId, `أرشفة مستند (${kind})`, id);
+  return { id, sha256, size: bytes.length, doc_kind: kind };
+}

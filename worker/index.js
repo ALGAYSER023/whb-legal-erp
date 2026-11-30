@@ -20,6 +20,7 @@ import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
 import { handleArbRoutes, ensureArbSchema } from './arb-engine.js';
 import { handleEstRoutes, handleEstFieldRoutes, ensureEstSchema } from './est-engine.js';
+import { handleArcRoutes, ensureArcSchema, ensureArcFolder } from './arc-engine.js';
 import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
 import { handleDraftRoutes } from './drafts-extra.js';
@@ -256,6 +257,7 @@ export async function ensureSchema(env) {
     }
     await ensureArbSchema(env);
     await ensureEstSchema(env);
+    await ensureArcSchema(env);
     await ensureLibraryFts(env);
     await env.DB.prepare(
       "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES ('2026-11-23-rebuild-v2', ?)"
@@ -4003,6 +4005,10 @@ async function handleApi(request, env, url) {
   const estateResponse = await handleEstateRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (estateResponse) return estateResponse;
 
+  /* ---- الأرشيف الذكي والبحث النصي الفائق والربط بالسوابق ---- */
+  const arcEngineResponse = await handleArcRoutes({ request, env, method, seg, user, perms, sameOrigin });
+  if (arcEngineResponse) return arcEngineResponse;
+
   /* ---- منظومة القسمة والتركات المستقلة: ملفات/هيئة/ورثة/أصول/مسح/جلسات/حوافظ/فروز ---- */
   const estEngineResponse = await handleEstRoutes({ request, env, method, seg, user, perms, sameOrigin });
   if (estEngineResponse) return estEngineResponse;
@@ -4311,6 +4317,9 @@ async function handleApi(request, env, url) {
         });
       }
       if (moduleKey === 'hearings') await syncNextHearing(env, payload.case_id);
+      /* مجلد الأرشيف الذكي يُنشأ تلقائيًا مع أول حفظ للقضية أو أول مستند/محضر */
+      if (moduleKey === 'cases') await ensureArcFolder(env, user, payload.id);
+      else if (payload.case_id) await ensureArcFolder(env, user, payload.case_id);
       const createdItem = moduleKey === 'cases' && !canViewFinance(user) ? stripCaseFinance(created) : created;
       return json({ ok: true, item: createdItem, warnings: leak }, 201);
     }

@@ -34,6 +34,10 @@ const paths = {
   safety: path.join(DATA, 'safety'),
   keys: path.join(DATA, 'keys'),
 };
+/* القراءة الضوئية تعمل محليًا: حزمة العربية مرفقة مع التثبيت، والكاش داخل بيانات المكتب */
+process.env.WHB_OCR_LANG_PATH = process.env.WHB_OCR_LANG_PATH || path.join(ROOT, 'assets', 'ocr');
+process.env.WHB_OCR_CACHE = process.env.WHB_OCR_CACHE || path.join(DATA, 'ocr-cache');
+fs.mkdirSync(process.env.WHB_OCR_CACHE, { recursive: true });
 for (const dir of [DATA, paths.storage, paths.tmp, paths.safety, paths.keys]) fs.mkdirSync(dir, { recursive: true });
 try {
   fs.chmodSync(paths.keys, 0o700);
