@@ -48,6 +48,13 @@ function assetDescription(asset) {
 
 const UNIT_FACTOR = { 'قصبة هادوي': 29.16, 'حبل': 29.16, 'قصبة عشاري': 20.25, 'متر مربع': 1 };
 
+/** صفة الموقّع وسند تمثيله كما تُطبع في الأكليشة */
+function capacityLine(data, heirName) {
+  const heir = (data.heirs || []).find((h) => h.name === heirName);
+  if (!heir?.signer_capacity) return '';
+  return `الصفة: ${heir.signer_capacity}${heir.capacity_basis ? ` — سند التمثيل: ${heir.capacity_basis}` : ''}`;
+}
+
 function heirAreaText(asset, pct) {
   if (asset.unit === 'جزاف') return 'جزاف';
   const area = (Number(asset.area_sqm || 0) * pct) / (UNIT_FACTOR[asset.unit] ?? 1);
@@ -133,6 +140,8 @@ function heirAllocation(doc, data, heir) {
   doc.ensure(90);
   doc.y -= 10;
   doc.rightLine(`المتعين لـ${heir.name} — ${heirShares(heir)} (${n(heir.amount)} ريال)`, 11.5, NAVY);
+  const capacity = capacityLine(data, heir.name);
+  if (capacity) doc.rightLine(capacity, 8.5, MUTED);
   doc.rule(LINE, 0.6, 2);
   for (const asset of data.assets) {
     doc.ensure(30);
@@ -168,6 +177,8 @@ function heirFarz(doc, data, heir) {
   doc.ensure(90);
   doc.y -= 10;
   doc.rightLine(`فرز ${heir.name} — ${heirShares(heir)} (${n(heir.amount)} ريال)`, 11.5, NAVY);
+  const capacity = capacityLine(data, heir.name);
+  if (capacity) doc.rightLine(capacity, 8.5, MUTED);
   doc.rule(LINE, 0.6, 2);
   doc.paragraph(
     `فالذي تعيّن لـ(${heir.name}) من تركة مورثه، والنصيب الشرعي ${heirShares(heir)} من أصل ${
@@ -201,6 +212,10 @@ function deliveryTable(doc, data) {
   for (const row of rows) {
     doc.ensure(56);
     doc.rightLine(row.name, 10, NAVY, 4);
+    const capacity =
+      capacityLine(data, row.name) ||
+      (row.capacity ? `الصفة: ${row.capacity}${row.capacity_basis ? ` — سند التمثيل: ${row.capacity_basis}` : ''}` : '');
+    if (capacity) doc.rightLine(capacity, 8, MUTED);
     const shares = row.share != null ? `${sharesText(row.share)} (${n(row.percent)}%)` : `${n(row.percent)}%`;
     const items = row.allocation || data.assets.map((a) => a.title).join(' / ');
     doc.paragraph(`النصيب: ${shares} — المساحة: ${n(row.area_sqm)} م² — الصافي: ${n(row.amount)} ريال`, {

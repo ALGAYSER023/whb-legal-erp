@@ -395,6 +395,37 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.notEqual(pdfTwo.headers.get('x-document-sha256'), shaOne);
   const savedTwo = pdfTwo.headers.get('x-document-sha256');
 
+  /* لا تُقفل الأكليشة قبل استكمال صفة الموقّع وسند التمثيل */
+  const signNoCapacity = await call('POST', `/api/est/cases/${caseId}/distributions/sign`, {
+    kind: 'tarkeaz',
+    file_key: 'uploads/2026/02/tarkeaz-signed.pdf',
+    file_name: 'tarkeaz-signed.pdf',
+  });
+  assert.equal(signNoCapacity.status, 409);
+  assert.match(signNoCapacity.data.error, /صفة/);
+
+  const agencyNoBasis = await call('PUT', `/api/est/cases/${caseId}/heirs`, {
+    items: created.data.heirs.map((h) => ({ ...h, signer_capacity: 'وكيل', capacity_basis: '' })),
+  });
+  assert.equal(agencyNoBasis.status, 200, JSON.stringify(agencyNoBasis.data));
+  const signNoBasis = await call('POST', `/api/est/cases/${caseId}/distributions/sign`, {
+    kind: 'tarkeaz',
+    file_key: 'uploads/2026/02/tarkeaz-signed.pdf',
+    file_name: 'tarkeaz-signed.pdf',
+  });
+  assert.equal(signNoBasis.status, 409);
+  assert.match(signNoBasis.data.error, /سند التمثيل/);
+
+  const withCapacity = await call('PUT', `/api/est/cases/${caseId}/heirs`, {
+    items: created.data.heirs.map((h) => ({
+      ...h,
+      signer_capacity: h.relation === 'wife' ? 'حاضر شخصيًا' : 'وكيل',
+      capacity_basis: h.relation === 'wife' ? '' : `وكالة رقم 55/2026 — ${h.name}`,
+    })),
+  });
+  assert.equal(withCapacity.status, 200);
+  assert.equal(withCapacity.data.heirs.find((h) => h.relation === 'son').signer_capacity, 'وكيل');
+
   const signTarkeaz = await call('POST', `/api/est/cases/${caseId}/distributions/sign`, {
     kind: 'tarkeaz',
     file_key: 'uploads/2026/02/tarkeaz-signed.pdf',
@@ -435,6 +466,8 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   const tarkeazPrint = await call('GET', `/api/est/cases/${caseId}/print/tarkeaz`);
   assert.equal(tarkeazPrint.status, 200);
   assert.match(tarkeazPrint.data, /المتعين لـسعاد/);
+  assert.match(tarkeazPrint.data, /الصفة:/);
+  assert.match(tarkeazPrint.data, /سند التمثيل:/);
   assert.match(tarkeazPrint.data, /سهماً/);
   const farzPrint = await call('GET', `/api/est/cases/${caseId}/print/farz?heir=${encodeURIComponent('سعاد')}`);
   assert.equal(farzPrint.status, 200);

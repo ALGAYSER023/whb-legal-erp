@@ -563,6 +563,9 @@ export async function ensureEstSchema(env) {
     ['est_distributions', 'pdf_by', 'TEXT'],
     ['est_distributions', 'signed_sha256', 'TEXT'],
     ['est_distributions', 'signed_pdf_sha256', 'TEXT'],
+    /* صفة الموقّع وسند تمثيله — شرط لقفل الأكليشة في القسمة الرضائية */
+    ['est_heirs', 'signer_capacity', 'TEXT'],
+    ['est_heirs', 'capacity_basis', 'TEXT'],
   ];
   for (const [table, column, def] of additions) {
     try {
@@ -642,6 +645,34 @@ async function fileStoredProblem(env, key, required = true) {
 }
 
 const canEditEst = (perms) => Boolean(perms?.canEdit);
+
+/* صفات الموقّع على الأكليشة، وما يستلزم منها سندًا مرفقًا */
+export const SIGNER_CAPACITIES = ['حاضر شخصيًا', 'وكيل', 'وصي', 'ولي', 'نائب قانوني'];
+const CAPACITY_NEEDS_BASIS = ['وكيل', 'وصي', 'ولي', 'نائب قانوني'];
+
+/**
+ * فجوات الصفة في أكليشة: حاضر بلا صفة، أو وكيل/وصي بلا سند تمثيل.
+ * تُحسب على الورثة ذوي الأنصبة الفعلية لا المحجوبين.
+ */
+export function capacityGap(data) {
+  const heirs = data?.heirs || [];
+  const rows = (data?.inheritance?.rows || []).filter((r) => num(r.percent) > 0);
+  const heirOf = (row) =>
+    heirs.find((h) => h.id && h.id === row.heir_id) || heirs.find((h) => h.name === row.name) || null;
+  const missing = [];
+  const withoutBasis = [];
+  for (const row of rows) {
+    const heir = heirOf(row);
+    /* ورثة المناسخة الفرعيون ليس لهم سجل في جدول الورثة — لا يُطلب لهم سند هنا */
+    if (!heir) continue;
+    const capacity = String(heir.signer_capacity || '').trim();
+    if (!SIGNER_CAPACITIES.includes(capacity)) missing.push(row.name);
+    else if (CAPACITY_NEEDS_BASIS.includes(capacity) && !String(heir.capacity_basis || '').trim()) {
+      withoutBasis.push(row.name);
+    }
+  }
+  return { missing, withoutBasis };
+}
 
 /* ------------------------------------------------------------------ */
 /* قراءة المكتب — ترويسة ديناميكية                                      */
@@ -1225,6 +1256,7 @@ function heirAllocationBlock(data, heir) {
   const debtsShare = heirDebts(data, heir);
   return `<div class="est-section heir-block">
     <h3>المتعين لـ${esc(heir.name)} — ${esc(heirSharesText(heir))} (${numText(heir.amount)} ريال)</h3>
+    ${capacityLine(data, heir.name) ? `<p class="small">${esc(capacityLine(data, heir.name))}</p>` : ''}
     ${
       data.assets.length
         ? `<table class="kv"><thead><tr><th>البيان</th><th>المساحة</th><th>الثمن</th></tr></thead><tbody>
@@ -1250,6 +1282,7 @@ function heirFarzNarrative(data, heir) {
   });
   const debtsShare = heirDebts(data, heir);
   return `<div class="est-section heir-block">
+    ${capacityLine(data, heir.name) ? `<p class="small">${esc(capacityLine(data, heir.name))}</p>` : ''}
     <p>فالذي تعيّن لـ(${esc(heir.name)}) من تركة مورثه، والنصيب الشرعي ${esc(heirSharesText(heir))} من أصل ${
       data.inheritance.totals.shares_total ? numText(data.inheritance.totals.shares_total) : '—'
     }، بما قيمته ${numText(heir.amount)} ريال، هو ما يلي: ${
@@ -1282,15 +1315,26 @@ function deliveryBody(data) {
         .map((r) => {
           const shares =
             r.share != null ? `${sharesTextOf(r.share)} (${numText(r.percent)}%)` : `${numText(r.percent)}%`;
-          return `<tr><td>${esc(r.name)}</td><td>${esc(shares)}</td><td>${esc(
-            r.allocation || data.assets.map((a) => a.title).join(' / ')
-          )}</td><td>${numText(r.area_sqm)}</td><td>${numText(r.amount)}</td><td>${esc(
+          const capacity = capacityLine(data, r.name) ||
+            (r.capacity ? `الصفة: ${r.capacity}${r.capacity_basis ? ` — سند التمثيل: ${r.capacity_basis}` : ''}` : '');
+          return `<tr><td>${esc(r.name)}${capacity ? `<div class="small muted">${esc(capacity)}</div>` : ''}</td><td>${esc(
+            shares
+          )}</td><td>${esc(r.allocation || data.assets.map((a) => a.title).join(' / '))}</td><td>${numText(r.area_sqm)}</td><td>${numText(r.amount)}</td><td>${esc(
             gregDate(r.delivered_at || '')
           )}</td><td style="height:34px"></td></tr>`;
         })
         .join('')}
     </tbody></table>
     <div class="sig-grid"><div>أمين السر</div><div>ختم المكتب</div></div>`;
+}
+
+/** سطر صفة الموقّع وسند تمثيله كما يُطبع في الأكليشة */
+function capacityLine(data, heirName) {
+  const heir = (data.heirs || []).find((h) => h.name === heirName);
+  if (!heir?.signer_capacity) return '';
+  return `الصفة: ${heir.signer_capacity}${
+    heir.capacity_basis ? ` — سند التمثيل: ${heir.capacity_basis}` : ''
+  }`;
 }
 
 /** صفحات متتالية، كل واحدة بعد الأولى تبدأ صفحة طباعة جديدة */
@@ -1443,6 +1487,8 @@ function cleanHeirs(input, caseId) {
       guardian_phone: text(h.guardian_phone, 40),
       guardian_document_id: text(h.guardian_document_id, 120),
       sub_heirs: Array.isArray(h.sub_heirs) ? h.sub_heirs.slice(0, 50) : [],
+      signer_capacity: SIGNER_CAPACITIES.includes(h.signer_capacity) ? h.signer_capacity : '',
+      capacity_basis: text(h.capacity_basis, 300),
       notes: text(h.notes, 1000),
       sort_order: index,
       heir_seq: index + 1,
@@ -1582,6 +1628,8 @@ async function replaceHeirs(env, caseId, heirs) {
       h.guardian_phone,
       h.guardian_document_id,
       JSON.stringify(h.sub_heirs || []),
+      h.signer_capacity || null,
+      h.capacity_basis || null,
       h.notes,
       h.sort_order,
     ];
@@ -1589,8 +1637,8 @@ async function replaceHeirs(env, caseId, heirs) {
       keep.add(current.id);
       await env.DB.prepare(
         `UPDATE est_heirs SET heir_seq=?, name=?, gender=?, relation=?, status=?, birth_date=?, death_date=?,
-           guardian=?, guardian_relation=?, guardian_phone=?, guardian_document_id=?, sub_heirs_json=?, notes=?,
-           sort_order=? WHERE id=?`
+           guardian=?, guardian_relation=?, guardian_phone=?, guardian_document_id=?, sub_heirs_json=?,
+           signer_capacity=?, capacity_basis=?, notes=?, sort_order=? WHERE id=?`
       )
         .bind(...values, current.id)
         .run();
@@ -1600,8 +1648,9 @@ async function replaceHeirs(env, caseId, heirs) {
       await env.DB.prepare(
         `INSERT INTO est_heirs
           (id, case_id, heir_seq, name, gender, relation, status, birth_date, death_date, guardian,
-           guardian_relation, guardian_phone, guardian_document_id, sub_heirs_json, notes, sort_order, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+           guardian_relation, guardian_phone, guardian_document_id, sub_heirs_json, signer_capacity, capacity_basis,
+           notes, sort_order, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
         .bind(id, caseId, ...values, now)
         .run();
@@ -2514,6 +2563,8 @@ export async function handleEstRoutes(ctx) {
           name: r.name,
           percent: r.percent,
           share: r.share,
+          capacity: (data.heirs || []).find((h) => h.name === r.name)?.signer_capacity || '',
+          capacity_basis: (data.heirs || []).find((h) => h.name === r.name)?.capacity_basis || '',
           amount: r.amount,
           area_sqm: r.area_sqm,
           allocation: text(body.allocations?.[r.name], 2000) || data.assets.map((a) => a.title).join(' / '),
@@ -2567,8 +2618,17 @@ export async function handleEstRoutes(ctx) {
       if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
       const body = await request.json().catch(() => ({}));
       const kind = DISTRIBUTION_KINDS.includes(body.kind) ? body.kind : '';
-      const existing = (await loadEstCase(env, caseId)).distributions[kind];
+      const caseData = await loadEstCase(env, caseId);
+      const existing = kind ? caseData.distributions[kind] : null;
       if (!kind || !existing) return fail('ولّد الأكليشة أولًا ثم ارفع النسخة الموقّعة', 409);
+      /* القسمة الرضائية بلا سند تمثيل معرّضة للإبطال — لا تُقفل قبل استكمال الصفة */
+      const gap = capacityGap(caseData);
+      if (gap.missing.length) {
+        return fail(`لا يمكن قفل الأكليشة: حاضر بلا صفة موقّع — ${gap.missing.join('، ')}`, 409);
+      }
+      if (gap.withoutBasis.length) {
+        return fail(`سند التمثيل إلزامي لمن يحضر بوكالة أو وصاية — ${gap.withoutBasis.join('، ')}`, 409);
+      }
       if (existing.locked && !isAdmin(user)) return fail('الأكليشة مقفلة — التعديل لمدير المكتب فقط', 423);
       const problem = await fileStoredProblem(env, body.file_key, true);
       if (problem) return fail(`نسخة الأكليشة الموقّعة إلزامية — ${problem}`, 400);

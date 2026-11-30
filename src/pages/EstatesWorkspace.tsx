@@ -50,7 +50,18 @@ const DOC_TYPES = ['بصيرة', 'صك', 'هوية', 'وكالة', 'تقرير �
 type Tab = 'file' | 'heirs' | 'assets' | 'sessions' | 'exhibits' | 'distributions' | 'liabilities' | 'team';
 type AnyRow = Record<string, any>;
 
-const emptyHeir = (): AnyRow => ({ name: '', gender: 'ذكر', relation: 'son', status: 'حي', birth_date: '', guardian: '', sub_heirs: [] });
+const SIGNER_CAPACITIES = ['حاضر شخصيًا', 'وكيل', 'وصي', 'ولي', 'نائب قانوني'];
+const emptyHeir = (): AnyRow => ({
+  name: '',
+  gender: 'ذكر',
+  relation: 'son',
+  status: 'حي',
+  birth_date: '',
+  guardian: '',
+  signer_capacity: '',
+  capacity_basis: '',
+  sub_heirs: [],
+});
 const emptyAsset = (): AnyRow => ({
   title: '',
   kind: 'عقار',
@@ -742,6 +753,8 @@ function HeirsTab({ data, id, canEdit, run }: { data: any; id: string; canEdit: 
                 <th>الحالة</th>
                 <th>تاريخ الميلاد</th>
                 <th>الولي/الوصي</th>
+                <th>صفة الموقّع</th>
+                <th>سند التمثيل</th>
                 <th>ورثة الوارث المتوفى</th>
                 <th />
               </tr>
@@ -782,6 +795,26 @@ function HeirsTab({ data, id, canEdit, run }: { data: any; id: string; canEdit: 
                     <input value={r.guardian || ''} placeholder="اسم الولي/الهاتف" onChange={(e) => setAt(i, { guardian: e.target.value })} />
                   </td>
                   <td>
+                    <select
+                      value={r.signer_capacity || ''}
+                      onChange={(e) => setAt(i, { signer_capacity: e.target.value })}
+                      title="صفة من سيوقّع على هذه الأكليشة"
+                    >
+                      <option value="">— لم تُحدَّد —</option>
+                      {SIGNER_CAPACITIES.map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      value={r.capacity_basis || ''}
+                      placeholder="رقم الوكالة/الوصاية وتاريخها"
+                      disabled={!r.signer_capacity || r.signer_capacity === 'حاضر شخصيًا'}
+                      onChange={(e) => setAt(i, { capacity_basis: e.target.value })}
+                    />
+                  </td>
+                  <td>
                     <input
                       value={r.sub_text || ''}
                       placeholder="اسم:ابن، اسم:بنت"
@@ -800,7 +833,11 @@ function HeirsTab({ data, id, canEdit, run }: { data: any; id: string; canEdit: 
             </tbody>
           </table>
         </div>
-        <p className="muted small">يُمنع الحفظ إذا لم يكتمل التوزيع 100% (فروض + عصبات + عول/رد + مناسخات).</p>
+        <p className="muted small">
+          يُمنع الحفظ إذا لم يكتمل التوزيع 100% (فروض + عصبات + عول/رد + مناسخات).
+          <br />
+          ولا تُقفل الأكليشة إذا حضر وارث بلا صفة موقّع، أو وكيل/وصي بلا سند تمثيل — «حاضر شخصيًا» لا يحتاج سندًا.
+        </p>
         <button className="btn primary" disabled={!canEdit} onClick={save}>
           حفظ الورثة
         </button>
