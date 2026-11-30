@@ -125,12 +125,25 @@ const RELATION_GROUPS = {
 
 const relationKey = (relation) => RELATION_GROUPS[relation] || relation;
 
-/** قيمة الكسر الدقيقة من نصه «بسط/مقام» — لا من النسبة المقربة */
-const fractionValue = (fractionText, fallback = 0) => {
-  const m = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(String(fractionText || ''));
-  if (!m || !Number(m[2])) return num(fallback);
-  return Number(m[1]) / Number(m[2]);
+const gcdInt = (a, b) => (b ? gcdInt(b, a % b) : Math.abs(a || 0));
+const lcmInt = (a, b) => (a && b ? (a * b) / (gcdInt(a, b) || 1) : a || b || 0);
+const reduceFrac = ({ n, d }) => {
+  const g = gcdInt(n, d) || 1;
+  return { n: n / g, d: d / g };
 };
+
+/** كسر دقيق {بسط، مقام} من نصه «بسط/مقام» — لا من النسبة المقربة */
+const fracFromText = (fractionText) => {
+  const raw = String(fractionText || '');
+  const m = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(raw);
+  if (m && Number(m[2]) && Number(m[1])) return reduceFrac({ n: Number(m[1]), d: Number(m[2]) });
+  /* نصوص الكسر الصحيح تأتي «1» لا «1/1» (وارث وحيد في مسألة فرعية) */
+  if (/^\s*\d+\s*$/.test(raw) && Number(raw) > 0) return { n: Number(raw), d: 1 };
+  return null;
+};
+
+const mulFrac = (a, b) => (a && b ? reduceFrac({ n: a.n * b.n, d: a.d * b.d }) : null);
+const fracValue = (f) => (f ? f.n / f.d : 0);
 
 const hasSubHeirs = (h) => Array.isArray(h?.sub_heirs) && h.sub_heirs.some((s) => text(s?.name));
 
@@ -163,6 +176,8 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
   const notes = [...(farz.notes || [])];
   const warnings = [...(farz.warnings || [])];
   const rows = [];
+  /* وفيات قبل القسمة: كل متوفى وورثته، لبيان تصحيح المسألة الجامع */
+  const manasikh = [];
 
   for (const h of prepared) {
     const row = rowByKey.get(relationKey(h.relation));
@@ -183,11 +198,14 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
       continue;
     }
     const members = Math.max(1, Number(row.count) || 1);
-    const percent = row.percent / members;
+    /* كسر السهم الدقيق من نص الكسر (لا النسبة المقربة) — أساس تصحيح المسألة والمناسخات */
+    const groupFrac = fracFromText(row.fractionText);
+    const frac = groupFrac ? reduceFrac({ n: groupFrac.n, d: groupFrac.d * members }) : null;
+    /* النسبة والمبلغ والمساحة من الكسر إن توفّر، وإلا من النسبة المحفوظة */
+    const percent = frac ? fracValue(frac) * 100 : row.percent / members;
     rows.push({
       heir_id: h.id || null,
-      /* كسر السهم الدقيق من نص الكسر (لا النسبة المقربة) — أساس تصحيح المسألة والمناسخات */
-      _fraction: fractionValue(row.fractionText, row.share) / members,
+      _frac: frac,
       heir_seq: h.heir_seq || null,
       name: h.name,
       relation: h.relation,
@@ -215,17 +233,27 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
           grossValue: row.amount,
           depth: depth + 1,
         });
-        for (const sr of sub.rows) {
-          if (!(sr.percent > 0)) continue;
+        const inherit = sub.rows.filter((sr) => sr.percent > 0);
+        manasikh.push({
+          name: source.name,
+          base_share: Number(
+            ((row._frac ? fracValue(row._frac) : row.percent / 100) * (Number(farz.base) || 0)).toFixed(2)
+          ),
+          heirs: inherit.map((sr) => sr.name),
+        });
+        for (const sr of inherit) {
           /* الكسر الدقيق لوارث المناسخة = كسر الميت × كسر وارثه، ومنه تُحسب
              النسبة والمبلغ والمساحة — بدل ضرب نسبتين مقربتين */
-          const fraction = Number(
-            ((row._fraction ?? row.percent / 100) * (sr._fraction ?? sr.percent / 100)).toFixed(12)
-          );
+          /* وارث المناسخة الوحيد يأخذ الكل: كسره 1/1 إن لم يورّث كسراً صريحاً */
+          const subFrac = sr._frac || (Math.abs(sr.percent - 100) < 1e-6 ? { n: 1, d: 1 } : null);
+          const frac = mulFrac(row._frac, subFrac);
+          const fraction = frac
+            ? Number(fracValue(frac).toFixed(12))
+            : Number(((row.percent / 100) * (sr.percent / 100)).toFixed(12));
           next.push({
             ...sr,
             heir_id: null,
-            _fraction: fraction,
+            _frac: frac,
             name: sr.name,
             percent: Number((fraction * 100).toFixed(6)),
             amount: Number((net * fraction).toFixed(2)),
@@ -233,7 +261,7 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
             via: `مناسخة ${source.name}`,
           });
         }
-        notes.push(`مناسخة: نصيب «${source.name}» (${row.percent.toFixed(2)}%) انتقل إلى ورثته.`);
+        notes.push(`مناسخة: نصيب «${source.name}» (${row.percent.toFixed(2)}%) انتقل إلى ${inherit.length} من ورثته.`);
       } else {
         next.push(row);
       }
@@ -248,23 +276,31 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
     warnings.push(`مجموع الأنصبة ${totalPercent}% — يجب أن يكتمل التوزيع 100% قبل الحفظ أو الطباعة.`);
   }
 
-  /* تصحيح المسألة: أسهم صحيحة من أصل مقام الفروض (مثل: ٩٦ سهماً)
-     حتى تُطبع التراكيز والفروز بصيغة المحاضر اليمنية لا بنسب وكسور فقط. */
-  const sharesTotal = Number(farz.base) || 0;
-  let sharesComplete = sharesTotal > 0;
+  /* تصحيح المسألة الجامع: أصل المسألة هو مقام مشترك للفروض الأصلية فقط،
+     فإذا انضم نصيب متوفى قسمة على ورثته احتُج إلى مقام يجمعهما (الجامع).
+     في المثال الشائع: أصل ٢٤، لابن مات ٢٠ سهماً بين ٢ (زوجة وابن) ⇒ الجامع ٤٨. */
+  const originalBase = Number(farz.base) || 0;
+  const denominators = rows.filter((r) => r._frac && r.percent > 0).map((r) => r._frac.d);
+  let sharesTotal = denominators.length ? denominators.reduce((total, d) => lcmInt(total, d), 1) : originalBase;
+  /* حماية من مقامات شاذة تفرخ أسهماً بلا حد */
+  if (!(sharesTotal > 0) || sharesTotal > 1000000) sharesTotal = originalBase;
+  let sharesComplete = sharesTotal > 0 && Math.abs(totalPercent - 100) < 0.05;
   for (const row of rows) {
     if (!(row.percent > 0) || !sharesTotal) {
       row.share = null;
       continue;
     }
-    /* الأسهم تُشتق من الكسر الدقيق (البسط/المقام) — لا من النسبة المقربة،
-       وإلا صار نصف السهم في المناسخات سهماً كاملًا (مثلًا 17.5 ← 18). */
-    const exact = (row._fraction ?? row.percent / 100) * sharesTotal;
+    /* الأسهم من الكسر الدقيق (بسط/مقام) — لا من النسبة المقربة،
+       وإلا صار نصف السهم في المناسخات سهماً كاملاً (مثلًا 17.5 ← 18). */
+    const exact = row._frac
+      ? (row._frac.n * sharesTotal) / row._frac.d
+      : (row.percent * sharesTotal) / 100;
     const rounded = Math.round(exact);
-    row.share = Math.abs(exact - rounded) < 1e-6 ? rounded : null;
+    /* الكسر الدقيق يُقبل بفرق عائم ضئيل، والمسار الاحتياطي (بلا كسر) بنسبة محفوظة بمقام ٦ */
+    row.share = Math.abs(exact - rounded) < (row._frac ? 1e-6 : 1e-3) ? rounded : null;
     if (row.share === null) sharesComplete = false;
   }
-  if (depth === 0) for (const row of rows) delete row._fraction;
+  if (depth === 0) for (const row of rows) delete row._frac;
 
   return {
     school: farz.school,
@@ -276,8 +312,11 @@ export function computeEstateShares({ heirs = [], school = 'shafii', assets = []
       debts: Number(debts.toFixed(2)),
       net,
       shares_total: sharesTotal || null,
+      shares_original: originalBase || null,
+      shares_corrected: Boolean(sharesTotal && originalBase && sharesTotal !== originalBase),
       shares_complete: sharesComplete,
       share_value: sharesTotal ? Number((net / sharesTotal).toFixed(2)) : null,
+      manasikh,
       area_sqm: Number(totalArea.toFixed(4)),
       area_by_unit: Object.fromEntries(
         Object.keys(SURVEY_UNITS).map((unit) => [unit, areaFromSqm(totalArea, unit)])
@@ -932,7 +971,14 @@ function heirAreaText(a, pct) {
 }
 
 /** «٩ أسهم» أو النسبة لمن لم تصحّ له أسهم صحيحة */
-const heirSharesText = (heir) => (heir.share ? `${numText(heir.share)} سهماً` : `${numText(heir.percent)}%`);
+/** «٩ أسهم» / «٥ سهماً» — مطابقة العدد في المطبوعات الشرعية */
+const sharesTextOf = (count) => {
+  const value = num(count);
+  const word = value === 1 ? 'سهم' : value === 2 ? 'سهمان' : value >= 3 && value <= 10 ? 'أسهم' : 'سهماً';
+  return `${numText(value)} ${word}`;
+};
+
+const heirSharesText = (heir) => (heir.share ? sharesTextOf(heir.share) : `${numText(heir.percent)}%`);
 
 /** نصيب الوارث من الديون ونفقات القسمة */
 const heirDebts = (data, heir) => (num(data.inheritance.totals.debts) * heir.percent) / 100;
@@ -1097,16 +1143,47 @@ function committeeNames(data, role) {
     .join('، ');
 }
 
+/** مقطع تصحيح المسألة الجامع — يُطبع حين لا ينقسم نصيب متوفى على أصل المسألة */
+function correctionBlock(data) {
+  const t = data.inheritance.totals;
+  const deceased = t.manasikh || [];
+  if (!t.shares_corrected || !deceased.length) return '';
+  const factor = Number.isInteger(t.shares_total / t.shares_original) ? t.shares_total / t.shares_original : null;
+  return `<div class="est-section"><h3>تصحيح المسألة الجامع</h3>
+    <p>لأن نصيب ${esc(
+      deceased.map((d) => d.name).join(' و')
+    )} لم ينقسم على أصل المسألة (${numText(
+      t.shares_original
+    )})، صُحّحت المسألة بالجامع إلى ${numText(t.shares_total)}${
+      factor ? ` (أي ${numText(t.shares_original)} × ${factor})` : ''
+    }، وقيمة السهم ${numText(t.share_value)} ريال.</p>
+    <table class="kv"><thead><tr><th>المتوفى قبل القسمة</th><th>نصيبه من أصل المسألة</th><th>ورثته</th><th>عددهم</th></tr></thead><tbody>
+      ${deceased
+        .map(
+          (d) =>
+            `<tr><td>${esc(d.name)}</td><td>${numText(d.base_share)} من ${numText(
+              t.shares_original
+            )}</td><td>${esc(d.heirs.join('، '))}</td><td>${d.heirs.length}</td></tr>`
+        )
+        .join('')}
+    </tbody></table>
+    <p class="small muted">وأنصبة الورثة في الجدول التالي محسوبة على الجامع، ومجموعها ${sharesTextOf(
+      (data.inheritance.rows || []).reduce((sum, r) => sum + (r.share || 0), 0)
+    )}.</p>
+  </div>`;
+}
+
 /** صدر وثيقة التركيز/الفرز: الورثة وتصحيح المسألة وقيم الأنصبة */
 function estatePreamble(data, kind) {
   const c = data.case;
   const t = data.inheritance.totals;
   const rows = data.inheritance.rows.filter((r) => r.percent > 0);
   const heirsList = rows
-    .map((r) => `${r.name} (${r.share ? `${r.share} سهماً` : `${r.percent}%`} — ${numText(r.amount)} ريال)`)
+    .map((r) => `${r.name} (${r.share ? sharesTextOf(r.share) : `${r.percent}%`} — ${numText(r.amount)} ريال)`)
     .join('، ');
   const appraisers = committeeNames(data, 'عدل');
   const engineers = committeeNames(data, 'مهندس مساح');
+  const correction = correctionBlock(data);
   return `<div class="est-section"><h3>${kind === 'farz' ? 'صدر الفرز' : 'صدر التركيز'}</h3>
     <p>بخصوص تركة المرحوم/ة ${esc(c.deceased_name)} — ملف التركة رقم ${esc(c.case_no)} — بعد حصر المتروك ومسحه وتقييمه${
       appraisers ? ` على يد العدول ${esc(appraisers)}` : ''
@@ -1114,9 +1191,11 @@ function estatePreamble(data, kind) {
       t.gross
     )} ريال، وبعد خصم الديون ونفقات القسمة ${numText(t.debts)} ريال يكون الصافي ${numText(t.net)} ريال.</p>
     <p>${esc(
-      `وقد صحت المسألة الميراثية من ${numText(t.shares_total)} سهماً، قيمة السهم ${numText(t.share_value)} ريال`
+      `وقد صحت المسألة الميراثية من ${sharesTextOf(t.shares_total)}${
+        t.shares_corrected ? ` بالتصحيح الجامع (أصلها ${sharesTextOf(t.shares_original)})` : ''
+      }، قيمة السهم ${numText(t.share_value)} ريال`
     )}، وكان نصيب كل وارث كما يلي: ${esc(heirsList)}.</p>
-  </div>`;
+  </div>${correction}`;
 }
 
 /** صفحة «المتعين لفلان»: أنصبة الوارث من كل أصل */
@@ -1160,7 +1239,7 @@ function heirFarzNarrative(data, heir) {
   return `<div class="est-section heir-block">
     <p>فالذي تعيّن لـ(${esc(heir.name)}) من تركة مورثه، والنصيب الشرعي ${esc(heirSharesText(heir))} من أصل ${
       data.inheritance.totals.shares_total ? numText(data.inheritance.totals.shares_total) : '—'
-    } سهماً، بما قيمته ${numText(heir.amount)} ريال، هو ما يلي: ${
+    }، بما قيمته ${numText(heir.amount)} ريال، هو ما يلي: ${
       items.length ? items.join('، ') : 'لا أصول محصورة في الملف بعد'
     }.</p>
     ${
@@ -1183,13 +1262,13 @@ function deliveryBody(data) {
   const sharesTotal = data.inheritance.totals.shares_total;
   return `
     <p>أقرّ الوارث الموقّع أدناه باستلام نصيبه المفرَّز في ملف التركة رقم ${esc(data.case.case_no)}${
-      sharesTotal ? ` — المصحّحة من ${numText(sharesTotal)} سهماً` : ''
+      sharesTotal ? ` — المصحّحة من ${sharesTextOf(sharesTotal)}` : ''
     }، وخلوّ ذمة المكتب من أي التزام لاحق بشأنه.</p>
     <table class="kv"><thead><tr><th>الوارث</th><th>النصيب</th><th>الأعيان المتعينة</th><th>المساحة (م²)</th><th>الصافي (ريال)</th><th>تاريخ الاستلام</th><th>التوقيع</th></tr></thead><tbody>
       ${source
         .map((r) => {
           const shares =
-            r.share != null ? `${numText(r.share)} سهماً (${numText(r.percent)}%)` : `${numText(r.percent)}%`;
+            r.share != null ? `${sharesTextOf(r.share)} (${numText(r.percent)}%)` : `${numText(r.percent)}%`;
           return `<tr><td>${esc(r.name)}</td><td>${esc(shares)}</td><td>${esc(
             r.allocation || data.assets.map((a) => a.title).join(' / ')
           )}</td><td>${numText(r.area_sqm)}</td><td>${numText(r.amount)}</td><td>${esc(

@@ -188,13 +188,24 @@ test('المناسخات: نصيب الوارث المتوفى ينتقل إلى
   });
   assert.equal(result.valid, true);
   assert.ok(result.rows.some((r) => r.via.includes('مناسخة')));
-  /* الأسهم من الكسور الدقيقة: نصيب الحفيد 5/6 × 7/8 × 24 = 17.5 سهماً
-     فلا يُقرَّب إلى 18، ويُعلن أن المسألة تحتاج تصحيحاً جامعاً */
+  /* الكسور الدقيقة: نصيب الحفيد 5/6 × 7/8 = 35/48، فتُصحَّح المسألة
+     بالجامع من 6 إلى 48 سهماً بدل تقريب 17.5 إلى 18 */
   const grand = result.rows.find((r) => r.name === 'حفيد');
-  assert.equal(grand.share, null);
-  assert.equal(result.totals.shares_total, 6);
-  assert.equal(result.totals.shares_complete, false);
-  assert.equal('_fraction' in grand, false);
+  const widow = result.rows.find((r) => r.name === 'زوجة الابن');
+  const father = result.rows.find((r) => r.name === 'الأب');
+  assert.equal(grand.share, 35);
+  assert.equal(widow.share, 5);
+  assert.equal(father.share, 8);
+  assert.equal(result.totals.shares_original, 6);
+  assert.equal(result.totals.shares_total, 48);
+  assert.equal(result.totals.shares_corrected, true);
+  assert.equal(result.totals.shares_complete, true);
+  assert.equal(result.rows.reduce((s, r) => s + (r.share || 0), 0), 48);
+  assert.equal(result.totals.manasikh.length, 1);
+  assert.equal(result.totals.manasikh[0].name, 'الابن المتوفى');
+  assert.equal(result.totals.manasikh[0].base_share, 5);
+  assert.deepEqual(result.totals.manasikh[0].heirs, ['زوجة الابن', 'حفيد']);
+  assert.equal('_frac' in grand, false);
   assert.ok(result.notes.some((n) => n.includes('مناسخة')));
   assert.ok(Math.abs(result.rows.reduce((s, r) => s + r.amount, 0) - 120000) < 0.2);
 
@@ -208,6 +219,7 @@ test('المناسخات: نصيب الوارث المتوفى ينتقل إلى
   });
   const onlyGrand = clean.rows.find((r) => r.name === 'حفيد وحيد');
   assert.equal(clean.totals.shares_total, 6);
+  assert.equal(clean.totals.shares_corrected, false);
   assert.equal(onlyGrand.share, 5);
   assert.equal(clean.totals.shares_complete, true);
   assert.equal(onlyGrand.amount, 100000);
@@ -429,5 +441,35 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   /* المدير وحده يعدّل المحضر المؤرشف */
   const adminEdit = await call('PATCH', `/api/est/cases/${caseId}/sessions/${sessionId}`, { place: 'تعديل المدير' }, { user: ADMIN });
   assert.equal(adminEdit.status, 423);
+
+  /* تصحيح المسألة الجامع يظهر في مطبوع التراكيز (وفاة قبل القسمة) */
+  const jami = await call('POST', '/api/est/cases', {
+    subject: 'قسمة تركة فيها وفاة قبل القسمة',
+    deceased: { name: 'المورث الثاني', death_date: '2026-03-01' },
+    heirs: [
+      { name: 'الأب', relation: 'father' },
+      {
+        name: 'الابن المتوفى',
+        relation: 'son',
+        status: 'متوفى',
+        sub_heirs: [
+          { name: 'زوجة الابن', relation: 'wife' },
+          { name: 'حفيد', relation: 'son' },
+        ],
+      },
+    ],
+    assets: [{ title: 'أرض', area: 1, unit: 'قصبة هادوي', value: 1200000 }],
+  });
+  assert.equal(jami.status, 201, JSON.stringify(jami.data));
+  const jamiCase = await call('GET', `/api/est/cases/${jami.data.case.id}`);
+  assert.equal(jamiCase.data.inheritance.totals.shares_total, 48);
+  assert.equal(jamiCase.data.inheritance.totals.shares_original, 6);
+  assert.equal(jamiCase.data.inheritance.totals.shares_corrected, true);
+  const jamiPrint = await call('GET', `/api/est/cases/${jami.data.case.id}/print/tarkeaz`);
+  assert.equal(jamiPrint.status, 200);
+  assert.match(jamiPrint.data, /تصحيح المسألة الجامع/);
+  assert.match(jamiPrint.data, /48 سهماً/);
+  assert.match(jamiPrint.data, /35 سهماً/);
+
   assert.ok(fs.existsSync(path.join(tmp, 'est.db')));
 });

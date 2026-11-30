@@ -1416,7 +1416,11 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
             </p>
             {kind !== 'delivery' && sharesTotal ? (
               <p className="muted small">
-                صحة المسألة من {sharesTotal} سهماً — قيمة السهم {fmtMoney(data.inheritance.totals.share_value)} ريال.
+                صحة المسألة من {sharesTotal} سهماً
+                {data.inheritance.totals.shares_corrected
+                  ? ` بالتصحيح الجامع (أصلها ${data.inheritance.totals.shares_original})`
+                  : ''}{' '}
+                — قيمة السهم {fmtMoney(data.inheritance.totals.share_value)} ريال.
               </p>
             ) : null}
             {kind === 'farz' && (
