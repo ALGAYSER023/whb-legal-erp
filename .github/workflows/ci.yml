@@ -1,0 +1,46 @@
+name: CI — بناء واختبارات وثغرات
+
+on:
+  push:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+# فحص فقط: لا حاجة لأي صلاحية كتابة
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: البناء واختبارات farz وتدقيق الثغرات
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: جلب المستودع
+        uses: actions/checkout@v4
+
+      - name: تهيئة Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      # npm ci يثبّت من package-lock.json حرفيًا ويفشل إن كان الملف غير متزامن مع package.json
+      - name: تثبيت الاعتماديات
+        run: npm ci
+
+      # يفشل عند وجود ثغرة عالية أو حرجة (المتوسطة تُعرض في السجل دون إفشال البناء)
+      - name: تدقيق الثغرات (عالية وحرجة)
+        run: npm audit --audit-level=high
+
+      - name: البناء (TypeScript + Vite)
+        run: npm run build
+
+      - name: اختبارات الفروض الشرعية
+        run: npm run test:farz
