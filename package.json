@@ -22,7 +22,8 @@
     "electron": "electron .",
     "electron:dir": "npm run build && electron-builder --dir --win",
     "dist:win": "npm run build && electron-builder --win nsis",
-    "test:arb": "node --test tests/arb-engine.test.mjs"
+    "test:arb": "node --test tests/arb-engine.test.mjs",
+    "test:est": "node --test tests/est-engine.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

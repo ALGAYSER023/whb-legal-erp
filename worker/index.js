@@ -19,6 +19,7 @@ import { buildPdfFromJpegs, jpegSize } from './pdf.js';
 import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
 import { handleArbRoutes, ensureArbSchema } from './arb-engine.js';
+import { handleEstRoutes, handleEstFieldRoutes, ensureEstSchema } from './est-engine.js';
 import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
 import { handleDraftRoutes } from './drafts-extra.js';
@@ -254,6 +255,7 @@ export async function ensureSchema(env) {
       }
     }
     await ensureArbSchema(env);
+    await ensureEstSchema(env);
     await ensureLibraryFts(env);
     await env.DB.prepare(
       "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES ('2026-11-23-rebuild-v2', ?)"
@@ -445,6 +447,15 @@ const RESTORE_ORDER = [
   'arb_exhibits',
   'arb_awards',
   'arb_post_award',
+  'est_cases',
+  'est_experts',
+  'est_heirs',
+  'est_assets',
+  'est_liabilities',
+  'est_survey_data',
+  'est_sessions',
+  'est_exhibits',
+  'est_distributions',
   'estate_cases',
   'estate_heirs',
   'estate_parcels',
@@ -2044,6 +2055,12 @@ async function handleApi(request, env, url) {
     const token = readCookie(request, SESSION_COOKIE) || bearerToken(request);
     if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256hex(token)).run();
     return json({ ok: true }, 200, { 'Set-Cookie': cookieHeader(request, '', 0) });
+  }
+
+  /* ---- البوابة الميدانية للعدول والمهندس المساحي: دخول مستقل بلا حساب مكتب ---- */
+  if (seg[1] === 'est' && seg[2] === 'field') {
+    const fieldResponse = await handleEstFieldRoutes({ request, env, method, seg, sameOrigin });
+    if (fieldResponse) return fieldResponse;
   }
 
   /* ---- كل ما يلي يتطلب جلسة ---- */
@@ -3969,6 +3986,10 @@ async function handleApi(request, env, url) {
   /* ---- ملف التركة الكامل: ورثة/فروض/مواضع/جلسات/محاضر/تراكيز/تدقيق ---- */
   const estateResponse = await handleEstateRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (estateResponse) return estateResponse;
+
+  /* ---- منظومة القسمة والتركات المستقلة: ملفات/هيئة/ورثة/أصول/مسح/جلسات/حوافظ/فروز ---- */
+  const estEngineResponse = await handleEstRoutes({ request, env, method, seg, user, perms, sameOrigin });
+  if (estEngineResponse) return estEngineResponse;
 
   /* ---- منظومة التحكيم المستقلة: ملفات/أطراف/جلسات/حوافظ/أحكام/إيداع ---- */
   const arbEngineResponse = await handleArbRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });

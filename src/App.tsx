@@ -16,6 +16,7 @@ import CasesPage from './pages/CasesPage';
 import HearingsPage from './pages/HearingsPage';
 import FinancePage from './pages/FinancePage';
 import EstatesPage from './pages/EstatesPage';
+import EstatesWorkspace from './pages/EstatesWorkspace';
 import ArbitrationPage from './pages/ArbitrationPage';
 import ArbitrationWorkspace from './pages/ArbitrationWorkspace';
 import MobileApp from './pages/MobileApp';
@@ -39,6 +40,7 @@ const PERM_OF: Record<string, string> = {
   '/arbitration': 'arbitration',
   '/arbitration/legacy': 'arbitration',
   '/estates': 'estates',
+  '/estates/legacy': 'estates',
   '/library': 'library',
   '/mobile': 'read',
   '/settings': 'settings',
@@ -188,7 +190,8 @@ export default function App() {
         <Route path="/finance" element={<FinancePage />} />
         <Route path="/arbitration" element={<ArbitrationWorkspace />} />
         <Route path="/arbitration/legacy" element={<ArbitrationPage />} />
-        <Route path="/estates" element={<EstatesPage />} />
+        <Route path="/estates" element={<EstatesWorkspace />} />
+        <Route path="/estates/legacy" element={<EstatesPage />} />
         <Route path="/documents" element={<ModulePage moduleKey="documents" />} />
         <Route path="/drafts" element={<DraftsPage />} />
         <Route path="/mobile" element={<MobileApp />} />

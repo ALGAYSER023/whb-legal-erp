@@ -4,6 +4,7 @@ import { api, isNetworkError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { getServerUrl, isNativeApp, saveDeviceToken } from '../lib/connection';
 import BrandLogo from '../components/BrandLogo';
+import MobileEstates from '../components/MobileEstates';
 import { BRAND } from '../../shared/brand.js';
 
 export default function Login() {
@@ -134,6 +135,9 @@ export default function Login() {
           </>
         )}
       </form>
+      <div className="est-login-field">
+        <MobileEstates />
+      </div>
     </div>
   );
 }

@@ -1,0 +1,2510 @@
+/**
+ * منظومة قضايا القسمة والتركات المستقلة — قلب الخادم.
+ *
+ * عزل تام عن قضايا المكتب العادية: تسعة جداول مستقلة
+ * (est_cases, est_experts, est_heirs, est_assets, est_liabilities,
+ *  est_survey_data, est_sessions, est_exhibits, est_distributions)
+ * وملفاتها تمر عبر نفس مخزن FILES المشفّر، ولا تُفتح إلا لمن يملك وحدة
+ * «المواريث»، مع بوابة ميدانية مستقلة للعدول والمهندس المساحي.
+ *
+ * كل المطبوعات تُبنى من ترويسة المكتب الديناميكية (office_settings + license)
+ * ولا يوجد أي اسم مكتب ثابت في هذا الملف.
+ */
+
+import { computeFarz } from './farz.js';
+import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
+import { BRAND } from '../shared/brand.js';
+import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
+
+const ok = (data, status = 200) => Response.json(data, { status });
+const fail = (message, status = 400) => Response.json({ error: message }, { status });
+const uid = () => crypto.randomUUID();
+const stamp = () => new Date().toISOString();
+const today = () => stamp().slice(0, 10);
+const text = (v, max = 500) => String(v ?? '').trim().slice(0, max);
+const num = (v, fallback = 0) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const parseJson = (value, fallback) => {
+  if (!value) return fallback;
+  try {
+    return JSON.parse(value) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+export const EST_STATUS = ['قيد الحصر', 'قيد النظر', 'قيد القسمة', 'منتهي'];
+export const COMMISSION_TYPES = ['قضائي', 'رضائي'];
+export const EXPERT_ROLES = ['قسّام', 'عدل', 'مهندس مساح', 'أمين سر', 'مسؤول مالي'];
+export const ASSET_KINDS = ['عقار', 'منقول', 'رصيد بنكي', 'أسهم'];
+export const LIABILITY_KINDS = ['دين للورثة', 'دين للغير', 'مصاريف تجهيز', 'وصية نافذة', 'أتعاب قسامين', 'أتعاب عدول', 'أتعاب مهندس'];
+export const PROOF_TYPES = ['انحصار وراثة رسمي', 'قرار إحالة من المحكمة', 'اتفاق تحكيم وقسمة رضائي'];
+export const EXHIBIT_TYPES = ['بصيرة', 'صك', 'هوية', 'وكالة', 'تقرير مسح', 'كروكي', 'أخرى'];
+export const DISTRIBUTION_KINDS = ['tarkeaz', 'farz', 'delivery'];
+export const DISTRIBUTION_LABELS = { tarkeaz: 'تراكيز القسمة', farz: 'فروز القسمة', delivery: 'استمارة تسليم الفروز' };
+
+/** وحدات القياس اليمنية المرجعية — القيم المتعارف عليها عند المساحين */
+export const SURVEY_UNITS = {
+  'قصبة هادوي': 29.16,
+  'قصبة عشاري': 20.25,
+  'متر مربع': 1,
+};
+
+/** مهلة الاعتراض على تقرير الخبير المساحي (يومًا من تاريخ التقرير) */
+export const SURVEY_OBJECTION_DAYS = 14;
+/** سن الرشد لتنبيه بلوغ القصر */
+export const MINOR_MAJORITY_AGE = 18;
+/** نافذة تنبيهات المهل (يومًا) */
+export const DEADLINE_ALERT_WINDOW_DAYS = 60;
+
+/* ------------------------------------------------------------------ */
+/* دوال نقية قابلة للاختبار                                            */
+/* ------------------------------------------------------------------ */
+
+/** EST-2026-001 */
+export function formatCaseNo(year, seq) {
+  return `EST-${year}-${String(seq).padStart(3, '0')}`;
+}
+
+/** EST-2026-001-MIN-1 */
+export function formatMinuteNo(caseNo, seq) {
+  return `${caseNo}-MIN-${Number(seq) || 1}`;
+}
+
+/** EST-2026-001-MIN-1-H1-01 */
+export function formatExhibitCode(minuteNo, heirSeq, seq) {
+  return `${minuteNo}-H${Number(heirSeq) || 1}-${String(seq).padStart(2, '0')}`;
+}
+
+/** تحويل المساحة إلى متر مربع حسب الوحدة اليمنية */
+export function areaToSqm(area, unit) {
+  const factor = SURVEY_UNITS[unit] || 1;
+  return Number((num(area) * factor).toFixed(4));
+}
+
+/** تحويل متر مربع إلى وحدة يمنية */
+export function areaFromSqm(sqm, unit) {
+  const factor = SURVEY_UNITS[unit] || 1;
+  return Number((num(sqm) / factor).toFixed(4));
+}
+
+export function addYears(isoDate, years) {
+  const base = String(isoDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(base)) return null;
+  const d = new Date(`${base}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  d.setUTCFullYear(d.getUTCFullYear() + Number(years || 0));
+  return d.toISOString().slice(0, 10);
+}
+
+/** مهلة الاعتراض على تقرير المسح */
+export function surveyObjectionDue(surveyDate) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(surveyDate || '')) ? addDays(surveyDate, SURVEY_OBJECTION_DAYS) : null;
+}
+
+/** تاريخ بلوغ القاصر سن الرشد */
+export function majorityDate(birthDate) {
+  return addYears(birthDate, MINOR_MAJORITY_AGE);
+}
+
+const RELATION_GROUPS = {
+  maternalBrother: 'maternal',
+  maternalSister: 'maternal',
+  nephew: 'uncle',
+};
+
+const relationKey = (relation) => RELATION_GROUPS[relation] || relation;
+
+const hasSubHeirs = (h) => Array.isArray(h?.sub_heirs) && h.sub_heirs.some((s) => text(s?.name));
+
+/**
+ * التوزيع الشرعي الكامل: فروض/عصبات/حجب + المناسخات المتكررة + الأنصبة
+ * المالية والمساحية لكل وارث. كل الحساب بكسر دقيق داخل computeFarz.
+ *
+ * @returns {{farz:any, rows:any[], totals:any, valid:boolean, notes:string[], warnings:string[]}}
+ */
+export function computeEstateShares({ heirs = [], school = 'shafii', assets = [], liabilities = [], grossValue = 0, depth = 0 } = {}) {
+  const prepared = (heirs || [])
+    .filter((h) => text(h?.name))
+    .map((h) =>
+      h.status === 'متوفى' && hasSubHeirs(h) ? { ...h, status: 'حي', original_status: 'متوفى' } : h
+    );
+
+  const farz = computeFarz(prepared, { school });
+  const rowByKey = new Map((farz.rows || []).map((r) => [r.key, r]));
+
+  const grossAssets = (assets || []).reduce((sum, a) => sum + num(a.value), 0);
+  const gross = grossAssets > 0 ? grossAssets : num(grossValue);
+  const debts = (liabilities || []).reduce((sum, l) => sum + num(l.amount), 0);
+  const net = Math.max(0, Number((gross - debts).toFixed(2)));
+
+  const totalArea = (assets || []).reduce(
+    (sum, a) => sum + (a.area_sqm != null ? num(a.area_sqm) : areaToSqm(a.area, a.unit)),
+    0
+  );
+
+  const notes = [...(farz.notes || [])];
+  const warnings = [...(farz.warnings || [])];
+  const rows = [];
+
+  for (const h of prepared) {
+    const row = rowByKey.get(relationKey(h.relation));
+    if (!row) {
+      rows.push({
+        heir_id: h.id || null,
+        heir_seq: h.heir_seq || null,
+        name: h.name,
+        relation: h.relation,
+        percent: 0,
+        fraction: '0',
+        amount: 0,
+        area_sqm: 0,
+        basis: 'محجوب أو لا نصيب له',
+        members: 1,
+        via: '',
+      });
+      continue;
+    }
+    const members = Math.max(1, Number(row.count) || 1);
+    const percent = row.percent / members;
+    rows.push({
+      heir_id: h.id || null,
+      heir_seq: h.heir_seq || null,
+      name: h.name,
+      relation: h.relation,
+      percent: Number(percent.toFixed(6)),
+      fraction: row.fractionText && members === 1 ? row.fractionText : `${row.fractionText}/${members}`,
+      amount: Number(((net * percent) / 100).toFixed(2)),
+      area_sqm: Number(((totalArea * percent) / 100).toFixed(4)),
+      basis: row.basis,
+      members,
+      via: '',
+    });
+  }
+
+  /* المناسخات: نصيب الوارث المتوفى ينتقل إلى ورثته هو، تكرارًا */
+  if (depth < 4) {
+    const next = [];
+    for (const row of rows) {
+      const source = prepared.find((h) => h.id && h.id === row.heir_id) || prepared.find((h) => h.name === row.name);
+      if (source && source.original_status === 'متوفى' && hasSubHeirs(source) && row.percent > 0) {
+        const sub = computeEstateShares({
+          heirs: source.sub_heirs,
+          school,
+          assets: [],
+          liabilities: [],
+          grossValue: row.amount,
+          depth: depth + 1,
+        });
+        for (const sr of sub.rows) {
+          if (!(sr.percent > 0)) continue;
+          next.push({
+            ...sr,
+            heir_id: null,
+            name: sr.name,
+            percent: Number(((row.percent * sr.percent) / 100).toFixed(6)),
+            amount: Number(((row.amount * sr.percent) / 100).toFixed(2)),
+            area_sqm: Number(((row.area_sqm * sr.percent) / 100).toFixed(4)),
+            via: `مناسخة ${source.name}`,
+          });
+        }
+        notes.push(`مناسخة: نصيب «${source.name}» (${row.percent.toFixed(2)}%) انتقل إلى ورثته.`);
+      } else {
+        next.push(row);
+      }
+    }
+    rows.length = 0;
+    rows.push(...next);
+  }
+
+  const totalPercent = Number(rows.reduce((sum, r) => sum + r.percent, 0).toFixed(4));
+  const valid = rows.some((r) => r.percent > 0) && Math.abs(totalPercent - 100) < 0.05;
+  if (rows.some((r) => r.percent > 0) && !valid) {
+    warnings.push(`مجموع الأنصبة ${totalPercent}% — يجب أن يكتمل التوزيع 100% قبل الحفظ أو الطباعة.`);
+  }
+
+  return {
+    school: farz.school,
+    school_label: farz.school_label,
+    base: farz.base,
+    rows,
+    totals: {
+      gross: Number(gross.toFixed(2)),
+      debts: Number(debts.toFixed(2)),
+      net,
+      area_sqm: Number(totalArea.toFixed(4)),
+      area_by_unit: Object.fromEntries(
+        Object.keys(SURVEY_UNITS).map((unit) => [unit, areaFromSqm(totalArea, unit)])
+      ),
+    },
+    totalPercent,
+    valid,
+    notes,
+    warnings,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* المخطط — إنشاء آمن وتوسعة أعمدة                                      */
+/* ------------------------------------------------------------------ */
+const EST_TABLES = [
+  `CREATE TABLE IF NOT EXISTS est_cases (
+    id TEXT PRIMARY KEY,
+    case_no TEXT NOT NULL UNIQUE,
+    opened_at TEXT NOT NULL,
+    request_date TEXT,
+    subject TEXT NOT NULL,
+    legal_ref TEXT,
+    cluster_json TEXT NOT NULL DEFAULT '[]',
+    commission_type TEXT NOT NULL DEFAULT 'رضائي',
+    commission_file_key TEXT,
+    commission_file_name TEXT,
+    deceased_name TEXT NOT NULL,
+    deceased_death_date TEXT,
+    deceased_cert_no TEXT,
+    deceased_national_id TEXT,
+    proof_type TEXT,
+    proof_date TEXT,
+    proof_source TEXT,
+    proof_file_key TEXT,
+    proof_file_name TEXT,
+    secretary TEXT,
+    finance_officer TEXT,
+    objection_filed_at TEXT,
+    draft_preamble TEXT,
+    draft_facts TEXT,
+    draft_concentration TEXT,
+    draft_distribution TEXT,
+    school TEXT NOT NULL DEFAULT 'shafii',
+    status TEXT NOT NULL DEFAULT 'قيد الحصر',
+    final_locked INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS est_experts (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    name TEXT NOT NULL,
+    selection_party TEXT,
+    id_number TEXT,
+    phone TEXT,
+    username TEXT,
+    password_hash TEXT,
+    mobile_access INTEGER NOT NULL DEFAULT 0,
+    field_token_hash TEXT,
+    field_token_expires TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS est_heirs (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    heir_seq INTEGER NOT NULL DEFAULT 1,
+    name TEXT NOT NULL,
+    gender TEXT NOT NULL DEFAULT 'ذكر',
+    relation TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'حي',
+    birth_date TEXT,
+    death_date TEXT,
+    guardian TEXT,
+    guardian_relation TEXT,
+    guardian_phone TEXT,
+    guardian_document_id TEXT,
+    sub_heirs_json TEXT NOT NULL DEFAULT '[]',
+    notes TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS est_assets (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'عقار',
+    origin TEXT NOT NULL DEFAULT 'إرث',
+    title TEXT NOT NULL,
+    location TEXT,
+    boundary_north TEXT,
+    boundary_south TEXT,
+    boundary_east TEXT,
+    boundary_west TEXT,
+    deed_no TEXT,
+    area REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'متر مربع',
+    area_sqm REAL NOT NULL DEFAULT 0,
+    value REAL NOT NULL DEFAULT 0,
+    photos_json TEXT NOT NULL DEFAULT '[]',
+    notes TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS est_liabilities (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    amount REAL NOT NULL DEFAULT 0,
+    beneficiary TEXT,
+    due_date TEXT,
+    payment_method TEXT NOT NULL DEFAULT 'على الورثة كلٌّ بقدر نصيبه',
+    receipt_no TEXT,
+    receipt_file_key TEXT,
+    receipt_file_name TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS est_survey_data (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    asset_id TEXT NOT NULL UNIQUE,
+    method TEXT NOT NULL DEFAULT 'رقمي',
+    area REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'متر مربع',
+    area_sqm REAL NOT NULL DEFAULT 0,
+    value REAL NOT NULL DEFAULT 0,
+    surveyor TEXT,
+    survey_date TEXT,
+    report_file_key TEXT,
+    report_file_name TEXT,
+    map_file_key TEXT,
+    map_file_name TEXT,
+    objection_status TEXT NOT NULL DEFAULT 'none',
+    notes TEXT,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS est_sessions (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 1,
+    minute_no TEXT NOT NULL,
+    session_date TEXT,
+    session_time TEXT,
+    place TEXT,
+    attendees TEXT,
+    decisions TEXT,
+    next_date TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    minutes_file_key TEXT,
+    minutes_file_name TEXT,
+    archived_at TEXT,
+    archived_by TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS est_exhibits (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    session_seq INTEGER NOT NULL DEFAULT 1,
+    heir_id TEXT,
+    heir_seq INTEGER,
+    ref_code TEXT NOT NULL UNIQUE,
+    doc_type TEXT NOT NULL DEFAULT 'بصيرة',
+    minute_page TEXT,
+    title TEXT NOT NULL,
+    description TEXT,
+    file_key TEXT,
+    file_name TEXT,
+    mime TEXT,
+    size INTEGER NOT NULL DEFAULT 0,
+    locked INTEGER NOT NULL DEFAULT 0,
+    submitted_at TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS est_distributions (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'draft',
+    signed_file_key TEXT,
+    signed_file_name TEXT,
+    signed_at TEXT,
+    signed_by TEXT,
+    court_name TEXT,
+    court_reg_no TEXT,
+    locked INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(case_id, kind)
+  )`,
+];
+
+const EST_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_est_experts_case ON est_experts(case_id)',
+  'CREATE INDEX IF NOT EXISTS idx_est_heirs_case ON est_heirs(case_id, heir_seq)',
+  'CREATE INDEX IF NOT EXISTS idx_est_assets_case ON est_assets(case_id, sort_order)',
+  'CREATE INDEX IF NOT EXISTS idx_est_liabilities_case ON est_liabilities(case_id)',
+  'CREATE INDEX IF NOT EXISTS idx_est_sessions_case ON est_sessions(case_id, seq)',
+  'CREATE INDEX IF NOT EXISTS idx_est_exhibits_case ON est_exhibits(case_id, session_seq)',
+  'CREATE INDEX IF NOT EXISTS idx_est_distributions_case ON est_distributions(case_id, kind)',
+];
+
+const isAdmin = (user) => user?.role === 'admin';
+
+export async function ensureEstSchema(env) {
+  for (const sql of EST_TABLES) await env.DB.prepare(sql).run();
+  for (const sql of EST_INDEXES) {
+    try {
+      await env.DB.prepare(sql).run();
+    } catch {
+      /* فهرس موجود — لا يوقف العمل */
+    }
+  }
+  const additions = [
+    ['est_cases', 'objection_filed_at', 'TEXT'],
+    ['est_cases', 'draft_preamble', 'TEXT'],
+    ['est_cases', 'draft_facts', 'TEXT'],
+    ['est_cases', 'draft_concentration', 'TEXT'],
+    ['est_cases', 'draft_distribution', 'TEXT'],
+  ];
+  for (const [table, column, def] of additions) {
+    try {
+      const info = await env.DB.prepare(`PRAGMA table_info("${table}")`).all();
+      const cols = (info.results || []).map((c) => c.name);
+      if (cols.length && !cols.includes(column)) {
+        await env.DB.prepare(`ALTER TABLE "${table}" ADD COLUMN ${column} ${def}`).run();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* كلمات المرور والجلسات الميدانية                                      */
+/* ------------------------------------------------------------------ */
+const b64 = (bytes) => btoa(String.fromCharCode.apply(null, bytes));
+
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const bits = await pbkdf2(password, salt);
+  return `pbkdf2$100000$${b64(salt)}$${b64(new Uint8Array(bits))}`;
+}
+
+async function pbkdf2(password, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  return crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, key, 256);
+}
+
+export async function verifyPassword(password, stored) {
+  const parts = String(stored || '').split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
+  const salt = Uint8Array.from(atob(parts[2]), (c) => c.charCodeAt(0));
+  const actual = b64(new Uint8Array(await pbkdf2(password, salt)));
+  const expected = parts[3];
+  if (actual.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < actual.length; i += 1) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(value)));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+const FIELD_TOKEN_DAYS = 30;
+
+/* ------------------------------------------------------------------ */
+/* أدوات التحقق                                                        */
+/* ------------------------------------------------------------------ */
+function fileKeyProblem(key, required = true) {
+  const value = text(key, 500);
+  if (!value) return required ? 'ارفع الملف أولًا (سكانر/PDF/صورة)' : '';
+  if (!value.startsWith('uploads/') || value.includes('..')) return 'مسار الملف غير صالح';
+  return '';
+}
+
+async function fileStoredProblem(env, key, required = true) {
+  const basic = fileKeyProblem(key, required);
+  if (basic) return basic;
+  const value = text(key, 500);
+  if (!value) return '';
+  if (env?.FILES?.head) {
+    try {
+      const obj = await env.FILES.head(value);
+      if (!obj) return 'الملف غير موجود في المخزن — أعد رفعه';
+    } catch {
+      /* مخزن غير مربوط — الصيغة صحيحة */
+    }
+  }
+  return '';
+}
+
+const canEditEst = (perms) => Boolean(perms?.canEdit);
+
+/* ------------------------------------------------------------------ */
+/* قراءة المكتب — ترويسة ديناميكية                                      */
+/* ------------------------------------------------------------------ */
+async function estOffice(env) {
+  const office = await readOffice(env);
+  const licenseOffice = env?.LICENSE?.office;
+  const licenseName = typeof licenseOffice === 'string' ? licenseOffice : licenseOffice?.name;
+  if (licenseName && (!office.name || office.name === BRAND.full)) {
+    office.name = String(licenseName).trim().slice(0, 200);
+  }
+  const defaultFooter = `${BRAND.full} — ${BRAND.tagline}`;
+  if (!office.footer || office.footer === defaultFooter) {
+    office.footer = [office.name, office.department].filter(Boolean).join(' — ');
+  }
+  return office;
+}
+
+/* ------------------------------------------------------------------ */
+/* ورقة الطباعة المشتركة                                               */
+/* ------------------------------------------------------------------ */
+function estSheet({ office, kind, title, ref, date, bodyHtml, extraCss = '' }) {
+  return `<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} — ${esc(office.name)}</title>
+<style>${sheetStyles({ page: 'A4 portrait' })}
+  .est-band { display:flex; justify-content:space-between; gap:10px; font-size:11.5px; color:var(--muted); margin-top:10px; }
+  .est-section { margin: 14px 0; }
+  .est-section h3 { font-size: 13px; color: var(--navy); margin: 0 0 6px; border-bottom: 1px solid #e3e8f2; padding-bottom: 4px; }
+  .est-section p { margin: 0 0 8px; font-size: 12.5px; line-height: 1.95; text-align: justify; }
+  .kv { width:100%; border-collapse: collapse; font-size: 11.5px; margin-top: 8px; }
+  .kv th, .kv td { border: 1px solid #dbe2ef; padding: 5px 7px; text-align: right; }
+  .kv th { background:#f3f6fc; color: var(--navy); font-weight: 600; }
+  .kv thead th { background:#e8eefb; }
+  .ruled .line { border-bottom: 1px dotted #9aa8c2; height: 28px; }
+  .sig-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px 24px; margin-top: 30px; }
+  .sig-grid div { border-top: 1px dashed #a9b6cf; padding-top: 6px; text-align: center; font-size: 11.5px; color: var(--muted); min-height: 48px; }
+  .map-note { border:1px dashed #a9b6cf; height:34mm; display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--muted); margin:8px 0; }
+  .total-row { background:#f7f9fe; font-weight:700; }
+  ${extraCss}
+</style></head>
+<body>
+  <div class="sheet">
+    ${letterheadHeader(office)}
+    <div class="est-band"><span>المرجع: ${esc(ref)}</span><span>التاريخ: ${esc(date || today())}</span></div>
+    <div class="doc-kind">${esc(kind)}</div>
+    <h1 class="doc-title">${esc(title)}</h1>
+    ${bodyHtml}
+    ${letterheadFooter(office)}
+  </div>
+  <div class="actions">
+    <button onclick="window.print()">طباعة / حفظ PDF</button>
+    <div class="hint">تُطبع الصفحة بترويسة المكتب المسجّلة في الإعدادات تلقائيًا.</div>
+  </div>
+</body></html>`;
+}
+
+const ruledLines = (n = 8) =>
+  `<div class="ruled">${Array.from({ length: n }, () => '<div class="line"></div>').join('')}</div>`;
+
+const paragraphs = (value, empty = '— لم يُحرَّر بعد —') => {
+  const blocks = String(value || '')
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (!blocks.length) return `<p class="muted">${esc(empty)}</p>`;
+  return blocks.map((b) => `<p>${esc(b).replace(/\n/g, '<br>')}</p>`).join('');
+};
+
+/* ------------------------------------------------------------------ */
+/* تحميل ملف التركة                                                    */
+/* ------------------------------------------------------------------ */
+const loadAll = (env, sql, ...params) =>
+  env.DB.prepare(sql)
+    .bind(...params)
+    .all()
+    .then((r) => r.results || []);
+
+export async function loadEstCase(env, caseId, schoolOverride) {
+  const row = await env.DB.prepare('SELECT * FROM est_cases WHERE id = ?').bind(caseId).first();
+  if (!row) return null;
+  const [experts, heirs, assets, liabilities, survey, sessions, exhibits, distributions] = await Promise.all([
+    loadAll(env, 'SELECT * FROM est_experts WHERE case_id = ? ORDER BY sort_order ASC', caseId),
+    loadAll(env, 'SELECT * FROM est_heirs WHERE case_id = ? ORDER BY heir_seq ASC, sort_order ASC', caseId),
+    loadAll(env, 'SELECT * FROM est_assets WHERE case_id = ? ORDER BY sort_order ASC', caseId),
+    loadAll(env, 'SELECT * FROM est_liabilities WHERE case_id = ? ORDER BY created_at ASC', caseId),
+    loadAll(env, 'SELECT * FROM est_survey_data WHERE case_id = ?', caseId),
+    loadAll(env, 'SELECT * FROM est_sessions WHERE case_id = ? ORDER BY seq ASC', caseId),
+    loadAll(env, 'SELECT * FROM est_exhibits WHERE case_id = ? ORDER BY session_seq ASC, heir_seq ASC, ref_code ASC', caseId),
+    loadAll(env, 'SELECT * FROM est_distributions WHERE case_id = ?', caseId),
+  ]);
+
+  const heirRows = heirs.map((h) => ({
+    ...h,
+    sub_heirs: parseJson(h.sub_heirs_json, []),
+  }));
+  const school = schoolOverride || row.school || 'shafii';
+  const inheritance = computeEstateShares({ heirs: heirRows, school, assets, liabilities });
+  const surveyByAsset = new Map(survey.map((s) => [s.asset_id, s]));
+
+  const assetsWithSurvey = assets.map((a) => ({
+    ...a,
+    photos: parseJson(a.photos_json, []),
+    survey: surveyByAsset.get(a.id) || null,
+  }));
+
+  const deadlines = [];
+  for (const s of survey) {
+    if (!s.survey_date || s.objection_status === 'filed') continue;
+    const due = surveyObjectionDue(s.survey_date);
+    const left = due ? daysLeftBetween(today(), due) : null;
+    if (left !== null && left <= DEADLINE_ALERT_WINDOW_DAYS) {
+      deadlines.push({
+        id: `est-survey-${s.id}`,
+        kind: 'survey_objection',
+        label: 'مهلة الاعتراض على تقرير المسح',
+        case_id: caseId,
+        case_no: row.case_no,
+        due,
+        days_left: left,
+        passed: left < 0,
+        subject: row.subject,
+      });
+    }
+  }
+  for (const h of heirRows) {
+    if (h.status !== 'قاصر' && !(h.birth_date && num(h.birth_date.slice(0, 4)) > new Date().getFullYear() - 18)) continue;
+    const due = majorityDate(h.birth_date);
+    if (!due) continue;
+    const left = daysLeftBetween(today(), due);
+    if (left !== null && left <= DEADLINE_ALERT_WINDOW_DAYS * 12) {
+      deadlines.push({
+        id: `est-minor-${h.id}`,
+        kind: 'minor_majority',
+        label: `بلوغ ${h.name} سن الرشد`,
+        case_id: caseId,
+        case_no: row.case_no,
+        due,
+        days_left: left,
+        passed: left < 0,
+        subject: row.subject,
+      });
+    }
+  }
+  deadlines.sort((a, b) => a.days_left - b.days_left);
+
+  const archived = sessions.filter((s) => s.status === 'archived_locked');
+  const byKind = Object.fromEntries(distributions.map((d) => [d.kind, { ...d, payload: parseJson(d.payload_json, {}) }]));
+  const proofReady = Boolean(row.proof_file_key);
+
+  return {
+    case: row,
+    experts: experts.map((e) => ({ ...e, password_hash: undefined, field_token_hash: undefined })),
+    heirs: heirRows,
+    assets: assetsWithSurvey,
+    liabilities,
+    survey,
+    sessions,
+    exhibits,
+    distributions: byKind,
+    distribution_locks: {
+      tarkeaz: Boolean(byKind.tarkeaz?.locked),
+      farz: Boolean(byKind.farz?.locked),
+      delivery: Boolean(byKind.delivery?.locked),
+    },
+    inheritance,
+    draft: {
+      preamble: row.draft_preamble || '',
+      facts: row.draft_facts || '',
+      concentration: row.draft_concentration || '',
+      distribution: row.draft_distribution || '',
+    },
+    deadlines,
+    rules: {
+      can_schedule: proofReady,
+      next_session_seq: (sessions.reduce((m, s) => Math.max(m, Number(s.seq) || 0), 0) || 0) + 1,
+      last_session_archived: sessions.length === 0 || sessions[sessions.length - 1]?.status === 'archived_locked',
+      archived_sessions: archived.length,
+      survey_objection_days: SURVEY_OBJECTION_DAYS,
+      minor_majority_age: MINOR_MAJORITY_AGE,
+    },
+  };
+}
+
+async function auditEst(env, user, caseId, action, summary, entity = 'est_cases', entityId = null) {
+  if (!user) return;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO audit_trail (id, table_name, record_id, action, actor_id, actor_name, actor_role, before_json, after_json, at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
+    )
+      .bind(
+        uid(),
+        entity,
+        entityId || caseId,
+        action,
+        user.id,
+        user.name || user.username || 'مستخدم',
+        user.role,
+        null,
+        JSON.stringify({ summary }).slice(0, 4000),
+        stamp()
+      )
+      .run();
+  } catch {
+    /* سجل التدقيق مساعد — لا يُفشل الطلب */
+  }
+}
+
+export async function nextEstCaseNo(env) {
+  const year = new Date().getFullYear();
+  const prefix = `EST-${year}-`;
+  const row = await env.DB.prepare(
+    `SELECT MAX(CAST(substr(case_no, ${prefix.length + 1}) AS INTEGER)) AS n FROM est_cases WHERE case_no LIKE ?`
+  )
+    .bind(`${prefix}%`)
+    .first();
+  return formatCaseNo(year, Number(row?.n || 0) + 1);
+}
+
+/* ------------------------------------------------------------------ */
+/* الطباعة                                                             */
+/* ------------------------------------------------------------------ */
+function heirsTable(rows) {
+  if (!rows?.length) return '<p class="muted">— لم يُسجَّل ورثة —</p>';
+  return `<table class="kv"><thead><tr><th>#</th><th>الوارث</th><th>الصلة</th><th>الحالة</th><th>النصيب</th><th>المبلغ</th><th>المساحة (م²)</th></tr></thead><tbody>
+    ${rows
+      .map(
+        (h, i) =>
+          `<tr><td>${i + 1}</td><td>${esc(h.name)}</td><td>${esc(h.relation)}</td><td>${esc(h.status || 'حي')}</td><td>${esc(
+            String(h.percent)
+          )}%</td><td>${esc(String(h.amount))}</td><td>${esc(String(h.area_sqm))}</td></tr>`
+      )
+      .join('')}
+  </tbody></table>`;
+}
+
+function assetsTable(assets) {
+  if (!assets?.length) return '<p class="muted">— لم تُحصر أصول —</p>';
+  return `<table class="kv"><thead><tr><th>#</th><th>الأصل</th><th>النوع</th><th>الموضع</th><th>المساحة</th><th>الوحدة</th><th>م²</th><th>القيمة</th></tr></thead><tbody>
+    ${assets
+      .map(
+        (a, i) =>
+          `<tr><td>${i + 1}</td><td>${esc(a.title)}</td><td>${esc(a.kind)}</td><td>${esc(a.location || '—')}</td><td>${esc(
+            String(a.area || 0)
+          )}</td><td>${esc(a.unit || '')}</td><td>${esc(String(a.area_sqm || 0))}</td><td>${esc(String(a.value || 0))}</td></tr>`
+      )
+      .join('')}
+  </tbody></table>`;
+}
+
+function committeeTable(experts) {
+  if (!experts?.length) return '<p class="muted">— لم تُشكَّل الهيئة —</p>';
+  return `<table class="kv"><thead><tr><th>الصفة</th><th>الاسم</th><th>جهة الاختيار</th><th>الهوية/الهاتف</th><th>دخول الجوال</th></tr></thead><tbody>
+    ${experts
+      .map(
+        (e) =>
+          `<tr><td>${esc(e.role)}</td><td>${esc(e.name)}</td><td>${esc(e.selection_party || '—')}</td><td>${esc(
+            [e.id_number, e.phone].filter(Boolean).join(' / ') || '—'
+          )}</td><td>${e.mobile_access ? 'مسموح' : 'غير مسموح'}</td></tr>`
+      )
+      .join('')}
+  </tbody></table>`;
+}
+
+async function printCaseCover(env, data) {
+  const office = await estOffice(env);
+  const c = data.case;
+  const body = `
+    <table class="kv">
+      <tr><th>رقم ملف التركة</th><td>${esc(c.case_no)}</td></tr>
+      <tr><th>تاريخ تسجيل الطلب</th><td>${esc(c.request_date || c.opened_at || '')}</td></tr>
+      <tr><th>موضوع القسمة</th><td>${esc(c.subject)}</td></tr>
+      <tr><th>المرجع الشرعي والقانوني</th><td>${esc(c.legal_ref || 'قانون الأحوال الشخصية اليمني — أحكام الشريعة الإسلامية')}</td></tr>
+      <tr><th>نوع التكليف</th><td>${esc(c.commission_type)}</td></tr>
+      <tr><th>المورث</th><td>${esc(c.deceased_name)} — وفاة ${esc(c.deceased_death_date || '—')}</td></tr>
+      <tr><th>أمين السر / المسؤول المالي</th><td>${esc(c.secretary || '—')} / ${esc(c.finance_officer || '—')}</td></tr>
+    </table>
+    <div class="est-section"><h3>هيئة القسمة والخبراء</h3>${committeeTable(data.experts)}</div>
+    <div class="est-section"><h3>الورثة والأنصبة</h3>${heirsTable(data.inheritance.rows)}</div>
+    <div class="est-section"><h3>الأصول المحصورة</h3>${assetsTable(data.assets)}</div>
+    <p><b>صافي التركة:</b> ${esc(String(data.inheritance.totals.net))} — <b>إجمالي المساحة:</b> ${esc(
+      String(data.inheritance.totals.area_sqm)
+    )} م²</p>`;
+  return estSheet({
+    office,
+    kind: 'ملف تركة وقسمة',
+    title: 'بيانات ملف التركة',
+    ref: c.case_no,
+    date: today(),
+    bodyHtml: body,
+  });
+}
+
+async function printInventory(env, data) {
+  const office = await estOffice(env);
+  const c = data.case;
+  const body = `
+    <p>أُعدّت هذه الوثيقة لحصر أصول تركة المرحوم/ة ${esc(c.deceased_name)} وبيانات مسحها وتقييمها، تمهيدًا لقسمتها بين الورثة الشرعيين.</p>
+    <table class="kv">
+      <tr><th>رقم ملف التركة</th><td>${esc(c.case_no)}</td></tr>
+      <tr><th>المورث</th><td>${esc(c.deceased_name)}</td></tr>
+      <tr><th>تاريخ الوفاة</th><td>${esc(c.deceased_death_date || '')}</td></tr>
+      <tr><th>رقم شهادة الوفاة</th><td>${esc(c.deceased_cert_no || '—')}</td></tr>
+      <tr><th>الرقم الوطني</th><td>${esc(c.deceased_national_id || '—')}</td></tr>
+    </table>
+    <div class="est-section"><h3>الأصول والمساحات</h3>
+      ${assetsTable(data.assets)}
+      ${data.assets
+        .map(
+          (a, i) => `<div class="est-section"><h3>الأصل ${i + 1}: ${esc(a.title)}</h3>
+        <p><b>الحدود:</b> شمالًا ${esc(a.boundary_north || '—')}، جنوبًا ${esc(a.boundary_south || '—')}، شرقًا ${esc(
+            a.boundary_east || '—'
+          )}، غربًا ${esc(a.boundary_west || '—')}</p>
+        <p><b>المساحة:</b> ${esc(String(a.area || 0))} ${esc(a.unit)} (${esc(String(a.area_sqm || 0))} م²) — <b>التقييم:</b> ${esc(
+            String(a.value || 0)
+          )}</p>
+        <p><b>نوع الملكية:</b> ${esc(a.origin || 'إرث')} ${a.deed_no ? `— بصيرة ${esc(a.deed_no)}` : ''}</p></div>`
+        )
+        .join('')}
+    </div>
+    <div class="est-section"><h3>الخصوم والديون ونفقات القسمة</h3>
+      ${
+        data.liabilities.length
+          ? `<table class="kv"><thead><tr><th>النوع</th><th>البيان</th><th>المبلغ</th><th>المستفيد</th><th>طريقة السداد</th></tr></thead><tbody>${data.liabilities
+              .map(
+                (l) =>
+                  `<tr><td>${esc(l.kind)}</td><td>${esc(l.title)}</td><td>${esc(String(l.amount))}</td><td>${esc(
+                    l.beneficiary || '—'
+                  )}</td><td>${esc(l.payment_method || '')}</td></tr>`
+              )
+              .join('')}</tbody></table>`
+          : '<p class="muted">— لا ديون مسجلة —</p>'
+      }
+    </div>
+    <p><b>إجمالي قيمة الأصول:</b> ${esc(String(data.inheritance.totals.gross))} — <b>مجموع الخصوم:</b> ${esc(
+      String(data.inheritance.totals.debts)
+    )} — <b>الصافي:</b> ${esc(String(data.inheritance.totals.net))}</p>
+    <div class="sig-grid"><div>أمين السر</div><div>المهندس المساحي</div><div>القسّامون والعدول</div><div>ختم المكتب</div></div>`;
+  return estSheet({
+    office,
+    kind: 'وثيقة حصر أصول',
+    title: 'وثيقة حصر أصول التركة وبيانات المسح',
+    ref: `INV-${c.case_no}`,
+    date: today(),
+    bodyHtml: body,
+  });
+}
+
+async function printMinutes(env, data, session) {
+  const office = await estOffice(env);
+  const c = data.case;
+  const body = `
+    <table class="kv">
+      <tr><th>رقم المحضر</th><td>${esc(session.minute_no)}</td></tr>
+      <tr><th>رقم ملف التركة</th><td>${esc(c.case_no)}</td></tr>
+      <tr><th>المورث</th><td>${esc(c.deceased_name)}</td></tr>
+      <tr><th>تاريخ الجلسة / وقتها</th><td>${esc(session.session_date || '')} ${esc(session.session_time || '')}</td></tr>
+      <tr><th>مكان الجلسة</th><td>${esc(session.place || '')}</td></tr>
+    </table>
+    <div class="est-section"><h3>هيئة القسمة والحاضرون</h3>${committeeTable(data.experts)}${ruledLines(2)}</div>
+    <div class="est-section"><h3>إجراءات الفرز الميداني وقرارات الهيئة</h3>${ruledLines(12)}</div>
+    <div class="est-section"><h3>المستندات المقدَّمة في الجلسة</h3>${ruledLines(5)}</div>
+    <div class="est-section"><h3>تاريخ الجلسة القادمة</h3>${ruledLines(2)}</div>
+    <div class="sig-grid">
+      <div>القسّام / رئيس الهيئة</div><div>العدل</div>
+      <div>أمين السر</div><div>توقيع الحاضرين</div>
+    </div>
+    <p class="hint">يُوقَّع المحضر حيًّا ثم يُرفع عبر السكانر أو كاميرا الجوال ليُشفَّر ويُقفل للقراءة فقط.</p>`;
+  return estSheet({
+    office,
+    kind: 'محضر جلسة فرز',
+    title: `نموذج محضر جلسة فرز — جلسة ${session.seq}`,
+    ref: session.minute_no,
+    date: session.session_date || today(),
+    bodyHtml: body,
+  });
+}
+
+async function printProject(env, data) {
+  const office = await estOffice(env);
+  const c = data.case;
+  const rows = data.inheritance.rows.filter((r) => r.percent > 0);
+  const body = `
+    <table class="kv">
+      <tr><th>رقم ملف التركة</th><td>${esc(c.case_no)}</td></tr>
+      <tr><th>المورث</th><td>${esc(c.deceased_name)} — وفاة ${esc(c.deceased_death_date || '')}</td></tr>
+      <tr><th>موضوع القسمة</th><td>${esc(c.subject)}</td></tr>
+      <tr><th>المذهب المعتمد</th><td>${esc(data.inheritance.school_label || '')}</td></tr>
+      <tr><th>إجمالي الأصول</th><td>${esc(String(data.inheritance.totals.gross))}</td></tr>
+      <tr><th>الخصوم ونفقات القسمة</th><td>${esc(String(data.inheritance.totals.debts))}</td></tr>
+      <tr><th>صافي التركة</th><td>${esc(String(data.inheritance.totals.net))}</td></tr>
+      <tr><th>إجمالي المساحة</th><td>${esc(String(data.inheritance.totals.area_sqm))} م²</td></tr>
+    </table>
+    <div class="est-section"><h3>المقدمة</h3>${paragraphs(c.draft_preamble, 'تُحرَّر الديباجة من محرر الصياغة.')}</div>
+    <div class="est-section"><h3>الوقائع والأصول</h3>${paragraphs(c.draft_facts, '')}${assetsTable(data.assets)}</div>
+    <div class="est-section"><h3>مشروع التوزيع</h3>
+      <table class="kv"><thead><tr><th>الوارث</th><th>السهم</th><th>النسبة</th><th>النصيب المالي الصافي</th><th>النصيب المساحي (م²)</th></tr></thead><tbody>
+      ${rows
+        .map(
+          (r) =>
+            `<tr><td>${esc(r.name)}</td><td>${esc(r.fraction)}</td><td>${esc(String(r.percent))}%</td><td>${esc(
+              String(r.amount)
+            )}</td><td>${esc(String(r.area_sqm))}</td></tr>`
+        )
+        .join('')}
+      <tr class="total-row"><td>المجموع</td><td></td><td>${esc(String(data.inheritance.totalPercent))}%</td><td>${esc(
+        String(data.inheritance.totals.net)
+      )}</td><td>${esc(String(data.inheritance.totals.area_sqm))}</td></tr>
+      </tbody></table>
+    </div>
+    ${data.inheritance.warnings.length ? `<div class="est-section"><h3>ملاحظات ومراجعة</h3><p>${esc(data.inheritance.warnings.join(' — '))}</p></div>` : ''}
+    <div class="sig-grid"><div>القسّام</div><div>العدول</div><div>أمين السر</div><div>ختم المكتب</div></div>`;
+  return estSheet({
+    office,
+    kind: 'تقرير مشروع قسمة',
+    title: 'تقرير مشروع قسمة التركة',
+    ref: `PRJ-${c.case_no}`,
+    date: today(),
+    bodyHtml: body,
+  });
+}
+
+function distributionBody(data, kind) {
+  const c = data.case;
+  const rows = data.inheritance.rows.filter((r) => r.percent > 0);
+  const totals = data.inheritance.totals;
+  if (kind === 'tarkeaz') {
+    return `
+      <p>بعد الاطلاع على مستندات حصر الورثة وبيانات المسح والتقييم، جرى تركيز الأنصبة الشرعية لكل وارث في أعيان التركة على النحو المبين أدناه، وذلك تمهيدًا لإجراء الفرز والتسليم.</p>
+      <div class="est-section"><h3>ديباجة التركيز</h3>
+        <p>في ملف التركة رقم ${esc(c.case_no)} الخاص بتركة المرحوم/ة ${esc(c.deceased_name)}، وبعد خصم الديون ونفقات القسمة من إجمالي التركة
+        (${esc(String(totals.gross))}) بمقدار (${esc(String(totals.debts))})، يكون صافي التركة (${esc(
+          String(totals.net)
+        )})، ويُوزَّع على الورثة وفق فروضهم الشرعية الآتية:</p>
+      </div>
+      <div class="est-section"><h3>تراكيز الأنصبة</h3>
+        <table class="kv"><thead><tr><th>الوارث</th><th>السهم</th><th>النسبة</th><th>النصيب المالي</th><th>المساحة (م²)</th><th>وصف العين والحدود</th></tr></thead><tbody>
+        ${rows
+          .map(
+            (r) =>
+              `<tr><td>${esc(r.name)}</td><td>${esc(r.fraction)}</td><td>${esc(String(r.percent))}%</td><td>${esc(
+                String(r.amount)
+              )}</td><td>${esc(String(r.area_sqm))}</td><td>${esc(
+                data.assets.map((a) => `${a.title} (${a.location || '—'})`).join(' / ') || '—'
+              )}</td></tr>`
+          )
+          .join('')}
+        </tbody></table>
+        ${data.assets.length ? '<div class="map-note">يُدمج الكروكي الهندسي المصغّر هنا عند الطباعة من ملف التركة</div>' : ''}
+      </div>
+      <div class="sig-grid"><div>القسّام</div><div>العدول</div><div>أمين السر</div><div>الورثة</div></div>`;
+  }
+  if (kind === 'farz') {
+    const saved = data.distributions.farz?.payload?.allocations;
+    return `
+      <p>بعد توقيع تراكيز القسمة، جرى فرز أعيان التركة وتخصيص ما آل إلى كل وارث بحسب نصيبه الشرعي، على النحو التالي:</p>
+      <div class="est-section"><h3>ديباجة الفرز</h3>
+        <p>ملف التركة ${esc(c.case_no)} — تركة ${esc(c.deceased_name)} — إجمالي المساحة ${esc(
+          String(totals.area_sqm)
+        )} م² — صافي القيمة ${esc(String(totals.net))}.</p>
+      </div>
+      <div class="est-section"><h3>فروز القسمة</h3>
+        <table class="kv"><thead><tr><th>الوارث</th><th>النسبة</th><th>ما آل إليه</th><th>المساحة (م²)</th><th>القيمة</th></tr></thead><tbody>
+        ${(saved && saved.length ? saved : rows)
+          .map(
+            (r) =>
+              `<tr><td>${esc(r.name)}</td><td>${esc(String(r.percent))}%</td><td>${esc(
+                r.allocation || data.assets.map((a) => a.title).join(' / ') || '—'
+              )}</td><td>${esc(String(r.area_sqm))}</td><td>${esc(String(r.amount))}</td></tr>`
+          )
+          .join('')}
+        </tbody></table>
+        ${
+          data.distributions.farz?.court_reg_no
+            ? `<p><b>رقم قيد الفروز بالمحكمة:</b> ${esc(data.distributions.farz.court_reg_no)} — <b>المحكمة:</b> ${esc(
+                data.distributions.farz.court_name || ''
+              )}</p>`
+            : ''
+        }
+      </div>
+      <div class="sig-grid"><div>القسّام</div><div>العدول</div><div>أمين السر</div><div>الورثة</div></div>`;
+  }
+  const saved = data.distributions.delivery?.payload?.allocations;
+  return `
+    <p>أقرّ الوارث الموقّع أدناه باستلام نصيبه المفرَّز في ملف التركة رقم ${esc(c.case_no)}، وخلوّ ذمة المكتب من أي التزام لاحق بشأنه.</p>
+    <table class="kv"><thead><tr><th>الوارث</th><th>النصيب</th><th>المساحة (م²)</th><th>القيمة</th><th>تاريخ الاستلام</th><th>التوقيع</th></tr></thead><tbody>
+      ${(saved && saved.length ? saved : rows)
+        .map(
+          (r) =>
+            `<tr><td>${esc(r.name)}</td><td>${esc(r.allocation || '—')}</td><td>${esc(String(r.area_sqm))}</td><td>${esc(
+              String(r.amount)
+            )}</td><td>${esc(r.delivered_at || '')}</td><td style="height:34px"></td></tr>`
+        )
+        .join('')}
+    </tbody></table>
+    <div class="sig-grid"><div>أمين السر</div><div>ختم المكتب</div></div>`;
+}
+
+async function printDistribution(env, data, kind) {
+  const office = await estOffice(env);
+  const c = data.case;
+  return estSheet({
+    office,
+    kind: DISTRIBUTION_LABELS[kind],
+    title:
+      kind === 'tarkeaz'
+        ? 'أكليشة تراكيز القسمة'
+        : kind === 'farz'
+          ? 'أكليشة فروز القسمة'
+          : 'استمارة تسليم الفروز',
+    ref: `${c.case_no}-${kind.toUpperCase()}`,
+    date: today(),
+    bodyHtml: distributionBody(data, kind),
+  });
+}
+
+async function printReceipt(env, data, liability) {
+  const office = await estOffice(env);
+  const c = data.case;
+  const body = `
+    <p>أقرّ أنا الموقّع أدناه باستلام المبلغ المذكور أدناه من مكتب ${esc(office.name)} في ملف التركة رقم ${esc(
+      c.case_no
+    )}، وذلك مقابل: ${esc(liability.title)}.</p>
+    <table class="kv">
+      <tr><th>رقم السند</th><td>${esc(liability.receipt_no || `RCP-${c.case_no}-${String(liability.id).slice(0, 6)}`)}</td></tr>
+      <tr><th>نوع المستحق</th><td>${esc(liability.kind)}</td></tr>
+      <tr><th>المبلغ</th><td>${esc(String(liability.amount))}</td></tr>
+      <tr><th>المستفيد</th><td>${esc(liability.beneficiary || '—')}</td></tr>
+      <tr><th>طريقة السداد</th><td>${esc(liability.payment_method || '')}</td></tr>
+      <tr><th>التاريخ</th><td>${esc(today())}</td></tr>
+    </table>
+    <div class="sig-grid"><div>المستلم</div><div>المسؤول المالي</div><div>أمين السر</div><div>ختم المكتب</div></div>`;
+  return estSheet({
+    office,
+    kind: 'سند استلام مالي',
+    title: 'سند استلام مالي — نفقات القسمة',
+    ref: liability.receipt_no || `RCP-${c.case_no}`,
+    date: today(),
+    bodyHtml: body,
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* تنبيهات مهل التركات                                                  */
+/* ------------------------------------------------------------------ */
+const dayWord = (n) => (n === 1 ? 'يوم' : n === 2 ? 'يومان' : n <= 10 ? 'أيام' : 'يومًا');
+
+export async function estDeadlineAlerts(env, { withinDays = DEADLINE_ALERT_WINDOW_DAYS } = {}) {
+  const cases = await env.DB.prepare('SELECT id, case_no, subject, objection_filed_at FROM est_cases')
+    .all()
+    .catch(() => ({ results: [] }));
+  const surveys = await env.DB.prepare('SELECT * FROM est_survey_data WHERE survey_date IS NOT NULL')
+    .all()
+    .catch(() => ({ results: [] }));
+  const minors = await env.DB.prepare("SELECT * FROM est_heirs WHERE status = 'قاصر' AND birth_date IS NOT NULL")
+    .all()
+    .catch(() => ({ results: [] }));
+  const byId = new Map((cases.results || []).map((c) => [c.id, c]));
+  const alerts = [];
+
+  for (const s of surveys.results || []) {
+    const c = byId.get(s.case_id);
+    if (!c || c.objection_filed_at || s.objection_status === 'filed') continue;
+    const due = surveyObjectionDue(s.survey_date);
+    const left = due ? daysLeftBetween(today(), due) : null;
+    if (left === null || left > withinDays) continue;
+    const label = 'مهلة الاعتراض على تقرير الخبير المساحي';
+    alerts.push({
+      id: `est-survey-${s.id}`,
+      kind: 'survey_objection',
+      label,
+      case_id: c.id,
+      case_no: c.case_no,
+      subject: c.subject,
+      due,
+      days_left: left,
+      passed: left < 0,
+      text:
+        left === 0
+          ? `${label} في الملف ${c.case_no} تنتهي اليوم (${due})`
+          : left > 0
+            ? `${label} في الملف ${c.case_no} تنتهي في ${due} — متبقٍ ${left} ${dayWord(left)}`
+            : `تجاوزت ${label} في الملف ${c.case_no} بـ ${Math.abs(left)} ${dayWord(Math.abs(left))} (كانت تنتهي في ${due})`,
+    });
+  }
+
+  for (const h of minors.results || []) {
+    const c = byId.get(h.case_id);
+    const due = majorityDate(h.birth_date);
+    if (!c || !due) continue;
+    const left = daysLeftBetween(today(), due);
+    if (left === null || left > withinDays) continue;
+    alerts.push({
+      id: `est-minor-${h.id}`,
+      kind: 'minor_majority',
+      label: `بلوغ ${h.name} سن الرشد`,
+      case_id: c.id,
+      case_no: c.case_no,
+      subject: c.subject,
+      due,
+      days_left: left,
+      passed: left < 0,
+      text:
+        left === 0
+          ? `الوارث القاصر ${h.name} يبلغ سن الرشد اليوم (${due}) — الملف ${c.case_no}`
+          : left > 0
+            ? `الوارث القاصر ${h.name} يبلغ سن الرشد في ${due} — متبقٍ ${left} ${dayWord(left)}`
+            : `بلغ الوارث ${h.name} سن الرشد في ${due} — راجع صفة التوقيع في الملف ${c.case_no}`,
+    });
+  }
+
+  alerts.sort((a, b) => a.days_left - b.days_left);
+  return { alerts, total: alerts.length, today: today(), window_days: withinDays };
+}
+
+/* ------------------------------------------------------------------ */
+/* تنظيف المدخلات                                                      */
+/* ------------------------------------------------------------------ */
+function cleanHeirs(input, caseId) {
+  const rows = Array.isArray(input) ? input.slice(0, 200) : [];
+  return rows
+    .map((h, index) => ({
+      id: text(h.id, 80),
+      name: text(h.name, 200),
+      gender: h.gender === 'أنثى' ? 'أنثى' : 'ذكر',
+      relation: text(h.relation, 60),
+      status: ['حي', 'متوفى', 'قاصر', 'مفقود'].includes(h.status) ? h.status : 'حي',
+      birth_date: text(h.birth_date, 10),
+      death_date: text(h.death_date, 10),
+      guardian: text(h.guardian, 200),
+      guardian_relation: text(h.guardian_relation, 120),
+      guardian_phone: text(h.guardian_phone, 40),
+      guardian_document_id: text(h.guardian_document_id, 120),
+      sub_heirs: Array.isArray(h.sub_heirs) ? h.sub_heirs.slice(0, 50) : [],
+      notes: text(h.notes, 1000),
+      sort_order: index,
+      heir_seq: index + 1,
+      case_id: caseId,
+    }))
+    .filter((h) => h.name && h.relation);
+}
+
+function cleanAssets(input) {
+  const rows = Array.isArray(input) ? input.slice(0, 200) : [];
+  return rows
+    .map((a, index) => {
+      const unit = SURVEY_UNITS[a.unit] ? a.unit : 'متر مربع';
+      const area = Math.max(0, num(a.area));
+      return {
+        id: text(a.id, 80),
+        kind: ASSET_KINDS.includes(a.kind) ? a.kind : 'عقار',
+        origin: a.origin === 'شراء خاص بالمورث' ? 'شراء خاص بالمورث' : 'إرث',
+        title: text(a.title, 300),
+        location: text(a.location, 300),
+        boundary_north: text(a.boundary_north, 300),
+        boundary_south: text(a.boundary_south, 300),
+        boundary_east: text(a.boundary_east, 300),
+        boundary_west: text(a.boundary_west, 300),
+        deed_no: text(a.deed_no, 120),
+        area,
+        unit,
+        area_sqm: areaToSqm(area, unit),
+        value: Math.max(0, num(a.value)),
+        photos: (Array.isArray(a.photos) ? a.photos : []).map((p) => text(p, 500)).filter(Boolean).slice(0, 20),
+        notes: text(a.notes, 2000),
+        sort_order: index,
+      };
+    })
+    .filter((a) => a.title);
+}
+
+function cleanLiabilities(input) {
+  const rows = Array.isArray(input) ? input.slice(0, 200) : [];
+  return rows
+    .map((l) => ({
+      id: text(l.id, 80),
+      kind: LIABILITY_KINDS.includes(l.kind) ? l.kind : 'دين للغير',
+      title: text(l.title, 300),
+      amount: Math.max(0, num(l.amount)),
+      beneficiary: text(l.beneficiary, 200),
+      due_date: text(l.due_date, 10),
+      payment_method:
+        l.payment_method === 'منزوع قسمة من رأس التركة' ? 'منزوع قسمة من رأس التركة' : 'على الورثة كلٌّ بقدر نصيبه',
+      notes: text(l.notes, 2000),
+    }))
+    .filter((l) => l.title && l.amount > 0);
+}
+
+function cleanExperts(input) {
+  const rows = Array.isArray(input) ? input.slice(0, 50) : [];
+  const usernames = new Set();
+  return rows
+    .map((e, index) => {
+      let username = text(e.username, 40).toLowerCase().replace(/[^a-z0-9._-]/g, '');
+      if (username && usernames.has(username)) username = '';
+      if (username) usernames.add(username);
+      return {
+        id: text(e.id, 80),
+        role: EXPERT_ROLES.includes(e.role) ? e.role : 'قسّام',
+        name: text(e.name, 200),
+        selection_party: text(e.selection_party, 200),
+        id_number: text(e.id_number, 80),
+        phone: text(e.phone, 40),
+        username,
+        password: text(e.password, 100),
+        mobile_access: e.mobile_access ? 1 : 0,
+        sort_order: index,
+      };
+    })
+    .filter((e) => e.name);
+}
+
+/* ------------------------------------------------------------------ */
+/* إدخال/استبدال الأبناء                                               */
+/* ------------------------------------------------------------------ */
+async function replaceExperts(env, caseId, experts) {
+  const existing = await loadAll(env, 'SELECT * FROM est_experts WHERE case_id = ?', caseId);
+  const keep = new Set();
+  const now = stamp();
+  for (const e of experts) {
+    const current = e.id ? existing.find((x) => x.id === e.id) : null;
+    /* كلمة المرور الحالية تبقى ما لم يُدخل بديلًا — إعادة الحفظ لا تُفقد دخول الميدان */
+    let passwordHash = current?.password_hash || null;
+    if (e.mobile_access && e.username && e.password) passwordHash = await hashPassword(e.password);
+    if (e.mobile_access && e.username && !passwordHash) passwordHash = await hashPassword(uid().slice(0, 12));
+    const username = e.mobile_access && e.username ? e.username : null;
+    if (current) {
+      keep.add(current.id);
+      await env.DB.prepare(
+        `UPDATE est_experts SET role=?, name=?, selection_party=?, id_number=?, phone=?, username=?,
+           password_hash=?, mobile_access=?, active=1, sort_order=? WHERE id=?`
+      )
+        .bind(e.role, e.name, e.selection_party, e.id_number, e.phone, username, passwordHash, e.mobile_access ? 1 : 0, e.sort_order, current.id)
+        .run();
+    } else {
+      const id = uid();
+      keep.add(id);
+      await env.DB.prepare(
+        `INSERT INTO est_experts
+          (id, case_id, role, name, selection_party, id_number, phone, username, password_hash,
+           mobile_access, active, sort_order, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(id, caseId, e.role, e.name, e.selection_party, e.id_number, e.phone, username, passwordHash, e.mobile_access ? 1 : 0, 1, e.sort_order, now)
+        .run();
+    }
+  }
+  for (const x of existing) {
+    if (!keep.has(x.id)) await env.DB.prepare('DELETE FROM est_experts WHERE id = ?').bind(x.id).run();
+  }
+}
+
+async function replaceHeirs(env, caseId, heirs) {
+  const existing = await loadAll(env, 'SELECT * FROM est_heirs WHERE case_id = ?', caseId);
+  const keep = new Set();
+  const now = stamp();
+  for (const h of heirs) {
+    const current = h.id ? existing.find((x) => x.id === h.id) : null;
+    const values = [
+      h.heir_seq,
+      h.name,
+      h.gender,
+      h.relation,
+      h.status,
+      h.birth_date || null,
+      h.death_date || null,
+      h.guardian,
+      h.guardian_relation,
+      h.guardian_phone,
+      h.guardian_document_id,
+      JSON.stringify(h.sub_heirs || []),
+      h.notes,
+      h.sort_order,
+    ];
+    if (current) {
+      keep.add(current.id);
+      await env.DB.prepare(
+        `UPDATE est_heirs SET heir_seq=?, name=?, gender=?, relation=?, status=?, birth_date=?, death_date=?,
+           guardian=?, guardian_relation=?, guardian_phone=?, guardian_document_id=?, sub_heirs_json=?, notes=?,
+           sort_order=? WHERE id=?`
+      )
+        .bind(...values, current.id)
+        .run();
+    } else {
+      const id = uid();
+      keep.add(id);
+      await env.DB.prepare(
+        `INSERT INTO est_heirs
+          (id, case_id, heir_seq, name, gender, relation, status, birth_date, death_date, guardian,
+           guardian_relation, guardian_phone, guardian_document_id, sub_heirs_json, notes, sort_order, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(id, caseId, ...values, now)
+        .run();
+    }
+  }
+  for (const x of existing) {
+    if (keep.has(x.id)) continue;
+    /* حذف الوارث يحذف مستندات حافظته — قرار صريح يُدقَّق */
+    await env.DB.prepare('DELETE FROM est_exhibits WHERE heir_id = ?').bind(x.id).run();
+    await env.DB.prepare('DELETE FROM est_heirs WHERE id = ?').bind(x.id).run();
+  }
+}
+
+async function replaceAssets(env, caseId, assets) {
+  const existing = await loadAll(env, 'SELECT * FROM est_assets WHERE case_id = ?', caseId);
+  const keep = new Set();
+  const now = stamp();
+  for (const a of assets) {
+    const current = a.id ? existing.find((x) => x.id === a.id) : null;
+    const values = [
+      a.kind,
+      a.origin,
+      a.title,
+      a.location,
+      a.boundary_north,
+      a.boundary_south,
+      a.boundary_east,
+      a.boundary_west,
+      a.deed_no,
+      a.area,
+      a.unit,
+      a.area_sqm,
+      a.value,
+      JSON.stringify(a.photos || []),
+      a.notes,
+      a.sort_order,
+    ];
+    if (current) {
+      keep.add(current.id);
+      await env.DB.prepare(
+        `UPDATE est_assets SET kind=?, origin=?, title=?, location=?, boundary_north=?, boundary_south=?,
+           boundary_east=?, boundary_west=?, deed_no=?, area=?, unit=?, area_sqm=?, value=?, photos_json=?,
+           notes=?, sort_order=? WHERE id=?`
+      )
+        .bind(...values, current.id)
+        .run();
+    } else {
+      const id = uid();
+      keep.add(id);
+      await env.DB.prepare(
+        `INSERT INTO est_assets
+          (id, case_id, kind, origin, title, location, boundary_north, boundary_south, boundary_east, boundary_west,
+           deed_no, area, unit, area_sqm, value, photos_json, notes, sort_order, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(id, caseId, ...values, now)
+        .run();
+    }
+  }
+  for (const x of existing) {
+    if (keep.has(x.id)) continue;
+    await env.DB.prepare('DELETE FROM est_survey_data WHERE asset_id = ?').bind(x.id).run();
+    await env.DB.prepare('DELETE FROM est_assets WHERE id = ?').bind(x.id).run();
+  }
+}
+
+async function replaceLiabilities(env, caseId, liabilities) {
+  const existing = await loadAll(env, 'SELECT * FROM est_liabilities WHERE case_id = ?', caseId);
+  const keep = new Set();
+  const now = stamp();
+  for (const l of liabilities) {
+    const current = l.id ? existing.find((x) => x.id === l.id) : null;
+    if (current) {
+      keep.add(current.id);
+      await env.DB.prepare(
+        `UPDATE est_liabilities SET kind=?, title=?, amount=?, beneficiary=?, due_date=?, payment_method=?, notes=?
+          WHERE id=?`
+      )
+        .bind(l.kind, l.title, l.amount, l.beneficiary, l.due_date || null, l.payment_method, l.notes, current.id)
+        .run();
+    } else {
+      const id = uid();
+      keep.add(id);
+      await env.DB.prepare(
+        `INSERT INTO est_liabilities
+          (id, case_id, kind, title, amount, beneficiary, due_date, payment_method, notes, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(id, caseId, l.kind, l.title, l.amount, l.beneficiary, l.due_date || null, l.payment_method, l.notes, now)
+        .run();
+    }
+  }
+  for (const x of existing) {
+    if (!keep.has(x.id)) await env.DB.prepare('DELETE FROM est_liabilities WHERE id = ?').bind(x.id).run();
+  }
+}
+
+function caseFieldsFrom(body) {
+  const deceased = body.deceased && typeof body.deceased === 'object' ? body.deceased : {};
+  const commission = body.commission && typeof body.commission === 'object' ? body.commission : {};
+  const proof = body.proof && typeof body.proof === 'object' ? body.proof : {};
+  return {
+    request_date: text(body.request_date, 10) || today(),
+    subject: text(body.subject, 1000),
+    legal_ref: text(body.legal_ref, 500) || 'قانون الأحوال الشخصية اليمني — أحكام الشريعة الإسلامية',
+    cluster: (Array.isArray(body.cluster) ? body.cluster : []).map((c) => text(c, 200)).filter(Boolean).slice(0, 20),
+    commission_type: COMMISSION_TYPES.includes(body.commission_type) ? body.commission_type : 'رضائي',
+    commission_file_key: text(commission.file_key || body.commission_file_key, 500),
+    commission_file_name: text(commission.file_name || body.commission_file_name, 300),
+    deceased_name: text(body.deceased_name || deceased.name, 200),
+    deceased_death_date: text(body.deceased_death_date || deceased.death_date, 10),
+    deceased_cert_no: text(body.deceased_cert_no || deceased.cert_no, 120),
+    deceased_national_id: text(body.deceased_national_id || deceased.national_id, 80),
+    proof_type: PROOF_TYPES.includes(proof.type || body.proof_type) ? proof.type || body.proof_type : '',
+    proof_date: text(proof.date || body.proof_date, 10),
+    proof_source: text(proof.source || body.proof_source, 300),
+    proof_file_key: text(proof.file_key || body.proof_file_key, 500),
+    proof_file_name: text(proof.file_name || body.proof_file_name, 300),
+    secretary: text(body.secretary, 200),
+    finance_officer: text(body.finance_officer, 200),
+    school: ['shafii', 'maliki', 'hanbali', 'hanafi'].includes(body.school) ? body.school : 'shafii',
+    status: EST_STATUS.includes(body.status) ? body.status : 'قيد الحصر',
+    notes: text(body.notes, 4000),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* المسارات                                                            */
+/* ------------------------------------------------------------------ */
+export async function handleEstRoutes(ctx) {
+  const { request, env, method, seg, user, perms, sameOrigin } = ctx;
+  if (seg[1] !== 'est') return null;
+  if (!perms?.modules?.includes('estates')) return fail('لا تملك صلاحية الوصول إلى وحدة المواريث', 403);
+  if (method !== 'GET' && !sameOrigin(request)) return fail('طلب غير مسموح', 403);
+
+  if (seg[2] === 'deadlines' && !seg[3] && method === 'GET') return ok(await estDeadlineAlerts(env));
+
+  /* معاينة فورية لحاسبة المواريث داخل شاشة الفتح (محاكي القسمة) */
+  if (seg[2] === 'preview' && method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const heirs = cleanHeirs(body.heirs, '');
+    const assets = cleanAssets(body.assets);
+    const liabilities = cleanLiabilities(body.liabilities);
+    return ok(
+      computeEstateShares({
+        heirs,
+        assets,
+        liabilities,
+        school: ['shafii', 'maliki', 'hanbali', 'hanafi'].includes(body.school) ? body.school : 'shafii',
+      })
+    );
+  }
+
+  if (seg[2] !== 'cases') return fail('مسار المواريث غير معروف', 404);
+
+  /* ---------------- القائمة ---------------- */
+  if (!seg[3] && method === 'GET') {
+    const rows = await loadAll(
+      env,
+      `SELECT c.*,
+              (SELECT COUNT(*) FROM est_heirs h WHERE h.case_id = c.id) AS heirs_count,
+              (SELECT COUNT(*) FROM est_experts e WHERE e.case_id = c.id) AS experts_count,
+              (SELECT COUNT(*) FROM est_assets a WHERE a.case_id = c.id) AS assets_count,
+              (SELECT COUNT(*) FROM est_sessions s WHERE s.case_id = c.id) AS sessions_count,
+              (SELECT COUNT(*) FROM est_exhibits x WHERE x.case_id = c.id) AS exhibits_count
+         FROM est_cases c ORDER BY c.created_at DESC`
+    );
+    return ok({ cases: rows, total: rows.length, today: today() });
+  }
+
+  /* ---------------- إنشاء ملف تركة ---------------- */
+  if (!seg[3] && method === 'POST') {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط — لا إنشاء', 403);
+    const body = await request.json().catch(() => ({}));
+    const fields = caseFieldsFrom(body);
+    if (!fields.subject) return fail('موضوع القسمة مطلوب', 400);
+    if (!fields.deceased_name) return fail('اسم المورث مطلوب', 400);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fields.deceased_death_date)) return fail('تاريخ وفاة المورث مطلوب', 400);
+
+    if (fields.proof_file_key) {
+      const problem = await fileStoredProblem(env, fields.proof_file_key, true);
+      if (problem) return fail(`وثيقة حصر الورثة — ${problem}`, 400);
+    }
+    if (fields.commission_file_key) {
+      const problem = await fileStoredProblem(env, fields.commission_file_key, true);
+      if (problem) return fail(`صورة التكليف — ${problem}`, 400);
+    }
+
+    const heirs = cleanHeirs(body.heirs, '');
+    if (!heirs.length) return fail('أضف ورثة المورث أولًا', 400);
+    const assets = cleanAssets(body.assets);
+    const liabilities = cleanLiabilities(body.liabilities);
+    const inheritance = computeEstateShares({ heirs, assets, liabilities, school: fields.school });
+    if (!inheritance.valid) {
+      return fail(`التوزيع غير مكتمل (${inheritance.totalPercent}%) — يجب أن يكتمل التوزيع 100% قبل الحفظ`, 400);
+    }
+
+    const id = uid();
+    const caseNo = await nextEstCaseNo(env);
+    const now = stamp();
+    await env.DB.prepare(
+      `INSERT INTO est_cases
+        (id, case_no, opened_at, request_date, subject, legal_ref, cluster_json, commission_type,
+         commission_file_key, commission_file_name, deceased_name, deceased_death_date, deceased_cert_no,
+         deceased_national_id, proof_type, proof_date, proof_source, proof_file_key, proof_file_name,
+         secretary, finance_officer, school, status, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+      .bind(
+        id,
+        caseNo,
+        fields.request_date,
+        fields.request_date,
+        fields.subject,
+        fields.legal_ref,
+        JSON.stringify(fields.cluster),
+        fields.commission_type,
+        fields.commission_file_key,
+        fields.commission_file_name,
+        fields.deceased_name,
+        fields.deceased_death_date,
+        fields.deceased_cert_no,
+        fields.deceased_national_id,
+        fields.proof_type,
+        fields.proof_date,
+        fields.proof_source,
+        fields.proof_file_key,
+        fields.proof_file_name,
+        fields.secretary,
+        fields.finance_officer,
+        fields.school,
+        fields.status,
+        user.id,
+        now,
+        now
+      )
+      .run();
+
+    await replaceExperts(env, id, cleanExperts(body.experts || body.committee));
+    await replaceHeirs(env, id, heirs.map((h) => ({ ...h, case_id: id })));
+    const storedAssets = assets.map((a, i) => ({ ...a, sort_order: i }));
+    await replaceAssets(env, id, storedAssets);
+    await replaceLiabilities(env, id, liabilities);
+
+    /* بيانات المسح المرسلة مع الأصل تُحفظ في جدول المسح المستقل */
+    const surveys = Array.isArray(body.survey) ? body.survey.slice(0, 200) : [];
+    const insertedAssets = await loadAll(env, 'SELECT id, title FROM est_assets WHERE case_id = ? ORDER BY sort_order ASC', id);
+    for (const s of surveys) {
+      const asset = insertedAssets.find((a) => a.id === s.asset_id) || insertedAssets[num(s.asset_index) || 0];
+      if (!asset) continue;
+      const unit = SURVEY_UNITS[s.unit] ? s.unit : 'متر مربع';
+      const area = Math.max(0, num(s.area));
+      await env.DB.prepare(
+        `INSERT INTO est_survey_data
+          (id, case_id, asset_id, method, area, unit, area_sqm, value, surveyor, survey_date,
+           report_file_key, report_file_name, map_file_key, map_file_name, notes, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(
+          uid(),
+          id,
+          asset.id,
+          s.method === 'مستندي' ? 'مستندي' : 'رقمي',
+          area,
+          unit,
+          areaToSqm(area, unit),
+          Math.max(0, num(s.value)),
+          text(s.surveyor, 200),
+          text(s.survey_date, 10) || null,
+          text(s.report_file_key, 500),
+          text(s.report_file_name, 300),
+          text(s.map_file_key, 500),
+          text(s.map_file_name, 300),
+          text(s.notes, 2000),
+          now
+        )
+        .run();
+    }
+
+    await auditEst(env, user, id, 'إنشاء ملف تركة', `${caseNo} — ${fields.deceased_name}`);
+    return ok(await loadEstCase(env, id), 201);
+  }
+
+  const caseId = seg[3];
+  const row = await env.DB.prepare('SELECT * FROM est_cases WHERE id = ?').bind(caseId).first();
+  if (!row) return fail('ملف التركة غير موجود', 404);
+  const resource = seg[4] || '';
+  const lockedFor = (u) => Boolean(row.final_locked) && !isAdmin(u);
+
+  /* ---------------- الطباعة ---------------- */
+  if (resource === 'print' && method === 'GET') {
+    const kind = seg[5];
+    const data = await loadEstCase(env, caseId);
+    if (kind === 'case') return htmlResponse(await printCaseCover(env, data));
+    if (kind === 'inventory') return htmlResponse(await printInventory(env, data));
+    if (kind === 'project') return htmlResponse(await printProject(env, data));
+    if (kind === 'minutes') {
+      const sessionId = new URL(request.url).searchParams.get('session');
+      const session = data.sessions.find((s) => s.id === sessionId) || data.sessions[data.sessions.length - 1];
+      if (!session) return fail('أنشئ الجلسة أولًا ثم اطبع نموذج المحضر', 400);
+      return htmlResponse(await printMinutes(env, data, session));
+    }
+    if (kind === 'tarkeaz' || kind === 'farz' || kind === 'delivery') return htmlResponse(await printDistribution(env, data, kind));
+    if (kind === 'receipt') {
+      const receiptId = new URL(request.url).searchParams.get('id');
+      const liability = data.liabilities.find((l) => l.id === receiptId);
+      if (!liability) return fail('سند الاستلام غير موجود', 404);
+      return htmlResponse(await printReceipt(env, data, liability));
+    }
+    return fail('نوع الطباعة غير معروف', 404);
+  }
+
+  if (!resource && method === 'GET') {
+    const url = new URL(request.url);
+    return ok(await loadEstCase(env, caseId, url.searchParams.get('school') || undefined));
+  }
+
+  /* ---------------- تعديل/حذف الملف ---------------- */
+  if (!resource && (method === 'PATCH' || method === 'PUT')) {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (lockedFor(user)) return fail('الملف مقفل نهائيًا بعد التسليم — التعديل لمدير المكتب فقط', 423);
+    const body = await request.json().catch(() => ({}));
+    const fields = caseFieldsFrom({
+      ...row,
+      ...body,
+      cluster: body.cluster ?? parseJson(row.cluster_json, []),
+      deceased: {
+        name: row.deceased_name,
+        death_date: row.deceased_death_date,
+        cert_no: row.deceased_cert_no,
+        national_id: row.deceased_national_id,
+        ...(body.deceased || {}),
+      },
+      proof: {
+        type: row.proof_type,
+        date: row.proof_date,
+        source: row.proof_source,
+        file_key: row.proof_file_key,
+        file_name: row.proof_file_name,
+        ...(body.proof || {}),
+      },
+    });
+    const sets = [
+      'request_date = ?',
+      'subject = ?',
+      'legal_ref = ?',
+      'cluster_json = ?',
+      'commission_type = ?',
+      'commission_file_key = ?',
+      'commission_file_name = ?',
+      'deceased_name = ?',
+      'deceased_death_date = ?',
+      'deceased_cert_no = ?',
+      'deceased_national_id = ?',
+      'proof_type = ?',
+      'proof_date = ?',
+      'proof_source = ?',
+      'proof_file_key = ?',
+      'proof_file_name = ?',
+      'secretary = ?',
+      'finance_officer = ?',
+      'school = ?',
+      'status = ?',
+      'updated_at = ?',
+    ];
+    if (!fields.subject) return fail('موضوع القسمة لا يكون فارغًا', 400);
+    await env.DB.prepare(`UPDATE est_cases SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(
+        fields.request_date,
+        fields.subject,
+        fields.legal_ref,
+        JSON.stringify(fields.cluster),
+        fields.commission_type,
+        fields.commission_file_key,
+        fields.commission_file_name,
+        fields.deceased_name,
+        fields.deceased_death_date,
+        fields.deceased_cert_no,
+        fields.deceased_national_id,
+        fields.proof_type,
+        fields.proof_date,
+        fields.proof_source,
+        fields.proof_file_key,
+        fields.proof_file_name,
+        fields.secretary,
+        fields.finance_officer,
+        fields.school,
+        fields.status,
+        stamp(),
+        caseId
+      )
+      .run();
+    await auditEst(env, user, caseId, 'تعديل ملف تركة', 'تحديث البيانات الأساسية');
+    return ok(await loadEstCase(env, caseId));
+  }
+
+  if (!resource && method === 'DELETE') {
+    if (!perms.canDelete) return fail('لا تملك صلاحية الحذف', 403);
+    for (const table of [
+      'est_exhibits',
+      'est_sessions',
+      'est_distributions',
+      'est_survey_data',
+      'est_liabilities',
+      'est_assets',
+      'est_heirs',
+      'est_experts',
+    ]) {
+      await env.DB.prepare(`DELETE FROM ${table} WHERE case_id = ?`).bind(caseId).run();
+    }
+    await env.DB.prepare('DELETE FROM est_cases WHERE id = ?').bind(caseId).run();
+    await auditEst(env, user, caseId, 'حذف ملف تركة', row.case_no);
+    return ok({ deleted: true });
+  }
+
+  /* ---------------- الكتل الإلزامية للصياغة ---------------- */
+  if (resource === 'draft' && (method === 'PUT' || method === 'POST')) {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+    const body = await request.json().catch(() => ({}));
+    await env.DB.prepare(
+      'UPDATE est_cases SET draft_preamble = ?, draft_facts = ?, draft_concentration = ?, draft_distribution = ?, updated_at = ? WHERE id = ?'
+    )
+      .bind(
+        text(body.preamble ?? row.draft_preamble, 40000),
+        text(body.facts ?? row.draft_facts, 40000),
+        text(body.concentration ?? row.draft_concentration, 40000),
+        text(body.distribution ?? row.draft_distribution, 40000),
+        stamp(),
+        caseId
+      )
+      .run();
+    await auditEst(env, user, caseId, 'حفظ كتل الصياغة', 'الديباجة/الوقائع/التراكيز/الفروز');
+    return ok(await loadEstCase(env, caseId));
+  }
+
+  /* ---------------- هيئة القسمة والخبراء ---------------- */
+  if (resource === 'experts' && (method === 'PUT' || method === 'POST')) {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+    const body = await request.json().catch(() => ({}));
+    await replaceExperts(env, caseId, cleanExperts(body.items || body.experts));
+    await auditEst(env, user, caseId, 'تعديل هيئة القسمة', 'الهيئة والصلاحيات الميدانية');
+    return ok(await loadEstCase(env, caseId));
+  }
+
+  /* ---------------- الورثة ---------------- */
+  if (resource === 'heirs' && (method === 'PUT' || method === 'POST')) {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+    const body = await request.json().catch(() => ({}));
+    const heirs = cleanHeirs(body.items || body.heirs, caseId);
+    if (!heirs.length) return fail('أضف وارثًا واحدًا على الأقل', 400);
+    const assets = await loadAll(env, 'SELECT * FROM est_assets WHERE case_id = ?', caseId);
+    const liabilities = await loadAll(env, 'SELECT * FROM est_liabilities WHERE case_id = ?', caseId);
+    const inheritance = computeEstateShares({ heirs, assets, liabilities, school: row.school });
+    if (!inheritance.valid) {
+      return fail(`التوزيع غير مكتمل (${inheritance.totalPercent}%) — صحّح الأنصبة قبل الحفظ`, 400);
+    }
+    await replaceHeirs(env, caseId, heirs);
+    await auditEst(env, user, caseId, 'تعديل الورثة', `${heirs.length} وارثًا`);
+    return ok(await loadEstCase(env, caseId));
+  }
+
+  /* ---------------- الأصول والمسح ---------------- */
+  if (resource === 'assets' && (method === 'PUT' || method === 'POST')) {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+    const body = await request.json().catch(() => ({}));
+    await replaceAssets(env, caseId, cleanAssets(body.items || body.assets));
+    await auditEst(env, user, caseId, 'تعديل الأصول', 'حصر الأصول وبيانات المسح');
+    return ok(await loadEstCase(env, caseId));
+  }
+
+  if (resource === 'survey' && seg[5] && (method === 'PUT' || method === 'PATCH')) {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+    const assetId = seg[5];
+    const asset = await env.DB.prepare('SELECT * FROM est_assets WHERE id = ? AND case_id = ?').bind(assetId, caseId).first();
+    if (!asset) return fail('الأصل غير موجود', 404);
+    const body = await request.json().catch(() => ({}));
+    const unit = SURVEY_UNITS[body.unit] ? body.unit : asset.unit;
+    const area = Math.max(0, num(body.area, asset.area));
+    const value = Math.max(0, num(body.value, asset.value));
+    const now = stamp();
+    const existing = await env.DB.prepare('SELECT * FROM est_survey_data WHERE asset_id = ?').bind(assetId).first();
+    const payload = [
+      body.method === 'مستندي' ? 'مستندي' : 'رقمي',
+      area,
+      unit,
+      areaToSqm(area, unit),
+      value,
+      text(body.surveyor, 200),
+      text(body.survey_date, 10) || null,
+      text(body.report_file_key, 500),
+      text(body.report_file_name, 300),
+      text(body.map_file_key, 500),
+      text(body.map_file_name, 300),
+      text(body.notes, 2000),
+      now,
+    ];
+    if (existing) {
+      await env.DB.prepare(
+        `UPDATE est_survey_data SET method=?, area=?, unit=?, area_sqm=?, value=?, surveyor=?, survey_date=?,
+           report_file_key=?, report_file_name=?, map_file_key=?, map_file_name=?, notes=?, updated_at=? WHERE asset_id=?`
+      )
+        .bind(...payload, assetId)
+        .run();
+    } else {
+      await env.DB.prepare(
+        `INSERT INTO est_survey_data
+          (id, case_id, asset_id, method, area, unit, area_sqm, value, surveyor, survey_date,
+           report_file_key, report_file_name, map_file_key, map_file_name, notes, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(uid(), caseId, assetId, ...payload)
+        .run();
+    }
+    await env.DB.prepare('UPDATE est_assets SET area=?, unit=?, area_sqm=?, value=? WHERE id=?')
+      .bind(area, unit, areaToSqm(area, unit), value, assetId)
+      .run();
+    await auditEst(env, user, caseId, 'تحديث بيانات المسح', `${asset.title} — ${area} ${unit}`, 'est_survey_data', assetId);
+    return ok(await loadEstCase(env, caseId));
+  }
+
+  if (resource === 'objection' && method === 'POST') {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    const body = await request.json().catch(() => ({}));
+    const surveyId = text(body.survey_id, 80);
+    if (surveyId) {
+      await env.DB.prepare("UPDATE est_survey_data SET objection_status = 'filed' WHERE id = ? AND case_id = ?")
+        .bind(surveyId, caseId)
+        .run();
+    }
+    await env.DB.prepare('UPDATE est_cases SET objection_filed_at = ?, updated_at = ? WHERE id = ?')
+      .bind(stamp(), stamp(), caseId)
+      .run();
+    await auditEst(env, user, caseId, 'تسجيل اعتراض على تقرير المسح', text(body.note, 500) || 'اعتراض مقدم');
+    return ok(await loadEstCase(env, caseId));
+  }
+
+  /* ---------------- الخصوم والديون ---------------- */
+  if (resource === 'liabilities' && (method === 'PUT' || method === 'POST')) {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+    const body = await request.json().catch(() => ({}));
+    await replaceLiabilities(env, caseId, cleanLiabilities(body.items || body.liabilities));
+    await auditEst(env, user, caseId, 'تعديل الخصوم', 'الديون ونفقات القسمة');
+    return ok(await loadEstCase(env, caseId));
+  }
+
+  if (resource === 'liabilities' && seg[6] === 'receipt' && method === 'POST') {
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    const liabilityId = seg[5];
+    const liability = await env.DB.prepare('SELECT * FROM est_liabilities WHERE id = ? AND case_id = ?')
+      .bind(liabilityId, caseId)
+      .first();
+    if (!liability) return fail('البند غير موجود', 404);
+    const body = await request.json().catch(() => ({}));
+    const problem = await fileStoredProblem(env, body.file_key, true);
+    if (problem) return fail(`صورة السند الموقّع إلزامية — ${problem}`, 400);
+    await env.DB.prepare(
+      'UPDATE est_liabilities SET receipt_no = ?, receipt_file_key = ?, receipt_file_name = ? WHERE id = ?'
+    )
+      .bind(text(body.receipt_no, 120) || `RCP-${row.case_no}-${liabilityId.slice(0, 6)}`, text(body.file_key, 500), text(body.file_name, 300), liabilityId)
+      .run();
+    await auditEst(env, user, caseId, 'أرشفة سند استلام', liability.title, 'est_liabilities', liabilityId);
+    return ok(await loadEstCase(env, caseId));
+  }
+
+  /* ---------------- الجلسات ---------------- */
+  if (resource === 'sessions') {
+    const sessionId = seg[5] || '';
+
+    if (method === 'GET') return ok({ sessions: (await loadEstCase(env, caseId)).sessions });
+
+    if (!sessionId && method === 'POST') {
+      if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+      if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+      if (!row.proof_file_key) {
+        return fail('لا يمكن جدولة أي جلسة فرز قبل رفع وثيقة إثبات صفة الورثة', 409);
+      }
+      const sessions = await loadAll(env, 'SELECT * FROM est_sessions WHERE case_id = ? ORDER BY seq ASC', caseId);
+      const last = sessions[sessions.length - 1];
+      if (last && last.status !== 'archived_locked') {
+        return fail(`أرشف وارفع المحضر الموقّع للجلسة ${last.seq} (${last.minute_no}) قبل إنشاء جلسة جديدة`, 409);
+      }
+      const body = await request.json().catch(() => ({}));
+      const seq = (sessions.reduce((m, s) => Math.max(m, Number(s.seq) || 0), 0) || 0) + 1;
+      const minuteNo = formatMinuteNo(row.case_no, seq);
+      const now = stamp();
+      await env.DB.prepare(
+        `INSERT INTO est_sessions
+          (id, case_id, seq, minute_no, session_date, session_time, place, attendees, decisions, next_date,
+           status, created_by, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(
+          uid(),
+          caseId,
+          seq,
+          minuteNo,
+          text(body.session_date || body.date, 10) || today(),
+          text(body.session_time || body.time, 10),
+          text(body.place, 300),
+          text(body.attendees, 2000),
+          text(body.decisions, 20000),
+          text(body.next_date, 10),
+          'draft',
+          user.id,
+          now,
+          now
+        )
+        .run();
+      await auditEst(env, user, caseId, 'إنشاء جلسة فرز', minuteNo);
+      return ok(await loadEstCase(env, caseId), 201);
+    }
+
+    if (sessionId) {
+      const session = await env.DB.prepare('SELECT * FROM est_sessions WHERE id = ? AND case_id = ?')
+        .bind(sessionId, caseId)
+        .first();
+      if (!session) return fail('الجلسة غير موجودة', 404);
+
+      if (seg[6] === 'archive' && method === 'POST') {
+        if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+        if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+        if (session.status === 'archived_locked' && !isAdmin(user)) {
+          return fail('هذا المحضر مؤرشف ومقفل — لا يمكن استبداله إلا بصلاحية مدير المكتب', 423);
+        }
+        const body = await request.json().catch(() => ({}));
+        const problem = await fileStoredProblem(env, body.file_key, true);
+        if (problem) return fail(`نسخة المحضر الموقّع إلزامية — ${problem}`, 400);
+        const now = stamp();
+        await env.DB.prepare(
+          `UPDATE est_sessions SET status = 'archived_locked', minutes_file_key = ?, minutes_file_name = ?,
+             decisions = COALESCE(NULLIF(?, ''), decisions), archived_at = ?, archived_by = ?, updated_at = ? WHERE id = ?`
+        )
+          .bind(
+            text(body.file_key, 500),
+            text(body.file_name, 300),
+            text(body.decisions, 20000),
+            now,
+            user.name || user.username,
+            now,
+            sessionId
+          )
+          .run();
+        await env.DB.prepare('UPDATE est_exhibits SET locked = 1 WHERE session_id = ?').bind(sessionId).run();
+        await auditEst(env, user, caseId, 'أرشفة محضر فرز', `${session.minute_no} — مقفل للقراءة فقط`, 'est_sessions', sessionId);
+        return ok(await loadEstCase(env, caseId));
+      }
+
+      if (method === 'PATCH' || method === 'PUT') {
+        if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+        if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+        if (session.status === 'archived_locked') return fail('المحضر مؤرشف ومقفل — لا تعديل', 423);
+        const body = await request.json().catch(() => ({}));
+        await env.DB.prepare(
+          `UPDATE est_sessions SET session_date = ?, session_time = ?, place = ?, attendees = ?, decisions = ?,
+             next_date = ?, updated_at = ? WHERE id = ?`
+        )
+          .bind(
+            text(body.session_date ?? session.session_date, 10),
+            text(body.session_time ?? session.session_time, 10),
+            text(body.place ?? session.place, 300),
+            text(body.attendees ?? session.attendees, 2000),
+            text(body.decisions ?? session.decisions, 20000),
+            text(body.next_date ?? session.next_date, 10),
+            stamp(),
+            sessionId
+          )
+          .run();
+        await auditEst(env, user, caseId, 'تعديل جلسة فرز', session.minute_no, 'est_sessions', sessionId);
+        return ok(await loadEstCase(env, caseId));
+      }
+
+      if (method === 'DELETE') {
+        if (!canEditEst(perms) && !perms.canDelete) return fail('صلاحيتك للقراءة فقط — لا حذف', 403);
+        if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+        if (session.status === 'archived_locked') return fail('المحضر مؤرشف ومقفل — لا يُعدّل ولا يُحذف', 423);
+        await env.DB.prepare('DELETE FROM est_exhibits WHERE session_id = ?').bind(sessionId).run();
+        await env.DB.prepare('DELETE FROM est_sessions WHERE id = ?').bind(sessionId).run();
+        await auditEst(env, user, caseId, 'حذف مسودة جلسة فرز', `${session.minute_no} — مسودة غير مؤرشفة`);
+        return ok(await loadEstCase(env, caseId));
+      }
+    }
+    return fail('مسار الجلسات غير معروف', 404);
+  }
+
+  /* ---------------- حوافظ مستندات الورثة ---------------- */
+  if (resource === 'exhibits') {
+    if (method === 'GET') return ok({ exhibits: (await loadEstCase(env, caseId)).exhibits });
+    if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+
+    if (method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const sessionId = text(body.session_id, 80);
+      const session = await env.DB.prepare('SELECT * FROM est_sessions WHERE id = ? AND case_id = ?')
+        .bind(sessionId, caseId)
+        .first();
+      if (!session) return fail('اختر جلسة صحيحة — تُرقَّم المستندات داخل الجلسة', 400);
+      if (session.status === 'archived_locked' && !isAdmin(user)) {
+        return fail('جلسة هذا المستند مؤرشفة ومقفلة — الإضافة لمدير المكتب فقط', 423);
+      }
+      const heirId = text(body.heir_id, 80);
+      const heir = heirId
+        ? await env.DB.prepare('SELECT * FROM est_heirs WHERE id = ? AND case_id = ?').bind(heirId, caseId).first()
+        : null;
+      if (heirId && !heir) return fail('الوارث غير موجود في هذا الملف', 400);
+      const title = text(body.title, 300);
+      if (!title) return fail('عنوان المستند مطلوب', 400);
+      const problem = await fileStoredProblem(env, body.file_key, true);
+      if (problem) return fail(problem, 400);
+      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM est_exhibits WHERE session_id = ?')
+        .bind(sessionId)
+        .first();
+      const docSeq = Number(count?.n || 0) + 1;
+      const refCode = formatExhibitCode(session.minute_no, heir?.heir_seq || 1, docSeq);
+      await env.DB.prepare(
+        `INSERT INTO est_exhibits
+          (id, case_id, session_id, session_seq, heir_id, heir_seq, ref_code, doc_type, minute_page, title,
+           description, file_key, file_name, mime, size, locked, submitted_at, created_by, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(
+          uid(),
+          caseId,
+          sessionId,
+          session.seq,
+          heir?.id || null,
+          heir?.heir_seq || null,
+          refCode,
+          EXHIBIT_TYPES.includes(body.doc_type) ? body.doc_type : 'بصيرة',
+          text(body.minute_page, 40),
+          title,
+          text(body.description, 3000),
+          text(body.file_key, 500),
+          text(body.file_name, 300),
+          text(body.mime, 120) || 'application/pdf',
+          Math.min(num(body.size, 0), 25 * 1024 * 1024),
+          session.status === 'archived_locked' ? 1 : 0,
+          text(body.submitted_at, 10) || session.session_date || today(),
+          user.id,
+          stamp()
+        )
+        .run();
+      await auditEst(env, user, caseId, 'إضافة مستند وارث', `${refCode} — ${title}`, 'est_exhibits');
+      const data = await loadEstCase(env, caseId);
+      return ok({ ...data, created: refCode }, 201);
+    }
+
+    const exhibitId = seg[5];
+    if (exhibitId && method === 'DELETE') {
+      const exhibit = await env.DB.prepare('SELECT * FROM est_exhibits WHERE id = ? AND case_id = ?')
+        .bind(exhibitId, caseId)
+        .first();
+      if (!exhibit) return fail('المستند غير موجود', 404);
+      if (exhibit.locked && !isAdmin(user)) return fail('المستند مؤرشف ومقفل — الحذف لمدير المكتب فقط', 423);
+      if (!perms.canDelete && !isAdmin(user)) return fail('لا تملك صلاحية الحذف', 403);
+      await env.DB.prepare('DELETE FROM est_exhibits WHERE id = ?').bind(exhibitId).run();
+      await auditEst(env, user, caseId, 'حذف مستند وارث', exhibit.ref_code, 'est_exhibits', exhibitId);
+      return ok(await loadEstCase(env, caseId));
+    }
+    return fail('مسار المستندات غير معروف', 404);
+  }
+
+  /* ---------------- التراكيز والفروز والتسليم ---------------- */
+  if (resource === 'distributions') {
+    const action = seg[5] || '';
+
+    if (method === 'GET') {
+      return ok({ distributions: (await loadEstCase(env, caseId)).distributions });
+    }
+
+    if (action === 'generate' && method === 'POST') {
+      if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+      if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+      const body = await request.json().catch(() => ({}));
+      const kind = DISTRIBUTION_KINDS.includes(body.kind) ? body.kind : '';
+      if (!kind) return fail('نوع الأكليشة غير معروف', 400);
+      const data = await loadEstCase(env, caseId);
+      if (!data.inheritance.valid) return fail('التوزيع غير مكتمل 100% — لا يمكن توليد الأكليشة', 409);
+      if (kind !== 'tarkeaz' && !data.distribution_locks.tarkeaz) {
+        return fail('أرشف واقفل تراكيز القسمة الموقّعة أولًا', 409);
+      }
+      if (kind === 'delivery' && !data.distribution_locks.farz) {
+        return fail('أرشف واقفل فروز القسمة الموقّعة أولًا', 409);
+      }
+      const allocations = data.inheritance.rows
+        .filter((r) => r.percent > 0)
+        .map((r) => ({
+          name: r.name,
+          percent: r.percent,
+          amount: r.amount,
+          area_sqm: r.area_sqm,
+          allocation: text(body.allocations?.[r.name], 2000) || data.assets.map((a) => a.title).join(' / '),
+          delivered_at: '',
+        }));
+      const payload = {
+        kind,
+        generated_at: stamp(),
+        generated_by: user.name || user.username,
+        totals: data.inheritance.totals,
+        allocations,
+        court_name: text(body.court_name, 200),
+        court_reg_no: text(body.court_reg_no, 120),
+      };
+      const existing = data.distributions[kind];
+      const now = stamp();
+      if (existing) {
+        await env.DB.prepare(
+          'UPDATE est_distributions SET payload_json = ?, court_name = ?, court_reg_no = ?, updated_at = ? WHERE id = ?'
+        )
+          .bind(JSON.stringify(payload), payload.court_name, payload.court_reg_no, now, existing.id)
+          .run();
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO est_distributions
+            (id, case_id, kind, title, payload_json, status, court_name, court_reg_no, locked, created_by, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+        )
+          .bind(
+            uid(),
+            caseId,
+            kind,
+            DISTRIBUTION_LABELS[kind],
+            JSON.stringify(payload),
+            'draft',
+            payload.court_name,
+            payload.court_reg_no,
+            0,
+            user.id,
+            now,
+            now
+          )
+          .run();
+      }
+      await auditEst(env, user, caseId, `توليد ${DISTRIBUTION_LABELS[kind]}`, `${allocations.length} وارثًا`, 'est_distributions');
+      return ok(await loadEstCase(env, caseId));
+    }
+
+    if (action === 'sign' && method === 'POST') {
+      if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+      if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
+      const body = await request.json().catch(() => ({}));
+      const kind = DISTRIBUTION_KINDS.includes(body.kind) ? body.kind : '';
+      const existing = (await loadEstCase(env, caseId)).distributions[kind];
+      if (!kind || !existing) return fail('ولّد الأكليشة أولًا ثم ارفع النسخة الموقّعة', 409);
+      if (existing.locked && !isAdmin(user)) return fail('الأكليشة مقفلة — التعديل لمدير المكتب فقط', 423);
+      const problem = await fileStoredProblem(env, body.file_key, true);
+      if (problem) return fail(`نسخة الأكليشة الموقّعة إلزامية — ${problem}`, 400);
+      if (kind !== 'tarkeaz' && !(await loadEstCase(env, caseId)).distribution_locks.tarkeaz) {
+        return fail('أرشف تراكيز القسمة أولًا', 409);
+      }
+      const now = stamp();
+      await env.DB.prepare(
+        `UPDATE est_distributions SET signed_file_key = ?, signed_file_name = ?, signed_at = ?, signed_by = ?,
+           status = 'signed', locked = 1, updated_at = ? WHERE id = ?`
+      )
+        .bind(text(body.file_key, 500), text(body.file_name, 300), now, user.name || user.username, now, existing.id)
+        .run();
+      if (kind === 'delivery') {
+        await env.DB.prepare('UPDATE est_cases SET final_locked = 1, status = ?, updated_at = ? WHERE id = ?')
+          .bind('منتهي', now, caseId)
+          .run();
+      }
+      await auditEst(env, user, caseId, `قفل ${DISTRIBUTION_LABELS[kind]}`, text(body.file_name, 300), 'est_distributions', existing.id);
+      return ok(await loadEstCase(env, caseId));
+    }
+
+    if (action === 'delivery' && method === 'POST') {
+      if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+      const existing = (await loadEstCase(env, caseId)).distributions.delivery;
+      if (!existing) return fail('ولّد استمارة التسليم أولًا', 409);
+      const body = await request.json().catch(() => ({}));
+      const name = text(body.name, 200);
+      const allocations = Array.isArray(existing.payload?.allocations) ? existing.payload.allocations : [];
+      const target = allocations.find((a) => a.name === name);
+      if (!target) return fail('الوارث غير موجود في الاستمارة', 400);
+      target.delivered_at = text(body.delivered_at, 10) || today();
+      target.receipt_file_key = text(body.file_key, 500);
+      target.receipt_file_name = text(body.file_name, 300);
+      const payload = { ...existing.payload, allocations };
+      await env.DB.prepare('UPDATE est_distributions SET payload_json = ?, updated_at = ? WHERE id = ?')
+        .bind(JSON.stringify(payload), stamp(), existing.id)
+        .run();
+      await auditEst(env, user, caseId, 'تسجيل استلام وارث', `${name} — ${target.delivered_at}`, 'est_distributions', existing.id);
+      return ok(await loadEstCase(env, caseId));
+    }
+
+    return fail('مسار الأكليشات غير معروف', 404);
+  }
+
+  return fail('مسار المواريث غير معروف', 404);
+}
+
+/* ------------------------------------------------------------------ */
+/* البوابة الميدانية للعدول والمهندس المساحي                          */
+/* ------------------------------------------------------------------ */
+const fieldTokenFrom = (request) => {
+  const header = request.headers.get('x-est-token') || '';
+  if (header) return text(header, 300);
+  const auth = request.headers.get('authorization') || '';
+  const m = /^Bearer\s+(est_[A-Za-z0-9._-]+)$/i.exec(auth);
+  return m ? m[1] : '';
+};
+
+async function fieldExpert(env, token) {
+  if (!token || token.length < 20) return null;
+  const hash = await sha256Hex(token);
+  const row = await env.DB.prepare(
+    `SELECT e.*, c.case_no, c.subject, c.deceased_name, c.status AS case_status
+       FROM est_experts e JOIN est_cases c ON c.id = e.case_id
+      WHERE e.field_token_hash = ? AND e.active = 1 AND e.mobile_access = 1 LIMIT 1`
+  )
+    .bind(hash)
+    .first();
+  if (!row) return null;
+  if (!row.field_token_expires || Date.parse(row.field_token_expires) < Date.now()) return null;
+  return row;
+}
+
+const fieldSafe = (e) => ({
+  id: e.id,
+  role: e.role,
+  name: e.name,
+  case_id: e.case_id,
+  case_no: e.case_no,
+});
+
+async function fieldCaseBundle(env, expert) {
+  const data = await loadEstCase(env, expert.case_id);
+  return {
+    expert: fieldSafe(expert),
+    case: {
+      id: data.case.id,
+      case_no: data.case.case_no,
+      subject: data.case.subject,
+      deceased_name: data.case.deceased_name,
+      status: data.case.status,
+    },
+    heirs: data.heirs.map((h) => ({ id: h.id, heir_seq: h.heir_seq, name: h.name, relation: h.relation })),
+    assets: data.assets.map((a) => ({
+      id: a.id,
+      title: a.title,
+      kind: a.kind,
+      location: a.location,
+      area: a.area,
+      unit: a.unit,
+      area_sqm: a.area_sqm,
+      value: a.value,
+      survey: a.survey,
+    })),
+    sessions: data.sessions.map((s) => ({
+      id: s.id,
+      seq: s.seq,
+      minute_no: s.minute_no,
+      session_date: s.session_date,
+      status: s.status,
+    })),
+    exhibits: data.exhibits.map((x) => ({ id: x.id, ref_code: x.ref_code, title: x.title, heir_seq: x.heir_seq, file_key: x.file_key })),
+    can: { archive_minutes: ['أمين سر', 'عدل', 'قسّام'].includes(expert.role), survey: expert.role === 'مهندس مساح' || expert.role === 'قسّام' || expert.role === 'عدل' },
+  };
+}
+
+export async function handleEstFieldRoutes(ctx) {
+  const { request, env, method, seg, sameOrigin } = ctx;
+  if (seg[1] !== 'est' || seg[2] !== 'field') return null;
+
+  if (method !== 'GET' && !sameOrigin(request)) return fail('طلب غير مسموح', 403);
+
+  if (seg[3] === 'login' && method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const username = text(body.username, 40).toLowerCase();
+    const password = text(body.password, 100);
+    if (!username || !password) return fail('اسم المستخدم وكلمة المرور مطلوبان', 400);
+    const expert = await env.DB.prepare(
+      `SELECT e.*, c.case_no, c.subject FROM est_experts e JOIN est_cases c ON c.id = e.case_id
+        WHERE e.username = ? AND e.mobile_access = 1 AND e.active = 1 LIMIT 1`
+    )
+      .bind(username)
+      .first();
+    if (!expert || !(await verifyPassword(password, expert.password_hash))) {
+      return fail('بيانات الدخول غير صحيحة أو الصلاحية غير ممنوحة', 401);
+    }
+    const token = `est_${uid().replace(/-/g, '')}${uid().slice(0, 8)}`;
+    const expires = new Date(Date.now() + FIELD_TOKEN_DAYS * 864e5).toISOString();
+    await env.DB.prepare('UPDATE est_experts SET field_token_hash = ?, field_token_expires = ? WHERE id = ?')
+      .bind(await sha256Hex(token), expires, expert.id)
+      .run();
+    return ok({
+      token,
+      expires_at: expires,
+      expert: { id: expert.id, name: expert.name, role: expert.role, case_id: expert.case_id, case_no: expert.case_no },
+    });
+  }
+
+  const expert = await fieldExpert(env, fieldTokenFrom(request));
+  if (!expert) return fail('جلسة ميدانية غير صالحة أو منتهية — أعد الدخول', 401);
+
+  if (seg[3] === 'logout' && method === 'POST') {
+    await env.DB.prepare('UPDATE est_experts SET field_token_hash = NULL, field_token_expires = NULL WHERE id = ?')
+      .bind(expert.id)
+      .run();
+    return ok({ ok: true });
+  }
+
+  if (seg[3] === 'me' && method === 'GET') {
+    return ok({ expert: fieldSafe(expert), expires_at: expert.field_token_expires });
+  }
+
+  if (seg[3] === 'cases' && !seg[4] && method === 'GET') {
+    return ok({
+      cases: [
+        {
+          id: expert.case_id,
+          case_no: expert.case_no,
+          subject: expert.subject,
+          deceased_name: expert.deceased_name,
+          status: expert.case_status,
+          role: expert.role,
+        },
+      ],
+    });
+  }
+
+  if (seg[3] === 'cases' && seg[4]) {
+    if (seg[4] !== expert.case_id) return fail('هذا الملف ليس ضمن تكليفك', 403);
+    const caseId = expert.case_id;
+
+    if (!seg[5] && method === 'GET') return ok(await fieldCaseBundle(env, expert));
+
+    if (seg[5] === 'assets' && seg[6] && seg[7] === 'survey' && (method === 'POST' || method === 'PUT')) {
+      const body = await request.json().catch(() => ({}));
+      const asset = await env.DB.prepare('SELECT * FROM est_assets WHERE id = ? AND case_id = ?')
+        .bind(seg[6], caseId)
+        .first();
+      if (!asset) return fail('الأصل غير موجود', 404);
+      const unit = SURVEY_UNITS[body.unit] ? body.unit : asset.unit;
+      const area = Math.max(0, num(body.area));
+      const value = Math.max(0, num(body.value, asset.value));
+      const now = stamp();
+      const existing = await env.DB.prepare('SELECT * FROM est_survey_data WHERE asset_id = ?').bind(asset.id).first();
+      const payload = [
+        area,
+        unit,
+        areaToSqm(area, unit),
+        value,
+        text(body.notes, 2000),
+        text(expert.name, 200),
+        text(body.survey_date, 10) || today(),
+        now,
+      ];
+      if (existing) {
+        await env.DB.prepare(
+          `UPDATE est_survey_data SET area=?, unit=?, area_sqm=?, value=?, notes=?, surveyor=?, survey_date=?, updated_at=?
+            WHERE asset_id=?`
+        )
+          .bind(...payload, asset.id)
+          .run();
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO est_survey_data
+            (id, case_id, asset_id, method, area, unit, area_sqm, value, notes, surveyor, survey_date, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+        )
+          .bind(uid(), caseId, asset.id, 'رقمي', ...payload)
+          .run();
+      }
+      await env.DB.prepare('UPDATE est_assets SET area=?, unit=?, area_sqm=?, value=? WHERE id=?')
+        .bind(area, unit, areaToSqm(area, unit), value, asset.id)
+        .run();
+      await auditEst(env, { id: expert.id, name: expert.name, role: expert.role }, caseId, 'مسح ميداني', `${asset.title} — ${area} ${unit}`);
+      return ok(await fieldCaseBundle(env, expert));
+    }
+
+    if (seg[5] === 'files' && method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const name = text(body.name, 200).replace(/[^\w.\-]+/g, '_') || 'field-upload';
+      const mime = text(body.mime, 120) || 'application/octet-stream';
+      const raw = String(body.data_base64 || '');
+      if (!raw) return fail('لا يوجد ملف مرفوع', 400);
+      if (raw.length > 34 * 1024 * 1024) return fail('حجم الملف يتجاوز 25 ميجابايت', 400);
+      let bytes;
+      try {
+        const binary = atob(raw);
+        bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      } catch {
+        return fail('ترميز الملف غير صالح', 400);
+      }
+      if (bytes.length > 25 * 1024 * 1024) return fail('حجم الملف يتجاوز 25 ميجابايت', 400);
+      const key = `uploads/est/${caseId}/${uid()}-${name}`;
+      if (!env.FILES?.put) return fail('مخزن الملفات غير مربوط', 500);
+      await env.FILES.put(key, bytes, { httpMetadata: { contentType: mime } });
+      return ok({ key, name, mime, size: bytes.length }, 201);
+    }
+
+    if (seg[5] === 'exhibits' && method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const session = await env.DB.prepare('SELECT * FROM est_sessions WHERE id = ? AND case_id = ?')
+        .bind(text(body.session_id, 80), caseId)
+        .first();
+      if (!session) return fail('اختر جلسة صحيحة', 400);
+      if (session.status === 'archived_locked') return fail('الجلسة مؤرشفة ومقفلة', 423);
+      const heir = await env.DB.prepare('SELECT * FROM est_heirs WHERE id = ? AND case_id = ?')
+        .bind(text(body.heir_id, 80), caseId)
+        .first();
+      const problem = await fileStoredProblem(env, body.file_key, true);
+      if (problem) return fail(problem, 400);
+      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM est_exhibits WHERE session_id = ?')
+        .bind(session.id)
+        .first();
+      const refCode = formatExhibitCode(session.minute_no, heir?.heir_seq || 1, Number(count?.n || 0) + 1);
+      await env.DB.prepare(
+        `INSERT INTO est_exhibits
+          (id, case_id, session_id, session_seq, heir_id, heir_seq, ref_code, doc_type, minute_page, title,
+           description, file_key, file_name, mime, size, locked, submitted_at, created_by, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+        .bind(
+          uid(),
+          caseId,
+          session.id,
+          session.seq,
+          heir?.id || null,
+          heir?.heir_seq || null,
+          refCode,
+          EXHIBIT_TYPES.includes(body.doc_type) ? body.doc_type : 'أخرى',
+          text(body.minute_page, 40),
+          text(body.title, 300) || 'مستند ميداني',
+          text(body.description, 3000),
+          text(body.file_key, 500),
+          text(body.file_name, 300),
+          text(body.mime, 120) || 'application/pdf',
+          Math.min(num(body.size, 0), 25 * 1024 * 1024),
+          0,
+          today(),
+          expert.id,
+          stamp()
+        )
+        .run();
+      await auditEst(env, { id: expert.id, name: expert.name, role: expert.role }, caseId, 'رفع مستند ميداني', refCode);
+      return ok(await fieldCaseBundle(env, expert), 201);
+    }
+
+    if (seg[5] === 'sessions' && seg[6] && seg[7] === 'archive' && method === 'POST') {
+      const session = await env.DB.prepare('SELECT * FROM est_sessions WHERE id = ? AND case_id = ?')
+        .bind(seg[6], caseId)
+        .first();
+      if (!session) return fail('الجلسة غير موجودة', 404);
+      if (session.status === 'archived_locked') return fail('المحضر مؤرشف ومقفل مسبقًا', 423);
+      const body = await request.json().catch(() => ({}));
+      const problem = await fileStoredProblem(env, body.file_key, true);
+      if (problem) return fail(`صورة المحضر الموقّع إلزامية — ${problem}`, 400);
+      const now = stamp();
+      await env.DB.prepare(
+        `UPDATE est_sessions SET status='archived_locked', minutes_file_key=?, minutes_file_name=?, archived_at=?,
+           archived_by=?, updated_at=? WHERE id=?`
+      )
+        .bind(text(body.file_key, 500), text(body.file_name, 300), now, expert.name, now, session.id)
+        .run();
+      await env.DB.prepare('UPDATE est_exhibits SET locked = 1 WHERE session_id = ?').bind(session.id).run();
+      await auditEst(env, { id: expert.id, name: expert.name, role: expert.role }, caseId, 'أرشفة محضر ميدانيًا', session.minute_no);
+      return ok(await fieldCaseBundle(env, expert));
+    }
+
+    return fail('مسار ميداني غير معروف', 404);
+  }
+
+  return fail('مسار البوابة الميدانية غير معروف', 404);
+}

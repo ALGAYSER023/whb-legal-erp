@@ -1,0 +1,390 @@
+/**
+ * اختبار منظومة القسمة والتركات المستقلة:
+ * الترقيم، وحدات المساحة اليمنية، محرك الفروض والمناسخات، التوزيع المالي
+ * والمساحي، قيود الجلسات (وثيقة إثبات الورثة + القفل التسلسلي)، حوافظ
+ * الورثة، ترتيب الأكليشات وقفلها، وتنبيهات المهل — مع بوابة ميدانية للعدول.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { LocalD1 } from '../server/d1.js';
+import {
+  ensureEstSchema,
+  handleEstRoutes,
+  handleEstFieldRoutes,
+  computeEstateShares,
+  formatCaseNo,
+  formatMinuteNo,
+  formatExhibitCode,
+  areaToSqm,
+  areaFromSqm,
+  surveyObjectionDue,
+  majorityDate,
+} from '../worker/est-engine.js';
+
+const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
+const ADMIN = { id: 'u-admin', name: 'مدير المكتب', username: 'admin', role: 'admin' };
+const PERMS = { modules: ['estates'], canEdit: true, canDelete: true };
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whb-est-'));
+const db = new LocalD1(path.join(tmp, 'est.db'));
+const files = new Map();
+const env = {
+  DB: db,
+  FILES: {
+    head: async (key) => (String(key).startsWith('uploads/') ? { key } : null),
+    put: async (key, bytes) => {
+      files.set(key, bytes);
+      return { key };
+    },
+    get: async (key) => (files.has(key) ? { key } : null),
+  },
+};
+
+async function call(method, url, body, { user = LAWYER, perms = PERMS } = {}) {
+  const pathname = url.split('?')[0];
+  const request = new Request(`http://localhost${url}`, {
+    method,
+    ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+  });
+  const res = await handleEstRoutes({
+    request,
+    env,
+    url: new URL(request.url),
+    path: pathname,
+    method,
+    seg: pathname.split('/').filter(Boolean),
+    user,
+    perms,
+    sameOrigin: () => true,
+  });
+  if (!res) return { status: 0, data: null };
+  const raw = await res.text();
+  let data = null;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    data = raw;
+  }
+  return { status: res.status, data };
+}
+
+async function fieldCall(method, url, body, token) {
+  const pathname = url.split('?')[0];
+  const request = new Request(`http://localhost${url}`, {
+    method,
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { 'x-est-token': token } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const res = await handleEstFieldRoutes({
+    request,
+    env,
+    method,
+    seg: pathname.split('/').filter(Boolean),
+    sameOrigin: () => true,
+  });
+  if (!res) return { status: 0, data: null };
+  const raw = await res.text();
+  let data = null;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    data = raw;
+  }
+  return { status: res.status, data };
+}
+
+const HEIRS = [
+  { name: 'سعاد', gender: 'أنثى', relation: 'wife', status: 'حي' },
+  { name: 'محمد', gender: 'ذكر', relation: 'son', status: 'حي' },
+  { name: 'فاطمة', gender: 'أنثى', relation: 'daughter', status: 'حي' },
+];
+
+test('الدوال النقية: الترقيم والمساحات والمهل', () => {
+  assert.equal(formatCaseNo(2026, 1), 'EST-2026-001');
+  assert.equal(formatCaseNo(2026, 37), 'EST-2026-037');
+  assert.equal(formatMinuteNo('EST-2026-001', 2), 'EST-2026-001-MIN-2');
+  assert.equal(formatExhibitCode('EST-2026-001-MIN-1', 3, 2), 'EST-2026-001-MIN-1-H3-02');
+  assert.equal(areaToSqm(2, 'قصبة هادوي'), 58.32);
+  assert.equal(areaToSqm(2, 'قصبة عشاري'), 40.5);
+  assert.equal(areaToSqm(150, 'متر مربع'), 150);
+  assert.equal(areaFromSqm(29.16, 'قصبة هادوي'), 1);
+  assert.equal(surveyObjectionDue('2026-03-01'), '2026-03-15');
+  assert.equal(majorityDate('2012-05-10'), '2030-05-10');
+});
+
+test('محرك الإرث: الفروض والعول والتوزيع المالي والمساحي', () => {
+  const result = computeEstateShares({
+    heirs: HEIRS,
+    school: 'shafii',
+    assets: [
+      { title: 'أرض', area: 2, unit: 'قصبة هادوي', area_sqm: areaToSqm(2, 'قصبة هادوي'), value: 1000000 },
+    ],
+    liabilities: [{ kind: 'دين للغير', title: 'دين', amount: 100000 }],
+  });
+  assert.equal(result.valid, true);
+  assert.equal(Math.round(result.totalPercent), 100);
+  assert.equal(result.totals.gross, 1000000);
+  assert.equal(result.totals.debts, 100000);
+  assert.equal(result.totals.net, 900000);
+  const wife = result.rows.find((r) => r.name === 'سعاد');
+  const son = result.rows.find((r) => r.name === 'محمد');
+  const daughter = result.rows.find((r) => r.name === 'فاطمة');
+  assert.ok(Math.abs(wife.percent - 12.5) < 0.01);
+  assert.ok(Math.abs(son.percent - 58.3333) < 0.01);
+  assert.ok(Math.abs(daughter.percent - 29.1667) < 0.01);
+  assert.ok(Math.abs(son.amount + daughter.amount + wife.amount - 900000) < 0.1);
+  assert.equal(result.totals.area_sqm, 58.32);
+
+  /* العول: زوج + أم + أخت شقيقة */
+  const aul = computeEstateShares({
+    heirs: [
+      { name: 'زوج', relation: 'husband' },
+      { name: 'أم', relation: 'mother' },
+      { name: 'أخت', relation: 'fullSister' },
+    ],
+    grossValue: 600,
+  });
+  assert.equal(aul.valid, true);
+  assert.equal(Math.round(aul.totalPercent), 100);
+  assert.ok(aul.notes.some((n) => n.includes('عالت')));
+  /* أصل المسألة 6 تعول إلى 8: للزوج 3/8 من 600 = 225 */
+  assert.equal(aul.rows.find((r) => r.name === 'زوج').amount, 225);
+});
+
+test('المناسخات: نصيب الوارث المتوفى ينتقل إلى ورثته', () => {
+  const result = computeEstateShares({
+    heirs: [
+      { id: 'h1', name: 'الأب', relation: 'father' },
+      {
+        id: 'h2',
+        name: 'الابن المتوفى',
+        relation: 'son',
+        status: 'متوفى',
+        sub_heirs: [
+          { name: 'زوجة الابن', relation: 'wife' },
+          { name: 'حفيد', relation: 'son' },
+        ],
+      },
+    ],
+    grossValue: 120000,
+  });
+  assert.equal(result.valid, true);
+  assert.ok(result.rows.some((r) => r.via.includes('مناسخة')));
+  assert.ok(result.notes.some((n) => n.includes('مناسخة')));
+  assert.ok(Math.abs(result.rows.reduce((s, r) => s + r.amount, 0) - 120000) < 0.2);
+});
+
+test('القيود الكاملة: وثيقة الورثة، القفل التسلسلي، الحوافظ والأكليشات', async () => {
+  await ensureEstSchema(env);
+  await db
+    .prepare('CREATE TABLE IF NOT EXISTS office_settings (setting_key TEXT PRIMARY KEY, setting_value TEXT)')
+    .run();
+  await db
+    .prepare('CREATE TABLE IF NOT EXISTS audit_trail (id TEXT PRIMARY KEY, table_name TEXT, record_id TEXT, action TEXT, actor_id TEXT, actor_name TEXT, actor_role TEXT, before_json TEXT, after_json TEXT, at TEXT)')
+    .run();
+  await db
+    .prepare('INSERT INTO office_settings (setting_key, setting_value) VALUES (?, ?)')
+    .bind('minute_letterhead', JSON.stringify({ officeName: 'مكتب البركة للمحاماة', phone: '777123456', address: 'تعز' }))
+    .run();
+
+  /* توزيع غير مكتمل يُرفض */
+  const broken = await call('POST', '/api/est/cases', {
+    subject: 'قسمة تركة',
+    deceased: { name: 'المورث', death_date: '2026-01-01' },
+    heirs: [{ name: 'أخت لأم', relation: 'maternalSister' }],
+    assets: [{ title: 'أرض', area: 1, unit: 'قصبة عشاري', value: 100 }],
+  });
+  assert.equal(broken.status, 400);
+  assert.match(broken.data.error, /100%/);
+
+  const created = await call('POST', '/api/est/cases', {
+    subject: 'قسمة تركة المرحوم عبدالله',
+    request_date: '2026-02-01',
+    deceased: { name: 'عبدالله', death_date: '2026-01-10', cert_no: 'WD-11', national_id: '01010101' },
+    heirs: HEIRS,
+    experts: [
+      { role: 'قسّام', name: 'أ. قاسم', selection_party: 'المحكمة', id_number: '11' },
+      {
+        role: 'مهندس مساح',
+        name: 'م. مساح',
+        phone: '770000000',
+        mobile_access: true,
+        username: 'surveyor1',
+        password: 'field-pass-1',
+      },
+    ],
+    assets: [
+      {
+        title: 'حوش المرحوم',
+        location: 'الحوبان',
+        area: 2,
+        unit: 'قصبة هادوي',
+        value: 900000,
+        boundary_north: 'شارع',
+        deed_no: 'B-12',
+      },
+    ],
+    liabilities: [{ kind: 'أتعاب مهندس', title: 'أتعاب المسح', amount: 50000 }],
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const caseId = created.data.case.id;
+  assert.equal(created.data.case.case_no, 'EST-2026-001');
+  assert.equal(created.data.inheritance.valid, true);
+  assert.equal(created.data.experts.length, 2);
+
+  /* لا جلسة قبل وثيقة إثبات صفة الورثة */
+  const blockedSession = await call('POST', `/api/est/cases/${caseId}/sessions`, { session_date: '2026-02-05' });
+  assert.equal(blockedSession.status, 409);
+  assert.match(blockedSession.data.error, /صفة الورثة/);
+
+  const withProof = await call('PATCH', `/api/est/cases/${caseId}`, {
+    proof: {
+      type: 'انحصار وراثة رسمي',
+      date: '2026-01-20',
+      source: 'محكمة تعز',
+      file_key: 'uploads/2026/02/proof.pdf',
+      file_name: 'انحصار.pdf',
+    },
+  });
+  assert.equal(withProof.status, 200);
+  assert.equal(withProof.data.rules.can_schedule, true);
+
+  const first = await call('POST', `/api/est/cases/${caseId}/sessions`, { session_date: '2026-02-10', place: 'الموقع' });
+  assert.equal(first.status, 201);
+  assert.equal(first.data.sessions[0].minute_no, 'EST-2026-001-MIN-1');
+
+  /* لا محضر ثانٍ قبل أرشفة الأول */
+  const secondBlocked = await call('POST', `/api/est/cases/${caseId}/sessions`, { session_date: '2026-02-12' });
+  assert.equal(secondBlocked.status, 409);
+
+  const sessionId = first.data.sessions[0].id;
+  const exhibit = await call('POST', `/api/est/cases/${caseId}/exhibits`, {
+    session_id: sessionId,
+    heir_id: first.data.heirs.find((h) => h.name === 'محمد').id,
+    title: 'بصيرة الأرض',
+    doc_type: 'بصيرة',
+    minute_page: '3',
+    file_key: 'uploads/2026/02/deed.pdf',
+    file_name: 'بصيرة.pdf',
+  });
+  assert.equal(exhibit.status, 201);
+  assert.equal(exhibit.data.created, 'EST-2026-001-MIN-1-H2-01');
+
+  /* إعادة حفظ الورثة لا تفقد مستندات حوافظهم (معرّفات ثابتة) */
+  const keepHeirs = await call('PUT', `/api/est/cases/${caseId}/heirs`, { items: exhibit.data.heirs });
+  assert.equal(keepHeirs.status, 200);
+  assert.equal(keepHeirs.data.exhibits.length, 1);
+  assert.equal(keepHeirs.data.exhibits[0].ref_code, 'EST-2026-001-MIN-1-H2-01');
+
+  const archived = await call('POST', `/api/est/cases/${caseId}/sessions/${sessionId}/archive`, {
+    file_key: 'uploads/2026/02/minute1.pdf',
+    file_name: 'محضر1.pdf',
+  });
+  assert.equal(archived.status, 200);
+  assert.equal(archived.data.sessions[0].status, 'archived_locked');
+  assert.equal(archived.data.exhibits[0].locked, 1);
+
+  /* المحضر المقفل لا يُحذف ولا يُعدّل */
+  const modifyLocked = await call('PATCH', `/api/est/cases/${caseId}/sessions/${sessionId}`, { place: 'تغيير' });
+  assert.equal(modifyLocked.status, 423);
+
+  const second = await call('POST', `/api/est/cases/${caseId}/sessions`, { session_date: '2026-02-15' });
+  assert.equal(second.status, 201);
+  assert.equal(second.data.sessions[1].minute_no, 'EST-2026-001-MIN-2');
+
+  /* ترتيب الأكليشات: لا فروز قبل قفل التراكيز */
+  const farzEarly = await call('POST', `/api/est/cases/${caseId}/distributions/generate`, { kind: 'farz' });
+  assert.equal(farzEarly.status, 409);
+
+  const tarkeaz = await call('POST', `/api/est/cases/${caseId}/distributions/generate`, { kind: 'tarkeaz' });
+  assert.equal(tarkeaz.status, 200);
+  const farzStillEarly = await call('POST', `/api/est/cases/${caseId}/distributions/generate`, { kind: 'farz' });
+  assert.equal(farzStillEarly.status, 409);
+
+  const signTarkeaz = await call('POST', `/api/est/cases/${caseId}/distributions/sign`, {
+    kind: 'tarkeaz',
+    file_key: 'uploads/2026/02/tarkeaz-signed.pdf',
+    file_name: 'تراكيز.pdf',
+  });
+  assert.equal(signTarkeaz.status, 200);
+  assert.equal(signTarkeaz.data.distribution_locks.tarkeaz, true);
+
+  const farz = await call('POST', `/api/est/cases/${caseId}/distributions/generate`, {
+    kind: 'farz',
+    court_reg_no: 'ق-55',
+    court_name: 'محكمة تعز',
+  });
+  assert.equal(farz.status, 200);
+
+  /* الطباعة بترويسة المكتب الديناميكية */
+  const print = await call('GET', `/api/est/cases/${caseId}/print/inventory`);
+  assert.equal(print.status, 200);
+  assert.match(print.data, /مكتب البركة للمحاماة/);
+  assert.match(print.data, /وثيقة حصر أصول/);
+
+  const minutesPrint = await call('GET', `/api/est/cases/${caseId}/print/minutes?session=${sessionId}`);
+  assert.match(minutesPrint.data, /EST-2026-001-MIN-1/);
+
+  /* البوابة الميدانية: دخول المهندس المساحي وتحديث المسح */
+  const badLogin = await fieldCall('POST', '/api/est/field/login', { username: 'surveyor1', password: 'wrong' });
+  assert.equal(badLogin.status, 401);
+  const login = await fieldCall('POST', '/api/est/field/login', { username: 'surveyor1', password: 'field-pass-1' });
+  assert.equal(login.status, 200, JSON.stringify(login.data));
+  const token = login.data.token;
+  const fieldCases = await fieldCall('GET', '/api/est/field/cases', null, token);
+  assert.equal(fieldCases.status, 200);
+  assert.equal(fieldCases.data.cases.length, 1);
+  assert.equal(fieldCases.data.cases[0].case_no, 'EST-2026-001');
+
+  const assetId = fieldCases.data.cases[0].id;
+  const bundle = await fieldCall('GET', `/api/est/field/cases/${assetId}`, null, token);
+  assert.equal(bundle.status, 200);
+  const targetAsset = bundle.data.assets[0];
+  const survey = await fieldCall('POST', `/api/est/field/cases/${assetId}/assets/${targetAsset.id}/survey`, {
+    area: 3,
+    unit: 'قصبة هادوي',
+    value: 1200000,
+    survey_date: '2026-02-20',
+  }, token);
+  assert.equal(survey.status, 200, JSON.stringify(survey.data));
+  const updated = survey.data.assets.find((a) => a.id === targetAsset.id);
+  assert.equal(updated.area, 3);
+  assert.equal(updated.area_sqm, 87.48);
+  assert.equal(updated.survey.surveyor, 'م. مساح');
+
+  /* رفع ملف ميداني إلى المخزن المشفّر */
+  const upload = await fieldCall(
+    'POST',
+    `/api/est/field/cases/${assetId}/files`,
+    { name: 'krooki.pdf', mime: 'application/pdf', data_base64: btoa('survey-map') },
+    token
+  );
+  assert.equal(upload.status, 201);
+  assert.ok(upload.data.key.startsWith('uploads/est/'));
+
+  /* معاينة الحاسبة قبل الحفظ */
+  const preview = await call('POST', '/api/est/preview', { heirs: HEIRS, assets: [{ title: 'أرض', area: 1, unit: 'قصبة عشاري', value: 500 }] });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.data.valid, true);
+  assert.equal(Math.round(preview.data.totalPercent), 100);
+
+  /* تنبيه اعتراض على تقرير المسح */
+  const deadlines = await call('GET', '/api/est/deadlines');
+  assert.equal(deadlines.status, 200);
+  assert.ok(deadlines.data.alerts.some((a) => a.kind === 'survey_objection'));
+
+  /* صلاحيات: بلا وحدة المواريث = 403 */
+  const denied = await call('GET', '/api/est/cases', null, { perms: { modules: [], canEdit: false } });
+  assert.equal(denied.status, 403);
+
+  /* المدير وحده يعدّل المحضر المؤرشف */
+  const adminEdit = await call('PATCH', `/api/est/cases/${caseId}/sessions/${sessionId}`, { place: 'تعديل المدير' }, { user: ADMIN });
+  assert.equal(adminEdit.status, 423);
+  assert.ok(fs.existsSync(path.join(tmp, 'est.db')));
+});
