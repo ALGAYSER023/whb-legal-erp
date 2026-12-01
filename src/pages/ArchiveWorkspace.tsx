@@ -254,7 +254,8 @@ export default function ArchiveWorkspace() {
     setBusy(`ocr-${docId}`);
     try {
       const res = await api.post(`/arc/docs/${docId}/ocr`);
-      flash(`تمت القراءة الضوئية: ${res.chars} حرفًا في ${res.pages} صفحة.`);
+      const cut = res?.truncated ? ` (حُوّلت ${res.rendered_pages} من ${res.pdf_pages} صفحة — حدّ القراءة قابل للرفع)` : '';
+      flash(`تمت القراءة الضوئية: ${res.chars} حرفًا في ${res.pages} صفحة.${cut}`);
       reload();
       if (form.id) openCase(form.id);
     } catch (e) {
@@ -749,6 +750,7 @@ function DocumentRow({
   const [text, setText] = useState(doc.ocr_text || '');
   const [tags, setTags] = useState((doc.tags || []).join('، '));
   const isImage = String(doc.mime || '').startsWith('image/');
+  const isPdf = String(doc.mime || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(String(doc.file_name || ''));
   return (
     <div className="arc-doc">
       <div className="arc-result-head">
@@ -783,9 +785,9 @@ function DocumentRow({
         <button className="btn primary small" onClick={() => onSave(text, tags)}>
           حفظ النص المدقق
         </button>
-        {isImage && (
+        {(isImage || isPdf) && (
           <button className="btn ghost small" disabled={busy === `ocr-${doc.id}`} onClick={onOcr}>
-            {busy === `ocr-${doc.id}` ? 'جارٍ القراءة…' : 'تشغيل OCR المحلي'}
+            {busy === `ocr-${doc.id}` ? 'جارٍ القراءة…' : isPdf ? 'تشغيل OCR على صفحات PDF' : 'تشغيل OCR المحلي'}
           </button>
         )}
         <button className="btn ghost small" onClick={onVerify}>

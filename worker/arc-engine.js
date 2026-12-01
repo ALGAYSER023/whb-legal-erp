@@ -1378,6 +1378,32 @@ async function preprocessScan(bytes) {
   }
 }
 
+/**
+ * تحويل صفحات PDF الممسوحة إلى صور PNG قبل القراءة الضوئية.
+ * يعمل داخل الخادم عبر WASM (mupdf) — بلا poppler أو أي أداة نظام،
+ * فلا حاجة إلى تحويل يدوي لملفات PDF الكبيرة.
+ */
+export async function pdfPagesToImages(bytes, { maxPages = 100, dpi = 200 } = {}) {
+  const mupdf = await import('mupdf');
+  const doc = mupdf.Document.openDocument(Buffer.from(bytes), 'application/pdf');
+  const total = doc.countPages();
+  const limit = Math.min(total, Math.max(1, maxPages));
+  const scale = Math.max(0.5, Math.min(4, dpi / 72));
+  const images = [];
+  for (let i = 0; i < limit; i += 1) {
+    const page = doc.loadPage(i);
+    try {
+      const pix = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceGray, false, false);
+      images.push(Buffer.from(pix.asPNG()));
+      pix.destroy?.();
+    } finally {
+      page.destroy?.();
+    }
+  }
+  doc.destroy?.();
+  return { images, total, rendered: images.length };
+}
+
 /* ==================== المسارات ==================== */
 export async function handleArcRoutes(ctx) {
   const { request, env, method, seg, user, perms, sameOrigin } = ctx;
@@ -1693,11 +1719,30 @@ export async function handleArcRoutes(ctx) {
   if (seg[2] === 'docs' && seg[3] && seg[4] === 'ocr' && method === 'POST') {
     const doc = await env.DB.prepare('SELECT * FROM arc_documents WHERE id = ?').bind(seg[3]).first();
     if (!doc) return fail('المستند غير موجود', 404);
-    if (!String(doc.mime || '').startsWith('image/')) {
-      return fail('القراءة الضوئية المباشرة للصور فقط — حوّل صفحات PDF إلى صور من شاشة السكانر', 422);
+    const mime = String(doc.mime || '').toLowerCase();
+    const name = String(doc.file_name || '');
+    const isImage = mime.startsWith('image/');
+    const isPdf = mime === 'application/pdf' || /\.pdf$/i.test(name);
+    if (!isImage && !isPdf) {
+      return fail('القراءة الضوئية متاحة للصور وملفات PDF الممسوحة فقط', 422);
     }
     const bytes = await fileBytes(env, doc.file_key);
     if (!bytes) return fail('ملف المستند غير موجود في المخزن', 404);
+    let pdf = null;
+    if (isPdf) {
+      try {
+        pdf = await pdfPagesToImages(bytes, {
+          maxPages: Math.max(1, num(process.env.WHB_OCR_PDF_MAX_PAGES, 100)),
+          dpi: Math.max(96, Math.min(400, num(process.env.WHB_OCR_PDF_DPI, 200))),
+        });
+      } catch (error) {
+        return fail(
+          `تعذّر تحويل صفحات PDF إلى صور (${String(error?.message || error).slice(0, 120)}) — تحقق من سلامة الملف ثم أعد المحاولة`,
+          422
+        );
+      }
+      if (!pdf.images.length) return fail('ملف PDF بلا صفحات قابلة للقراءة', 422);
+    }
     let worker;
     try {
       const tesseract = await import('tesseract.js');
@@ -1707,17 +1752,40 @@ export async function handleArcRoutes(ctx) {
         /* الحزمة المرفقة غير مضغوطة */
         gzip: false,
       });
-      const prepared = await preprocessScan(bytes);
-      const result = await worker.recognize(Buffer.from(prepared));
-      const ocrText = String(result?.data?.text || '').trim();
-      const pageCount = await indexDocument(env, doc.arc_id, doc.id, ocrText);
+      const parts = [];
+      let failedPages = 0;
+      const inputs = pdf ? pdf.images : [bytes];
+      for (const input of inputs) {
+        try {
+          /* صفحات PDF مرسومة آليًا ونقية — تُمرّر كما هي؛ تنقية sharp تُشوّه المسح الخفيف */
+          const prepared = pdf ? input : await preprocessScan(input);
+          const result = await worker.recognize(Buffer.from(prepared));
+          parts.push(String(result?.data?.text || '').trim());
+        } catch {
+          failedPages += 1;
+          parts.push('');
+        }
+      }
+      /* فاصل الصفحات \f يجعل الفهرس يخزّن كل صفحة على حدة ويحفظ رقمها في نتائج البحث */
+      const ocrText = parts.join('\n\f\n').trim();
+      const pageCount = await indexDocument(env, doc.arc_id, doc.id, ocrText, pdf ? pdf.rendered : 0);
       await env.DB.prepare(
         `UPDATE arc_documents SET ocr_text = ?, ocr_status = 'ocr', pages = ?, ocr_engine = 'tesseract-ara', updated_at = ? WHERE id = ?`
       )
         .bind(ocrText, pageCount, stamp(), doc.id)
         .run();
       await auditArc(env, user, doc.arc_id, 'قراءة ضوئية آلية', doc.id);
-      return ok({ id: doc.id, pages: pageCount, chars: ocrText.length, text: ocrText });
+      return ok({
+        id: doc.id,
+        pages: pageCount,
+        chars: ocrText.length,
+        text: ocrText,
+        pdf: Boolean(pdf),
+        pdf_pages: pdf ? pdf.total : undefined,
+        rendered_pages: pdf ? pdf.rendered : undefined,
+        truncated: Boolean(pdf && pdf.rendered < pdf.total),
+        failed_pages: failedPages,
+      });
     } catch (error) {
       return fail(
         `محرك OCR غير جاهز محليًا (${String(error?.message || error).slice(0, 120)}) — ثبّت tesseract.js وحزمة ara في data/ocr ثم أعد المحاولة، أو أدخل النص يدويًا من شاشة التدقيق`,

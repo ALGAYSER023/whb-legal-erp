@@ -19,6 +19,7 @@ import {
   stemArabic,
   similarity,
   splitPages,
+  pdfPagesToImages,
   syncEstateToArchive,
   syncArbToArchive,
   syncLegacyEstateToArchive,
@@ -503,4 +504,38 @@ test('الأرشيف الذكي: ملفات الواجهتين القديمتي�
   assert.equal(lawyerAll.status, 403);
   const adminAll = await call('POST', '/api/arc/sync/all', null, { user: ADMIN });
   assert.equal(adminAll.status, 200);
+});
+
+test('تحويل صفحات PDF الممسوحة إلى صور قبل الـOCR مع سقف صفحات', async () => {
+  /* ملف PDF بسيط من ثلاث صفحات فارغة — يكفي لإثبات الرسم داخل الخادم */
+  const pageIds = [3, 4, 5];
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count 3 >>`,
+    ...pageIds.map(() => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>'),
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = [];
+  objects.forEach((body, i) => {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) pdf += `${String(off).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+
+  const all = await pdfPagesToImages(Buffer.from(pdf, 'latin1'), { dpi: 144, maxPages: 10 });
+  assert.equal(all.total, 3);
+  assert.equal(all.rendered, 3);
+  assert.equal(all.images.length, 3);
+  for (const img of all.images) {
+    assert.deepEqual(Array.from(img.subarray(0, 8)), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'ليست صورة PNG');
+  }
+
+  const capped = await pdfPagesToImages(Buffer.from(pdf, 'latin1'), { dpi: 144, maxPages: 2 });
+  assert.equal(capped.total, 3);
+  assert.equal(capped.rendered, 2);
+
+  await assert.rejects(() => pdfPagesToImages(Buffer.from('ليس ملف PDF'), { maxPages: 2 }));
 });

@@ -37,13 +37,14 @@
     "better-sqlite3": "^13.2.0",
     "hono": "^4.13.22",
     "jsqr": "^1.4.0",
+    "mupdf": "^1.28.6",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.18.7",
+    "sharp": "^0.35.5",
     "tesseract.js": "^5.1.1",
-    "unzipper": "^0.12.5",
-    "sharp": "^0.35.5"
+    "unzipper": "^0.12.5"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
