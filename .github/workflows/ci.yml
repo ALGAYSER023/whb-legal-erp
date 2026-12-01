@@ -17,8 +17,16 @@ concurrency:
 
 jobs:
   verify:
-    name: البناء واختبارات farz وتدقيق الثغرات
-    runs-on: ubuntu-latest
+    name: البناء والاختبارات والتدقيق (${{ matrix.os }})
+    # المنصتان معًا: الوحدات الأصلية (better-sqlite3) ومسارات الملفات تختلف بين
+    # Linux وWindows، والمنتج الفعلي تطبيق ويندوز — فلا يكفي فحص Ubuntu وحده.
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
 
     steps:
@@ -42,6 +50,8 @@ jobs:
       - name: البناء (TypeScript + Vite)
         run: npm run build
 
-      # يشغّل كل ملفات الاختبار في مجلد tests (farz/arb/est/arc/الترخيص/الأمان/...)
+      # يشغّل كل ملفات الاختبار في مجلد tests (farz/arb/est/arc/الترخيص/الأمان/النسخ الاحتياطي/...)
+      # shell: bash لضمان توسيع الأنماط (glob) كما في Linux — pwsh على ويندوز لا يوسّعها
       - name: كل الاختبارات
+        shell: bash
         run: node --test tests/*.test.mjs tests/*.test.js
