@@ -42,8 +42,6 @@ jobs:
       - name: البناء (TypeScript + Vite)
         run: npm run build
 
-      - name: اختبارات الفروض الشرعية
-        run: npm run test:farz
-
-      - name: اختبارات منظومة التحكيم المستقلة
-        run: npm run test:arb
+      # يشغّل كل ملفات الاختبار في مجلد tests (farz/arb/est/arc/الترخيص/الأمان/...)
+      - name: كل الاختبارات
+        run: node --test tests/*.test.mjs tests/*.test.js

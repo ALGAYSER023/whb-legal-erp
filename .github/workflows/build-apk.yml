@@ -104,13 +104,26 @@ jobs:
       - name: Ù…Ø²Ø§Ù…Ù†Ø© Capacitor Ù…Ø¹ Ù…Ø´Ø±ÙˆØ¹ Ø£Ù†Ø¯Ø±ÙˆÙŠØ¯
         run: npx cap sync android
 
-      - name: Ø§Ø³ØªØ®Ø±Ø§Ø¬ Ù…ÙØªØ§Ø­ Ø§Ù„ØªÙˆÙ‚ÙŠØ¹ Ù…Ù† Ø§Ù„Ù€ Secrets
+      - name: Ø§Ø³ØªØ®Ø±Ø§Ø¬ Ù…ÙØªØ§Ø­ Ø§Ù„ØªÙˆÙ‚ÙŠØ¹ Ù…Ù† Ø§Ù„Ù€ Secrets ÙˆØ§Ù„ØªØ­Ù‚Ù‚ Ù…Ù†Ù‡
         if: ${{ env.BUILD_VARIANT == 'release' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
+          set -euo pipefail
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           chmod 600 "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Ø§Ù„Ø³Ø± ANDROID_KEYSTORE_BASE64 Ù„Ø§ ÙŠØ­ØªÙˆÙŠ Ù…Ù„Ù keystore ØµØ§Ù„Ø­Ù‹Ø§ (Ø§Ù„Ù…Ù„Ù Ø§Ù„Ù†Ø§ØªØ¬ ÙØ§Ø±Øº) â€” Ø£Ø¹Ø¯ ØªØ±Ù…ÙŠØ² Ø§Ù„Ù…Ù„Ù Ø¨Ù€ base64 Ø¨Ù„Ø§ ÙÙˆØ§ØµÙ„ Ø£Ø³Ø·Ø±"
+            exit 1
+          fi
+          # ØªØ­Ù‚Ù‚ Ù…Ø¨ÙƒØ± Ù…Ù† ÙƒÙ„Ù…Ø© Ø³Ø± Ø§Ù„Ù…Ø®Ø²Ù† ÙˆØ§Ù„Ø§Ø³Ù… Ø§Ù„Ù…Ø³ØªØ¹Ø§Ø± Ù‚Ø¨Ù„ Ø¨Ù†Ø§Ø¡ ÙŠØ³ØªØºØ±Ù‚ Ø¯Ù‚Ø§Ø¦Ù‚
+          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::ØªØ¹Ø°Ù‘Ø± ÙØªØ­ Ø§Ù„Ù€keystore Ø¨Ø§Ù„Ø§Ø³Ù… Ø§Ù„Ù…Ø³ØªØ¹Ø§Ø± $ANDROID_KEY_ALIAS â€” ØªØ­Ù‚Ù‚ Ù…Ù† ANDROID_KEYSTORE_PASSWORD ÙˆANDROID_KEY_ALIAS"
+            exit 1
+          fi
+          echo "âœ” Ø§Ù„Ù€keystore ØµØ§Ù„Ø­ ÙˆÙŠØ­ØªÙˆÙŠ Ø§Ù„Ø§Ø³Ù… Ø§Ù„Ù…Ø³ØªØ¹Ø§Ø± Ø§Ù„Ù…Ø·Ù„ÙˆØ¨"
 
       - name: Ø¨Ù†Ø§Ø¡ APK Ù…ÙˆÙ‚Ù‘Ø¹ (Release)
         if: ${{ env.BUILD_VARIANT == 'release' }}
@@ -119,7 +132,7 @@ jobs:
           ORG_GRADLE_PROJECT_WHB_RELEASE_STORE_FILE: ${{ env.KEYSTORE_PATH }}
           ORG_GRADLE_PROJECT_WHB_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ORG_GRADLE_PROJECT_WHB_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ORG_GRADLE_PROJECT_WHB_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ORG_GRADLE_PROJECT_WHB_RELEASE_KEYS_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ORG_GRADLE_PROJECT_WHB_VERSION_CODE: ${{ env.VERSION_CODE }}
           ORG_GRADLE_PROJECT_WHB_VERSION_NAME: ${{ env.VERSION_NAME }}
         run: ./gradlew assembleRelease --no-daemon --stacktrace
@@ -132,104 +145,4 @@ jobs:
           set -euo pipefail
           APK="${RELEASE_APK}"
           if [ ! -f "$APK" ]; then
-            echo "::error::Ù„Ù… ÙŠÙÙ†ØªØ¬ Gradle Ù…Ù„Ù app-release.apk â€” Ø§Ù„Ø¨Ù†Ø§Ø¡ Ù„Ù… ÙŠÙÙˆÙ‚Ù‘Ø¹"
-            exit 1
-          fi
-          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          APKSIGNER="$(find "$SDK/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::Ù„Ù… ÙŠÙØ¹Ø«Ø± Ø¹Ù„Ù‰ apksigner Ø¯Ø§Ø®Ù„ Android SDK"
-            exit 1
-          fi
-          echo "apksigner: $APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs --min-sdk-version 24 "$APK"
-
-          actual="$("$APKSIGNER" verify --print-certs "$APK" \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' \
-            | head -n 1 | tr -d ':\r ' | tr 'A-F' 'a-f')"
-          expected="$(printf '%s' "$ANDROID_CERT_SHA256" | tr -d ':\r ' | tr 'A-F' 'a-f')"
-
-          if [ -z "$actual" ]; then
-            echo "::error::ØªØ¹Ø°Ù‘Ø± Ø§Ø³ØªØ®Ø±Ø§Ø¬ Ø¨ØµÙ…Ø© Ø´Ù‡Ø§Ø¯Ø© Ø§Ù„ØªÙˆÙ‚ÙŠØ¹ Ù…Ù† Ø§Ù„Ù€APK"
-            exit 1
-          fi
-          if [ "$actual" != "$expected" ]; then
-            echo "::error::Ø¨ØµÙ…Ø© Ø§Ù„Ø´Ù‡Ø§Ø¯Ø© Ù„Ø§ ØªØ·Ø§Ø¨Ù‚ ANDROID_CERT_SHA256 (Ø§Ù„Ù…ØªÙˆÙ‚Ø¹: $expected â€” Ø§Ù„ÙØ¹Ù„ÙŠ: $actual). Ø§Ù„Ù…ÙØªØ§Ø­ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù… Ù„ÙŠØ³ Ø§Ù„Ù…ÙØªØ§Ø­ Ø§Ù„Ù…Ù‚ØµÙˆØ¯."
-            exit 1
-          fi
-          echo "âœ” Ø§Ù„ØªÙˆÙ‚ÙŠØ¹ Ø³Ù„ÙŠÙ… ÙˆØ¨ØµÙ…Ø© Ø§Ù„Ø´Ù‡Ø§Ø¯Ø© Ù…Ø·Ø§Ø¨Ù‚Ø©: $actual"
-
-      - name: Ø¨Ù†Ø§Ø¡ APK (Debug)
-        if: ${{ env.BUILD_VARIANT == 'debug' }}
-        working-directory: android
-        env:
-          ORG_GRADLE_PROJECT_WHB_VERSION_CODE: ${{ env.VERSION_CODE }}
-          ORG_GRADLE_PROJECT_WHB_VERSION_NAME: ${{ env.VERSION_NAME }}
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
-
-      # Ø§Ø³Ù… Ø§Ù„Ù…Ù„Ù ÙŠØ­Ù…Ù„ Ø§Ù„Ø¥ØµØ¯Ø§Ø± ÙˆÙ†ÙˆØ¹ Ø§Ù„Ø¨Ù†Ø§Ø¡ ÙˆØ¨ØµÙ…Ø© Ø§Ù„Ø§Ù„ØªØ²Ø§Ù… Ø­ØªÙ‰ Ù„Ø§ ØªØ®ØªÙ„Ø· Ù†Ø³Ø® Ø§Ù„Ù€APK
-      - name: ØªØ¬Ù‡ÙŠØ² Ø§Ù„Ù…Ù„Ù Ø§Ù„Ù†Ù‡Ø§Ø¦ÙŠ
-        run: |
-          set -euo pipefail
-          APK_NAME="WHB-Lex-Mobile-${VERSION_NAME}-${BUILD_VARIANT}-${GITHUB_SHA::7}.apk"
-          if [ "$BUILD_VARIANT" = "release" ]; then
-            cp "$RELEASE_APK" "$APK_NAME"
-          else
-            cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
-          fi
-          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
-          ls -lh "$APK_NAME"
-
-      - name: Ø±ÙØ¹ Ø§Ù„Ù€ APK Ø¥Ù„Ù‰ Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.APK_NAME }}
-          path: ${{ env.APK_NAME }}
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Ø­Ø°Ù Ù…ÙØªØ§Ø­ Ø§Ù„ØªÙˆÙ‚ÙŠØ¹ Ù…Ù† Ù…Ø³Ø§Ø­Ø© Ø§Ù„Ø¹Ù…Ù„
-        if: ${{ always() && env.BUILD_VARIANT == 'release' }}
-        run: rm -f "$KEYSTORE_PATH"
-
-  # job Ù…Ù†ÙØµÙ„: ØµÙ„Ø§Ø­ÙŠØ© Ø§Ù„ÙƒØªØ§Ø¨Ø© Ù…Ø­ØµÙˆØ±Ø© Ù‡Ù†Ø§ ÙˆÙ„Ø§ ØªØµÙ„ Ø¥Ù„Ù‰ Ø®Ø·ÙˆØ§Øª Ø§Ù„Ø¨Ù†Ø§Ø¡
-  release:
-    name: Ù†Ø´Ø± Ø§Ù„Ù€ APK ÙÙŠ GitHub Release
-    needs: build-apk
-    if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.build-apk.result == 'success' && inputs.variant != 'debug' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-
-    steps:
-      - name: ØªØ­Ø¯ÙŠØ¯ Ø§Ø³Ù… Ø§Ù„Ù€ APK Ø§Ù„Ù…ÙˆØ­Ù‘Ø¯
-        run: echo "APK_NAME=WHB-Lex-Mobile-${GITHUB_REF_NAME#v}-release-${GITHUB_SHA::7}.apk" >> "$GITHUB_ENV"
-
-      - name: ØªÙ†Ø²ÙŠÙ„ Ø§Ù„Ù€ APK Ù…Ù† Ø§Ù„Ù€ Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.APK_NAME }}
-          path: dist-apk
-
-      - name: Ø¥Ù†Ø´Ø§Ø¡ Ø¨ØµÙ…Ø© SHA-256
-        working-directory: dist-apk
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          RELEASE_APK_NAME="WHB-Lex-Mobile-${TAG}-release.apk"
-          mv "$APK_NAME" "$RELEASE_APK_NAME"
-          sha256sum "$RELEASE_APK_NAME" > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Ø±ÙØ¹ Ø§Ù„Ù€ APK Ø¥Ù„Ù‰ GitHub Release
-        working-directory: dist-apk
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --title "WHB Lex Mobile ${TAG}" --generate-notes --verify-tag
-          gh release upload "$TAG" "WHB-Lex-Mobile-${TAG}-release.apk" SHA256SUMS.txt --clobber
+            echo "::error::Ù„Ø¥ ÙŠÙÙ†ÙªØ¬ Gradle Ù…Ù„Ù€…ÁÀµÉ•±•…Í”¹…Á¬ƒŠPƒbŸfb£fbŸb„ƒffƒf+f?f#ffGbäˆ(€€€€€€€€€€€•á¥Ð€Ä(€€€€€€€€€™¤(€€€€€€€€€M,ôˆ‘í9I=%}M-}I==Pè´‘9I=%}!=5ôˆ(€€€€€€€€€A-M%9Hôˆ¡™¥¹€ˆ‘M,½‰Õ¥±µÑ½½±Ìˆ€µ¹…µ”…Á­Í¥¹•È€µÑåÁ”˜€Èø½‘•Ø½¹Õ±°ðÍ½ÉÐ€µXðÑ…¥°€µ¸€Ä¤ˆ(€€€€€€€€€¥˜l€µè€ˆ‘A-M%9HˆtìÑ¡•¸(€€€€€€€€€€€•¡¼€ˆèé•ÉÉ½Èèëffƒf+f?bçb¯bÄƒbçff$…Á­Í¥¹•Èƒb¿bŸb»f¹‘É½¥M,ˆ(€€€€€€€€€€€•á¥Ð€Ä(€€€€€€€€€™¤(€€€€€€€€€•¡¼€‰…Á­Í¥¹•Èè€‘A-M%9Hˆ(€€€€€€€€€€ˆ‘A-M%9HˆÙ•É¥™ä€´µÙ•É‰½Í”€´µÁÉ¥¹Ðµ•ÉÑÌ€´µµ¥¸µÍ‘¬µÙ•ÉÍ¥½¸€ÈÐ€ˆ‘A,ˆ((€€€€€€€€€…ÑÕ…°ôˆ ˆ‘A-M%9HˆÙ•É¥™ä€´µÁÉ¥¹Ðµ•ÉÑÌ€ˆ‘A,ˆp(€€€€€€€€€€€ðÍ•€µ¸€Ì½yM¥¹•È€ŒÄ•ÉÑ¥™¥…Ñ”M!´ÈÔØ‘¥•ÍÐè€¼½Àœp(€€€€€€€€€€€ð¡•…€µ¸€ÄðÑÈ€µ€œéqÈ€œðÑÈ€µœ€„µ˜œ¤ˆ(€€€€€€€€€•áÁ•Ñ•ôˆ¡ÁÉ¥¹Ñ˜€œ•Ìœ€ˆ‘9I=%}IQ}M!ÈÔØˆðÑÈ€µ€œéqÈ€œðÑÈ€µœ€„µ˜œ¤ˆ((€€€€€€€€€¥˜l€µè€ˆ‘…ÑÕ…°ˆtìÑ¡•¸(€€€€€€€€€€€•¡¼€ˆèé•ÉÉ½Èèëb«bçbÃfGbÄƒbŸbÏb«b»bÇbŸb°ƒb£b×fb¤ƒbÓfbŸb¿b¤ƒbŸfb«f#ff+bäƒffƒbŸffA,ˆ(€€€€€€€€€€€•á¥Ð€Ä(€€€€€€€€€™¤(€€€€€€€€€¥˜l€ˆ‘…ÑÕ…°ˆ€„ô€ˆ‘•áÁ•Ñ•ˆtìÑ¡•¸(€€€€€€€€€€€•¡¼€ˆèé•ÉÉ½Èèëb£b×fb¤ƒbŸfbÓfbŸb¿b¤ƒfbœƒb«bßbŸb£f9I=%}IQ}M!ÈÔØ€£bŸffb«f#fbäè€‘•áÁ•Ñ•ƒŠPƒbŸffbçff(è€‘…ÑÕ…°¤¸ƒbŸfffb«bŸb´ƒbŸffbÏb«b»b¿fƒff+bÌƒbŸfffb«bŸb´ƒbŸfffb×f#b¼¸ˆ(€€€€€€€€€€€•á¥Ð€Ä(€€€€€€€€€™¤(€€€€€€€€€•¡¼€‹ŠrPƒbŸfb«f#ff+bäƒbÏff+fƒf#b£b×fb¤ƒbŸfbÓfbŸb¿b¤ƒfbßbŸb£fb¤è€‘…ÑÕ…°ˆ((€€€€€€´¹…µ”èƒb£fbŸb„A,€¡•‰Õœ¤(€€€€€€€¥˜è€‘íì•¹Ø¹	U%1}YI%9P€ôô€‘•‰Õœœõô(€€€€€€€Ý½É­¥¹œµ‘¥É•Ñ½Éäè…¹‘É½¥(€€€€€€€•¹Øè(€€€€€€€€€=I}I1}AI=)Q}]!	}YIM%=9}=è€‘íì•¹Ø¹YIM%=9}=õô(€€€€€€€€€=I}I1}AI=)Q}]!	}YIM%=9}95è€‘íì•¹Ø¹YIM%=9}95õô(€€€€€€€ÉÕ¸è€¸½É…‘±•Ü…ÍÍ•µ‰±••‰Õœ€´µ¹¼µ‘…•µ½¸€´µÍÑ…­ÑÉ…”((€€€€€€ŒƒbŸbÏfƒbŸffffƒf+b·ffƒbŸfb—b×b¿bŸbÄƒf#ff#bäƒbŸfb£fbŸb„ƒf#b£b×fb¤ƒbŸfbŸfb«bËbŸfƒb·b«f$ƒfbœƒb«b»b«fbÜƒfbÏb¸ƒbŸffA,(€€€€€€´¹…µ”èƒb«b³ff+bÈƒbŸffffƒbŸfffbŸb›f((€€€€€€€ÉÕ¸èð(€€€€€€€€€Í•Ð€µ•Õ¼Á¥Á•™…¥°(€€€€€€€€€A-}95ô‰]!µ1•àµ5½‰¥±”´‘íYIM%=9}95ô´‘í	U%1}YI%9Qô´‘í%Q!U	}M!èèÝô¹…Á¬ˆ(€€€€€€€€€¥˜l€ˆ‘	U%1}YI%9Pˆ€ô€‰É•±•…Í”ˆtìÑ¡•¸(€€€€€€€€€€€À€ˆ‘I1M}A,ˆ€ˆ‘A-}95ˆ(€€€€€€€€€•±Í”(€€€€€€€€€€€À…¹‘É½¥½…ÁÀ½‰Õ¥±½½ÕÑÁÕÑÌ½…Á¬½‘•‰Õœ½…ÁÀµ‘•‰Õœ¹…Á¬€ˆ‘A-}95ˆ(€€€€€€€€€™¤(€€€€€€€€€•¡¼€‰A-}95ô‘A-}95ˆ€øø€ˆ‘%Q!U	}9Xˆ(€€€€€€€€€±Ì€µ± €ˆ‘A-}95ˆ((€€€€€€´¹…µ”èƒbÇfbäƒbŸff A,ƒb—ff$ÉÑ¥™…ÑÌ(€€€€€€€ÕÍ•Ìè…Ñ¥½¹Ì½ÕÁ±½…µ…ÉÑ¥™…ÑØÐ(€€€€€€€Ý¥Ñ è(€€€€€€€€€¹…µ”è€‘íì•¹Ø¹A-}95õô(€€€€€€€€€Á…Ñ è€‘íì•¹Ø¹A-}95õô(€€€€€€€€€¥˜µ¹¼µ™¥±•Ìµ™½Õ¹è•ÉÉ½È(€€€€€€€€€É•Ñ•¹Ñ¥½¸µ‘…åÌè€äÀ((€€€€€€´¹…µ”èƒb·bÃfƒffb«bŸb´ƒbŸfb«f#ff+bäƒffƒfbÏbŸb·b¤ƒbŸfbçff(€€€€€€€¥˜è€‘íì…±Ý…åÌ ¤€˜˜•¹Ø¹	U%1}YI%9P€ôô€É•±•…Í”œõô(€€€€€€€ÉÕ¸èÉ´€µ˜€ˆ‘-eMQ=I}AQ ˆ((€€Œ©½ˆƒfffb×fèƒb×fbŸb·f+b¤ƒbŸffb«bŸb£b¤ƒfb·b×f#bÇb¤ƒffbœƒf#fbœƒb«b×fƒb—ff$ƒb»bßf#bŸb¨ƒbŸfb£fbŸb„(€É•±•…Í”è(€€€¹…µ”èƒfbÓbÄƒbŸff A,ƒff(¥Ñ!ÕˆI•±•…Í”(€€€¹••‘Ìè‰Õ¥±µ…Á¬(€€€¥˜è€‘íìÍÑ…ÉÑÍ]¥Ñ ¡¥Ñ¡Õˆ¹É•˜°€É•™Ì½Ñ…Ì½Øœ¤€˜˜¹••‘Ì¹‰Õ¥±µ…Á¬¹É•ÍÕ±Ð€ôô€ÍÕ•ÍÌœ€˜˜¥¹ÁÕÑÌ¹Ù…É¥…¹Ð€„ô€‘•‰Õœœõô(€€€ÉÕ¹Ìµ½¸èÕ‰Õ¹ÑÔµ±…Ñ•ÍÐ(€€€Ñ¥µ•½ÕÐµµ¥¹ÕÑ•Ìè€ÄÀ(€€€Á•Éµ¥ÍÍ¥½¹Ìè(€€€€€½¹Ñ•¹ÑÌèÝÉ¥Ñ”((€€€ÍÑ•ÁÌè(€€€€€€´¹…µ”èƒb«b·b¿f+b¼ƒbŸbÏfƒbŸff A,ƒbŸfff#b·fGb¼(€€€€€€€ÉÕ¸è•¡¼€‰A-}95õ]!µ1•àµ5½‰¥±”´‘í%Q!U	}I}95ÙôµÉ•±•…Í”´‘í%Q!U	}M!èèÝô¹…Á¬ˆ€øø€ˆ‘%Q!U	}9Xˆ((€€€€€€´¹…µ”èƒb«fbËf+fƒbŸff A,ƒffƒbŸff ÉÑ¥™…Ð(€€€€€€€ÕÍ•Ìè…Ñ¥½¹Ì½‘½Ý¹±½…µ…ÉÑ¥™…ÑØÐ(€€€€€€€Ý¥Ñ è(€€€€€€€€€¹…µ”è€‘íì•¹Ø¹A-}95õô(€€€€€€€€€Á…Ñ è‘¥ÍÐµ…Á¬((€€€€€€´¹…µ”èƒb—fbÓbŸb„ƒb£b×fb¤M!´ÈÔØ(€€€€€€€Ý½É­¥¹œµ‘¥É•Ñ½Éäè‘¥ÍÐµ…Á¬(€€€€€€€•¹Øè(€€€€€€€€€Qè€‘íì¥Ñ¡Õˆ¹É•™}¹…µ”õô(€€€€€€€ÉÕ¸èð(€€€€€€€€€Í•Ð€µ•Õ¼Á¥Á•™…¥°(€€€€€€€€€I1M}A-}95ô‰]!µ1•àµ5½‰¥±”´‘íQôµÉ•±•…Í”¹…Á¬ˆ(€€€€€€€€€µØ€ˆ‘A-}95ˆ€ˆ‘I1M}A-}95ˆ(€€€€€€€€€Í¡„ÈÔÙÍÕ´€ˆ‘I1M}A-}95ˆ€øM!ÈÔÙMU5L¹ÑáÐ(€€€€€€€€€…ÐM!ÈÔÙMU5L¹ÑáÐ((€€€€€€´¹…µ”èƒbÇfbäƒbŸff A,ƒb—ff$¥Ñ!ÕˆI•±•…Í”(€€€€€€€Ý½É­¥¹œµ‘¥É•Ñ½Éäè‘¥ÍÐµ…Á¬(€€€€€€€•¹Øè(€€€€€€€€€!}Q=-8è€‘íì¥Ñ¡Õˆ¹Ñ½­•¸õô(€€€€€€€€€Qè€‘íì¥Ñ¡Õˆ¹É•™}¹…µ”õô(€€€€€€€ÉÕ¸èð(€€€€€€€€€Í•Ð€µ•Õ¼Á¥Á•™…¥°(€€€€€€€€€ É•±•…Í”Ù¥•Ü€ˆ‘Qˆ€ø½‘•Ø½¹Õ±°€Èø˜Äp(€€€€€€€€€€€ñð É•±•…Í”É•…Ñ”€ˆ‘Qˆ€´µÑ¥Ñ±”€‰]!1•à5½‰¥±”€‘íQôˆ€´µ•¹•É…Ñ”µ¹½Ñ•Ì€´µÙ•É¥™äµÑ…œ(€€€€€€€€€ É•±•…Í”ÕÁ±½…€ˆ‘Qˆ€‰]!µ1•àµ5½‰¥±”´‘íQôµÉ•±•…Í”¹…Á¬ˆM!ÈÔÙMU5L¹ÑáÐ€´µ±½‰‰•È(
