@@ -698,9 +698,12 @@ export const ADDITIVE_COLUMNS = [
   ['cases', 'police_report_at', 'TEXT'],
   ['cases', 'prosecution_degree', 'TEXT'],
   ['cases', 'prosecution_case_no', 'TEXT'],
+  ['cases', 'court_type', 'TEXT'],
   ['cases', 'court_section', 'TEXT'],
+  ['cases', 'court_specialized', 'TEXT'],
   ['cases', 'appeal_division', 'TEXT'],
   ['cases', 'supreme_circuit', 'TEXT'],
+  ['cases', 'supreme_panel', 'TEXT'],
   // صورة الوكالة (PDF/سكانر) وبياناتها
   ['cases', 'poa_file_key', 'TEXT'],
   ['cases', 'poa_file_name', 'TEXT'],

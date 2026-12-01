@@ -12,8 +12,10 @@ type Directory = {
   items: { id: string; governorate: string; kind: string; name: string }[];
   governorates: { id: string; name: string }[];
   first_sections: string[];
+  first_specialized: string[];
   appeal_divisions: string[];
   supreme_circuits: string[];
+  supreme_panels: string[];
   police_units: string[];
   prosecution_degrees: string[];
 };
@@ -55,6 +57,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
     if (!v.fee_mode) v.fee_mode = 'عقد مقاولة';
     if (!v.fee_currency) v.fee_currency = 'YER';
     if (!v.venue_type) v.venue_type = 'first';
+    if (!v.court_type) v.court_type = 'عادية';
     return v;
   });
   const [directory, setDirectory] = useState<Directory | null>(null);
@@ -367,10 +370,30 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
               </label>
               {isFirst && (
                 <label>
+                  نوع المحكمة
+                  <select value={values.court_type || 'عادية'} onChange={(e) => set('court_type', e.target.value)}>
+                    <option value="عادية">محكمة ابتدائية عادية</option>
+                    <option value="متخصصة">محكمة ابتدائية متخصصة</option>
+                  </select>
+                </label>
+              )}
+              {isFirst && values.court_type !== 'متخصصة' && (
+                <label>
                   القسم المختص
                   <select value={values.court_section || ''} onChange={(e) => set('court_section', e.target.value)}>
                     <option value="">—</option>
                     {(directory?.first_sections || []).map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {isFirst && values.court_type === 'متخصصة' && (
+                <label>
+                  المحكمة المتخصصة
+                  <select value={values.court_specialized || ''} onChange={(e) => set('court_specialized', e.target.value)}>
+                    <option value="">—</option>
+                    {(directory?.first_specialized || []).map((s) => (
                       <option key={s} value={s}>{s}</option>
                     ))}
                   </select>
@@ -390,15 +413,28 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
             </>
           )}
           {isSupreme && (
-            <label>
-              دائرة المحكمة العليا
-              <select value={values.supreme_circuit || ''} onChange={(e) => set('supreme_circuit', e.target.value)}>
-                <option value="">—</option>
-                {(directory?.supreme_circuits || []).map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </label>
+            <>
+              <label>
+                دائرة المحكمة العليا
+                <select value={values.supreme_circuit || ''} onChange={(e) => set('supreme_circuit', e.target.value)}>
+                  <option value="">—</option>
+                  {(directory?.supreme_circuits || []).map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+              {['الدائرة المدنية', 'المدنية'].includes(String(values.supreme_circuit)) && (
+                <label>
+                  هيئة الدائرة المدنية
+                  <select value={values.supreme_panel || ''} onChange={(e) => set('supreme_panel', e.target.value)}>
+                    <option value="">—</option>
+                    {(directory?.supreme_panels || ['أ', 'ب', 'ج', 'د']).map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </>
           )}
         </div>
 

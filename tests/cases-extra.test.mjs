@@ -143,6 +143,24 @@ test('الترقيم: القضية والوكالة متسلسلان من أعل
   assert.equal(second.data.item.case_number, `WHB-${YEAR}-0002`);
   assert.equal(second.data.item.poa_number, `POA-${YEAR}-0002`);
 
+  const specialized = await api(env, 'POST', '/api/cases', {
+    token: state.token,
+    body: {
+      subject: 'دعوى تجارية أمام محكمة متخصصة',
+      type: 'تجاري',
+      client_id: state.clientId,
+      venue_type: 'first',
+      venue_governorate: 'amanat',
+      venue_entity: 'محكمة أمانة العاصمة الابتدائية',
+      court_type: 'متخصصة',
+      court_specialized: 'المحكمة التجارية الابتدائية',
+    },
+  });
+  assert.equal(specialized.status, 201, specialized.text);
+  assert.equal(specialized.data.item.court_type, 'متخصصة');
+  assert.equal(specialized.data.item.court_specialized, 'المحكمة التجارية الابتدائية');
+  assert.equal(specialized.data.item.case_number, `WHB-${YEAR}-0003`);
+
   // رقم أعلى في الأرشيف القديم يجب أن يُحترم في التسلسل
   const now = new Date().toISOString();
   await env.DB.prepare(
@@ -163,15 +181,18 @@ test('الدليل القضائي: محاكم ونيابات المحافظات 
   assert.ok(res.data.governorates.length >= 22);
   assert.ok(res.data.items.some((r) => r.governorate === 'hadramout' && r.kind === 'appeal'));
   assert.ok(res.data.items.some((r) => r.name.includes('نيابة الأموال العامة')));
-  assert.deepEqual(res.data.supreme_circuits, [
-    'الدستورية',
-    'المدنية',
-    'التجارية',
-    'الجزائية',
-    'الشخصية',
-    'الإدارية',
-    'العسكرية',
-  ]);
+  assert.ok(res.data.first_sections.includes('قلم التوثيق'));
+  assert.ok(res.data.first_sections.includes('القسم المدني'));
+  assert.ok(res.data.first_specialized.includes('محكمة الضرائب والجمارك'));
+  assert.ok(res.data.first_specialized.includes('المحكمة العسكرية'));
+  assert.ok(res.data.supreme_circuits.includes('دائرة فحص الطعون'));
+  assert.ok(res.data.supreme_circuits.includes('الدائرة المدنية'));
+  assert.deepEqual(res.data.supreme_panels, ['أ', 'ب', 'ج', 'د']);
+  assert.ok(res.data.prosecution_degrees.includes('نيابة الضرائب والجمارك'));
+  assert.ok(res.data.prosecution_degrees.includes('النيابة العسكرية'));
+  assert.ok(res.data.items.some((r) => r.kind === 'first' && r.parent === 'متخصصة'));
+  assert.ok(res.data.items.some((r) => r.name === 'نيابة المخالفات'));
+  assert.ok(res.data.items.some((r) => r.name === 'النيابة العسكرية'));
 });
 
 test('الأتعاب: أقساط مرنة ومتبقٍ محسوب وسند قبض بترويسة المكتب', async () => {

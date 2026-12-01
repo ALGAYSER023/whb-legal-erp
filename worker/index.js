@@ -41,8 +41,10 @@ import {
   GOVERNORATES,
   VENUE_TYPES,
   FIRST_INSTANCE_SECTIONS,
+  FIRST_SPECIALIZED_COURTS,
   APPEAL_DIVISIONS,
   SUPREME_CIRCUITS,
+  SUPREME_PANELS,
   POLICE_UNITS,
   PROSECUTION_DEGREES,
 } from '../shared/courts-directory.js';
@@ -276,9 +278,9 @@ export async function ensureSchema(env) {
         /* فهرس موجود أو غير قابل للإنشاء — لا يوقف العمل */
       }
     }
-    // الدليل القضائي المحلي — يُملأ مرة واحدة فقط، ويبقى قابلاً للتعديل في القاعدة
+    // الدليل القضائي المحلي — يُضاف الناقص عند كل ترقية دون حذف تعديلات المكتب
     const courtRows = await env.DB.prepare('SELECT COUNT(*) AS n FROM court_directory').first().catch(() => null);
-    if (!Number(courtRows?.n)) {
+    if (Number(courtRows?.n) < COURT_DIRECTORY.length) {
       for (let i = 0; i < COURT_DIRECTORY.length; i += 40) {
         const chunk = COURT_DIRECTORY.slice(i, i + 40);
         await env.DB.batch(
@@ -2492,6 +2494,7 @@ async function handleApi(request, env, url) {
     const cases = await env.DB.prepare(
       `SELECT c.id, c.case_number, c.subject, c.court, c.status, c.type, c.next_hearing,
               c.venue_type, c.venue_governorate, c.venue_entity, c.venue_branch,
+              c.court_type, c.court_section, c.court_specialized, c.appeal_division, c.supreme_circuit,
               c.poa_number, c.poa_issued_at, c.prior_actions, cl.name AS client_name${mobileFinance}
          FROM cases c LEFT JOIN clients cl ON cl.id = c.client_id
         WHERE 1=1${lawyerScope}
@@ -4162,8 +4165,10 @@ async function handleApi(request, env, url) {
       governorates: GOVERNORATES,
       venue_types: VENUE_TYPES,
       first_sections: FIRST_INSTANCE_SECTIONS,
+      first_specialized: FIRST_SPECIALIZED_COURTS,
       appeal_divisions: APPEAL_DIVISIONS,
       supreme_circuits: SUPREME_CIRCUITS,
+      supreme_panels: SUPREME_PANELS,
       police_units: POLICE_UNITS,
       prosecution_degrees: PROSECUTION_DEGREES,
     });

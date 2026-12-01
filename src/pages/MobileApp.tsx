@@ -201,8 +201,10 @@ export default function MobileApp() {
                     </strong>
                     <span className="muted">
                       {' '}
-                      {c.client_name || ''} · {c.venue_entity || c.court || '—'}
-                      {c.venue_branch ? ` · ${c.venue_branch}` : ''}
+                      {c.client_name || ''} ·{' '}
+                      {[c.venue_entity || c.court, c.court_section || c.court_specialized, c.venue_branch || c.appeal_division || c.supreme_circuit]
+                        .filter(Boolean)
+                        .join(' · ') || '—'}
                       {c.poa_number ? ` · وكالة ${c.poa_number}` : ''}
                     </span>
                     {c.fee_total !== undefined && (
