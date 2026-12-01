@@ -94,10 +94,12 @@ export function normalizeOffice(office = {}) {
 
 export function templateFont(template, font) {
   const chosen = String(font || '').trim();
+  /* أسماء الخطوط بعلامات مفردة: الناتج يُستخدم داخل سمة style="..." أيضًا،
+     فالمزدوجة تقطع السمة ويُفقد خط الترويسة. */
   const stacks = {
-    royal: `"${chosen || 'Amiri'}", "Traditional Arabic", "Sakkal Majalla", "Cairo", "Segoe UI", Tahoma, serif`,
-    classic: `"${chosen || 'Traditional Arabic'}", "Amiri", "Times New Roman", "Sakkal Majalla", serif`,
-    modern: `"${chosen || 'Cairo'}", "Segoe UI", Tahoma, "Amiri", sans-serif`,
+    royal: `'${chosen || 'Amiri'}', 'Traditional Arabic', 'Sakkal Majalla', 'Cairo', 'Segoe UI', Tahoma, serif`,
+    classic: `'${chosen || 'Traditional Arabic'}', 'Amiri', 'Times New Roman', 'Sakkal Majalla', serif`,
+    modern: `'${chosen || 'Cairo'}', 'Segoe UI', Tahoma, 'Amiri', sans-serif`,
   };
   return stacks[template] || stacks.royal;
 }

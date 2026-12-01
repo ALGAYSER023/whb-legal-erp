@@ -201,8 +201,19 @@ export default function MobileApp() {
                     </strong>
                     <span className="muted">
                       {' '}
-                      {c.client_name || ''} · {c.court || 'المحكمة'}
+                      {c.client_name || ''} · {c.venue_entity || c.court || '—'}
+                      {c.venue_branch ? ` · ${c.venue_branch}` : ''}
+                      {c.poa_number ? ` · وكالة ${c.poa_number}` : ''}
                     </span>
+                    {c.fee_total !== undefined && (
+                      <span className="muted small">
+                        {' '}
+                        {c.fee_mode === 'أتعاب بالجلسة'
+                          ? `أتعاب بالجلسة — ${c.session_fee || 0}`
+                          : `اتفاق ${c.fee_total || 0} — المدفوع ${c.fee_paid || 0}`}
+                        {c.fee_currency ? ` ${c.fee_currency}` : ''}
+                      </span>
+                    )}
                   </div>
                   <span className="pill">{c.status || '—'}</span>
                 </li>

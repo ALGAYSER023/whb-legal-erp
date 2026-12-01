@@ -4,6 +4,8 @@ import { MODULES } from '../../shared/modules.js';
 import { useAuth } from '../lib/auth';
 import FilePreview, { previewKind } from './FilePreview';
 import { AttachmentField, AttachmentsDialog, type PickedFile } from './AttachmentField';
+import CaseForm from './CaseForm';
+import CaseFeesDialog from './CaseFeesDialog';
 
 type Props = {
   moduleKey: string;
@@ -37,6 +39,13 @@ const HIDDEN_IN_TABLE = new Set([
   'urgent_note',
   'text',
   'guardian_phone',
+  'prior_actions',
+  'police_report_no',
+  'prosecution_case_no',
+  'poa_file_key',
+  'poa_file_name',
+  'poa_file_mime',
+  'poa_file_size',
 ]);
 
 /** نماذج تحتاج رفع أوليات ومستندات مباشرة مع الحفظ */
@@ -54,7 +63,7 @@ const ATTACH: Record<string, { label: string; hint: string; categories: string[]
 };
 
 /** حقول الأتعاب لا تُعرض لغير المدير/المحاسب */
-const CASE_FEE_FIELDS = new Set(['fee_total', 'fee_paid']);
+const CASE_FEE_FIELDS = new Set(['fee_total', 'fee_paid', 'fee_mode', 'fee_stage', 'fee_currency', 'session_fee']);
 
 const optValue = (o: any) => (Array.isArray(o) ? o[0] : o);
 const optText = (o: any) => (Array.isArray(o) ? o[1] : o);
@@ -109,6 +118,7 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
   const [preview, setPreview] = useState<any | null>(null);
   const [docsFor, setDocsFor] = useState<any | null>(null);
   const [draftFor, setDraftFor] = useState<any | null>(null);
+  const [feesFor, setFeesFor] = useState<any | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -276,6 +286,11 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
                       رفع مسودة
                     </button>
                   )}
+                  {moduleKey === 'cases' && showFinance && (
+                    <button className="btn ghost small" onClick={() => setFeesFor(row)}>
+                      الأتعاب
+                    </button>
+                  )}
                   {ATTACH[moduleKey] && (
                     <button className="btn ghost small" onClick={() => setDocsFor(row)}>
                       مستندات
@@ -313,6 +328,10 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
         />
       )}
 
+      {feesFor && (
+        <CaseFeesDialog caseRow={feesFor} onClose={() => setFeesFor(null)} onChanged={() => load()} />
+      )}
+
       {docsFor && ATTACH[moduleKey] && (
         <AttachmentsDialog
           title={`${ATTACH[moduleKey].label} — ${refLabel(docsFor)}`}
@@ -333,7 +352,23 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
         />
       )}
 
-      {editing && (
+      {editing && moduleKey === 'cases' && (
+        <CaseForm
+          initial={editing}
+          def={def}
+          fields={Object.fromEntries(visibleFields) as any}
+          showFinance={showFinance}
+          busy={busy}
+          onCancel={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            load();
+            onChanged?.();
+          }}
+        />
+      )}
+
+      {editing && moduleKey !== 'cases' && (
         <FormDialog
           moduleKey={moduleKey}
           def={def}
@@ -663,6 +698,14 @@ function FormDialog({
             </label>
           )}
         </div>
+        {moduleKey === 'hearings' && values.case_id && (() => {
+          const linked = (refs.cases || []).find((r: any) => r.id === values.case_id);
+          if (!linked) return null;
+          const venue = [linked.venue_entity || linked.court, linked.venue_branch, linked.court_section]
+            .filter(Boolean)
+            .join(' — ');
+          return venue ? <p className="ok small">مكان نظر القضية حسب دليل الجهات: <b>{venue}</b></p> : null;
+        })()}
         <footer className="modal-foot">
           <button type="button" className="btn ghost" onClick={onCancel}>
             إلغاء

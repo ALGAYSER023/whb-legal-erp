@@ -527,6 +527,47 @@ CREATE TABLE IF NOT EXISTS case_deadlines (
   updated_at TEXT NOT NULL
 );
 
+/* أقساط الأتعاب المرنة — كل قسط صف مستقل مرتبط بالقضية (إضافة فقط) */
+CREATE TABLE IF NOT EXISTS case_installments (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL DEFAULT 1,
+  label TEXT NOT NULL,
+  amount REAL NOT NULL DEFAULT 0,
+  due_date TEXT,
+  condition TEXT,
+  paid INTEGER NOT NULL DEFAULT 0,
+  paid_at TEXT,
+  transaction_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+/* أتعاب الجلسات — صف لكل جلسة حضرها المحامي وحالة سدادها (إضافة فقط) */
+CREATE TABLE IF NOT EXISTS case_session_fees (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  hearing_id TEXT,
+  session_date TEXT,
+  amount REAL NOT NULL DEFAULT 0,
+  paid INTEGER NOT NULL DEFAULT 0,
+  paid_at TEXT,
+  transaction_id TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+/* الدليل القضائي — محاكم الاستئناف والابتدائية والنيابات لكل محافظة (إضافة فقط) */
+CREATE TABLE IF NOT EXISTS court_directory (
+  id TEXT PRIMARY KEY,
+  governorate TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  parent TEXT,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
 /* مستندات الموكل (الوكالة، الهوية، الأوليات) — إضافة فقط */
 CREATE TABLE IF NOT EXISTS sync_imports (
   package_id TEXT PRIMARY KEY,
@@ -647,6 +688,29 @@ export const ADDITIVE_COLUMNS = [
   ['users', 'approval_delegate_until', 'TEXT'],
   // إشعارات شخصية داخل المركز نفسه (NULL = إشعار عام)
   ['notifications', 'user_id', 'TEXT'],
+  // بنية «إضافة قضية» وفق الواقع الإجرائي اليمني (إضافة فقط)
+  ['cases', 'prior_actions', 'TEXT'],
+  ['cases', 'venue_type', 'TEXT'],
+  ['cases', 'venue_governorate', 'TEXT'],
+  ['cases', 'venue_entity', 'TEXT'],
+  ['cases', 'venue_branch', 'TEXT'],
+  ['cases', 'police_report_no', 'TEXT'],
+  ['cases', 'police_report_at', 'TEXT'],
+  ['cases', 'prosecution_degree', 'TEXT'],
+  ['cases', 'prosecution_case_no', 'TEXT'],
+  ['cases', 'court_section', 'TEXT'],
+  ['cases', 'appeal_division', 'TEXT'],
+  ['cases', 'supreme_circuit', 'TEXT'],
+  // صورة الوكالة (PDF/سكانر) وبياناتها
+  ['cases', 'poa_file_key', 'TEXT'],
+  ['cases', 'poa_file_name', 'TEXT'],
+  ['cases', 'poa_file_mime', 'TEXT'],
+  ['cases', 'poa_file_size', 'INTEGER'],
+  // نظام الأتعاب: عقد مقاولة بأقساط أو أتعاب بالجلسة
+  ['cases', 'fee_mode', "TEXT NOT NULL DEFAULT 'عقد مقاولة'"],
+  ['cases', 'fee_stage', 'TEXT'],
+  ['cases', 'fee_currency', "TEXT NOT NULL DEFAULT 'YER'"],
+  ['cases', 'session_fee', 'REAL NOT NULL DEFAULT 0'],
 ];
 
 export const ADDITIVE_INDEXES = [
@@ -672,4 +736,7 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_case_drafts_pending ON case_drafts(approval_requested_at, locked)',
   'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_hearing ON hearing_reminders(hearing_id, recipient, channel)',
   'CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, at)',
+  'CREATE INDEX IF NOT EXISTS idx_case_installments_case ON case_installments(case_id, seq)',
+  'CREATE INDEX IF NOT EXISTS idx_case_session_fees_case ON case_session_fees(case_id, session_date)',
+  'CREATE INDEX IF NOT EXISTS idx_court_directory_kind ON court_directory(governorate, kind)',
 ];

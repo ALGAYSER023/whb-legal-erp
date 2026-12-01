@@ -35,6 +35,17 @@ import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
 import { handleDraftRoutes } from './drafts-extra.js';
 import { handleCaseLibraryRoutes } from './cases-library-extra.js';
+import { handleCaseExtraRoutes, nextCaseNumber, nextPoaNumber } from './cases-extra.js';
+import {
+  COURT_DIRECTORY,
+  GOVERNORATES,
+  VENUE_TYPES,
+  FIRST_INSTANCE_SECTIONS,
+  APPEAL_DIVISIONS,
+  SUPREME_CIRCUITS,
+  POLICE_UNITS,
+  PROSECUTION_DEGREES,
+} from '../shared/courts-directory.js';
 import { handleCloudRoutes, handleBackupPreview } from './cloud-extra.js';
 import { BRAND } from '../shared/brand.js';
 import { OFFICE_LINK_FIELDS, normalizeOfficeUrl, normalizeWhatsAppNumber } from '../shared/office-links.js';
@@ -263,6 +274,20 @@ export async function ensureSchema(env) {
         await env.DB.prepare(sql).run();
       } catch {
         /* فهرس موجود أو غير قابل للإنشاء — لا يوقف العمل */
+      }
+    }
+    // الدليل القضائي المحلي — يُملأ مرة واحدة فقط، ويبقى قابلاً للتعديل في القاعدة
+    const courtRows = await env.DB.prepare('SELECT COUNT(*) AS n FROM court_directory').first().catch(() => null);
+    if (!Number(courtRows?.n)) {
+      for (let i = 0; i < COURT_DIRECTORY.length; i += 40) {
+        const chunk = COURT_DIRECTORY.slice(i, i + 40);
+        await env.DB.batch(
+          chunk.map((row) =>
+            env.DB.prepare(
+              'INSERT OR IGNORE INTO court_directory (id, governorate, kind, name, parent, active) VALUES (?,?,?,?,?,1)'
+            ).bind(row.id, row.governorate, row.kind, row.name, row.parent || null)
+          )
+        );
       }
     }
     await ensureArbSchema(env);
@@ -701,6 +726,7 @@ const NUMERIC_LIMITS = {
   amount: [0, 1e12, 'المبلغ'],
   fee_total: [0, 1e12, 'قيمة الأتعاب'],
   fee_paid: [0, 1e12, 'المدفوع من الأتعاب'],
+  session_fee: [0, 1e12, 'قيمة الجلسة'],
   total_amount: [0, 1e12, 'المبلغ الإجمالي'],
   per_session_amount: [0, 1e12, 'قيمة الجلسة'],
   estate_value: [0, 1e12, 'قيمة التركة'],
@@ -764,7 +790,7 @@ function cleanBody(module, body, { partial }) {
 }
 
 /** حقول الأتعاب في القضية — للمدير والمحاسب فقط */
-const CASE_FINANCE_FIELDS = ['fee_total', 'fee_paid'];
+const CASE_FINANCE_FIELDS = ['fee_total', 'fee_paid', 'fee_mode', 'fee_stage', 'fee_currency', 'session_fee'];
 
 function stripCaseFinance(row) {
   if (!row) return row;
@@ -896,8 +922,14 @@ async function autofill(env, module, values, staff) {
       if (staff?.id) values.created_by = staff.id;
       break;
     case 'cases':
-      if (!values.case_number) values.case_number = `WHB-${year}-${rand(5)}`;
+      // ترقيم متسلسل من أعلى رقم في القضايا أو الأرشيف القديم — لا أرقام عشوائية
+      if (!values.case_number) values.case_number = await nextCaseNumber(env, year);
+      if (!values.poa_number) values.poa_number = await nextPoaNumber(env, year);
       if (!values.opened_at) values.opened_at = today();
+      // عمود court القديم يبقى مملوءًا بمكان النظر المختار من الجهة الهرمية
+      if (!values.court) {
+        values.court = String(values.venue_entity || values.venue_branch || values.prosecution_degree || '').trim();
+      }
       if (!values.assigned_lawyer_id && (staff.role === 'lawyer' || staff.role === 'trainee'))
         values.assigned_lawyer_id = staff.id;
       break;
@@ -2453,8 +2485,14 @@ async function handleApi(request, env, url) {
       }
     }
 
+    // الأتعاب لا تُرسل لغير المدير/المحاسب، وبقية حقول الجهة والوكالة متاحة للنطاق المخوّل
+    const mobileFinance = canViewFinance(user)
+      ? ', c.fee_mode, c.fee_stage, c.fee_total, c.fee_paid, c.fee_currency, c.session_fee'
+      : '';
     const cases = await env.DB.prepare(
-      `SELECT c.id, c.case_number, c.subject, c.court, c.status, c.type, c.next_hearing, cl.name AS client_name
+      `SELECT c.id, c.case_number, c.subject, c.court, c.status, c.type, c.next_hearing,
+              c.venue_type, c.venue_governorate, c.venue_entity, c.venue_branch,
+              c.poa_number, c.poa_issued_at, c.prior_actions, cl.name AS client_name${mobileFinance}
          FROM cases c LEFT JOIN clients cl ON cl.id = c.client_id
         WHERE 1=1${lawyerScope}
         ORDER BY c.opened_at DESC LIMIT 50`
@@ -4100,6 +4138,10 @@ async function handleApi(request, env, url) {
   const caseLibraryResponse = await handleCaseLibraryRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (caseLibraryResponse) return caseLibraryResponse;
 
+  /* ---- القضايا: أرقام تسلسلية وأتعاب متشعبة ---- */
+  const caseExtraResponse = await handleCaseExtraRoutes({ request, env, url, method, seg, user, perms, sameOrigin });
+  if (caseExtraResponse) return caseExtraResponse;
+
   /* ---- النسخ المحفوظة والإشعارات (سحابي) ---- */
   const previewResponse = await handleBackupPreview({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (previewResponse) return previewResponse;
@@ -4107,6 +4149,26 @@ async function handleApi(request, env, url) {
   if (cloudResponse) return cloudResponse;
 
   /* ---- معاينة رقم الأرشيف التالي (بلا حجز) ---- */
+  /* ---- الدليل القضائي (محاكم ونيابات) — من قاعدة البيانات المحلية ---- */
+  if (path === '/api/courts-directory' && method === 'GET') {
+    if (!perms.modules.includes('cases') && !perms.modules.includes('hearings')) {
+      return err('لا تملك صلاحية الدليل القضائي', 403);
+    }
+    const rows = await env.DB.prepare(
+      'SELECT id, governorate, kind, name, parent FROM court_directory WHERE active = 1 ORDER BY kind, governorate, name'
+    ).all();
+    return json({
+      items: rows.results || [],
+      governorates: GOVERNORATES,
+      venue_types: VENUE_TYPES,
+      first_sections: FIRST_INSTANCE_SECTIONS,
+      appeal_divisions: APPEAL_DIVISIONS,
+      supreme_circuits: SUPREME_CIRCUITS,
+      police_units: POLICE_UNITS,
+      prosecution_degrees: PROSECUTION_DEGREES,
+    });
+  }
+
   if (path === '/api/archive/number-preview' && method === 'GET') {
     if (!perms.canWrite('archive')) return err('لا تملك صلاحية الوصول إلى الأرشيف', 403);
     const year = new Date().getFullYear();

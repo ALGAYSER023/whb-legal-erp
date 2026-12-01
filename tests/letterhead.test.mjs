@@ -37,6 +37,16 @@ test('الأكليشة: الترويسة تحمل الاسمين والتخصص�
   assert.match(html, /lh-royal/);
 });
 
+test('الأكليشة: سمة خط الترويسة كاملة ولا تُقطع بعلامات الاقتباس', () => {
+  for (const template of ['royal', 'classic', 'modern']) {
+    const html = letterheadHeaderHtml({ ...office, template }, { font: 'Amiri' });
+    const style = /style="([^"]*)"/.exec(html);
+    assert.ok(style, `سمة style مفقودة في القالب ${template}`);
+    assert.match(style[1], /font-family:'Amiri'/, `خط القالب ${template} غير مضبوط في الترويسة`);
+    assert.ok(!/font-family:\s*$/.test(style[1]), `سمة الخط مبتورة في القالب ${template}`);
+  }
+});
+
 test('الأكليشة: خيار الشعار يستبعد الميزان ويستخدم صورة المكتب', () => {
   const scalesOnly = letterheadHeaderHtml({ ...office, mark: 'scales', logoSrc: 'data:image/png;base64,AA' });
   assert.ok(!scalesOnly.includes('<img'));
