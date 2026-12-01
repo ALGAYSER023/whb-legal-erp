@@ -48,7 +48,7 @@ export default function Dashboard() {
           <small>إجمالي المسجّلين</small>
         </div>
         <div className="kpi">
-          <span>ملفات المواريث</span>
+          <span>قضايا التركات</span>
           <strong>{data.estates}</strong>
           <small>ملفات مفتوحة</small>
         </div>
@@ -65,11 +65,11 @@ export default function Dashboard() {
 
       <section className="card arb-deadlines-card">
         <header className="module-head">
-          <h3>مهل التحكيم</h3>
+          <h3>مهل قضايا التحكيم</h3>
           <div className="row-actions">
             <span className={`pill${arbAlerts.some((a) => a.passed) ? ' danger' : ''}`}>{arbAlerts.length} تنبيهًا</span>
             <Link className="btn ghost small" to="/arbitration">
-              فتح منظومة التحكيم
+              فتح قضايا التحكيم
             </Link>
           </div>
         </header>

@@ -88,7 +88,7 @@ export default function NotificationBell() {
           {arbAlerts.length > 0 && (
             <div className="notif-deadlines">
               <div className="notif-deadlines-head">
-                <b>⏳ مهل التحكيم</b>
+                <b>⏳ مهل قضايا التحكيم</b>
                 <span className="pill danger">{arbAlerts.length}</span>
               </div>
               <ul className="notif-list">

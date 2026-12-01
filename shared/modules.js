@@ -413,8 +413,8 @@ export const MODULES = {
 
   arbitration: {
     table: 'arbitration_cases',
-    label: 'التحكيم',
-    singular: 'ملف تحكيم',
+    label: 'قضايا التحكيم',
+    singular: 'قضية تحكيم',
     icon: 'scale',
     search: ['ref', 'title', 'subject', 'secretary'],
     order: 'opened_at DESC',
@@ -435,8 +435,8 @@ export const MODULES = {
 
   estates: {
     table: 'estate_cases',
-    label: 'المواريث',
-    singular: 'ملف ميراث',
+    label: 'قضايا التركات',
+    singular: 'قضية تركة',
     icon: 'tree',
     search: ['ref', 'deceased_name', 'court', 'commissioners'],
     order: 'created_at DESC',
@@ -594,8 +594,8 @@ export const NAV = [
   { path: '/drafts', label: 'العرائض والمذكرات', icon: 'pen', perm: 'documents' },
   { path: '/archive', label: 'الأرشيف', icon: 'archive', perm: 'archive' },
   { path: '/finance', label: 'المحاسبة', icon: 'cash', perm: 'finance' },
-  { path: '/arbitration', label: 'التحكيم', icon: 'scale', perm: 'arbitration' },
-  { path: '/estates', label: 'المواريث', icon: 'tree', perm: 'estates' },
+  { path: '/arbitration', label: 'قضايا التحكيم', icon: 'scale', perm: 'arbitration' },
+  { path: '/estates', label: 'قضايا التركات', icon: 'tree', perm: 'estates' },
   { path: '/library', label: 'المكتبة القانونية', icon: 'book', perm: 'library' },
   { path: '/mobile', label: 'تطبيق المحامين', icon: 'mobile', perm: 'read' },
   { path: '/settings', label: 'الإعدادات', icon: 'settings', perm: 'settings' },

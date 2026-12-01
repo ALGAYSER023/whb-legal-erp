@@ -255,7 +255,7 @@ export default function ArbitrationWorkspace() {
     <div className="stack arb-page">
       <section className="page-intro arb-intro">
         <div>
-          <h2>قضايا التحكيم المستقلة</h2>
+          <h2>قضايا التحكيم</h2>
           <p className="muted">
             منظومة معزولة تمامًا عن قضايا المكتب العادية: اتفاق التحكيم، المحاضر الهجينة المقفلة، حوافظ الأطراف، محرك
             صياغة الحكم، وسجل التسليم والإيداع — بترويسة المكتب الديناميكية.
@@ -263,7 +263,7 @@ export default function ArbitrationWorkspace() {
         </div>
         <div className="row-actions">
           <Link className="btn ghost small" to="/arbitration/legacy">
-            ملفات التحكيم السابقة
+            قضايا التحكيم السابقة
           </Link>
           <button className="btn primary" onClick={() => setWizard(true)} disabled={!canEdit}>
             ＋ فتح ملف قضية تحكيم جديدة
@@ -1830,7 +1830,7 @@ function NewCaseWizard({ onClose, onCreated }: { onClose: () => void; onCreated:
             </button>
           ) : (
             <button className="btn primary" onClick={submit} disabled={busy}>
-              {busy ? 'جارٍ فتح الملف…' : 'فتح ملف التحكيم'}
+              {busy ? 'جارٍ فتح الملف…' : 'فتح قضية التحكيم'}
             </button>
           )}
         </footer>

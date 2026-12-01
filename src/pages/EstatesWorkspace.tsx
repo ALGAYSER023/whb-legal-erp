@@ -304,7 +304,7 @@ export default function EstatesWorkspace() {
     <div className="stack">
       <section className="page-intro est-intro">
         <div>
-          <h2>منظومة قضايا القسمة والتركات</h2>
+          <h2>قضايا التركات</h2>
           <p className="muted">
             ملف تركة مستقل تمامًا: حصر الورثة، محرك الفروض، المسح الميداني بوحدات القسمة اليمنية، الجلسات المحمية بالقفل
             التسلسلي، تراكيز وفروز القسمة، وسجل التسليم — بترويسة المكتب الديناميكية.
@@ -316,7 +316,7 @@ export default function EstatesWorkspace() {
           </Link>
           {canEdit && (
             <button className="btn primary" onClick={() => setWizard(true)}>
-              + ملف تركة جديدة
+              + قضية تركة جديدة
             </button>
           )}
         </div>
@@ -955,7 +955,7 @@ function AssetsTab({ data, id, canEdit, run }: { data: any; id: string; canEdit:
           map_file_name: map?.name || asset.survey?.map_file_name || '',
           notes: survey.notes || '',
         }),
-      'حُفظت بيانات المسح وربطت بحاسبة المواريث.'
+      'حُفظت بيانات المسح وربطت بحاسبة التركات.'
     );
   };
 

@@ -52,7 +52,7 @@ export default function EstatesPage() {
   return (
     <div className="stack">
       <section className="page-intro">
-        <h2>المواريث</h2>
+        <h2>قضايا التركات</h2>
         <p className="muted">
           ملف تركة كامل: حصر الورثة، حساب الفروض الشرعية، مواضع المسح، جلسات القسمة ومحاضرها، التراكيز وتوقيعها،
           مستندات التركة، فريق الميدان، وسجل تدقيق لكل تعديل.

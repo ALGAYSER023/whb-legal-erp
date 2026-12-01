@@ -15,7 +15,7 @@ export default function ArbitrationPage() {
   return (
     <div className="stack">
       <section className="page-intro">
-        <h2>التحكيم</h2>
+        <h2>قضايا التحكيم</h2>
         <p className="muted">
           ملف تحكيم كامل: الأطراف والهيئة، الجلسات ومحاضرها، مذكرة التحكيم، اتفاقية التحكيم وتوقيعها، الحكم وإيداعه،
           ومستندات الملف — مع مدة التحكيم وتنبيه تجاوزها.
