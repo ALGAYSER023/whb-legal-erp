@@ -407,7 +407,7 @@ export default function DraftsPage() {
       const res = await api.post(`/drafts/${id}/approve`);
       if (res.item && form.id === id) applyItem(res.item);
       await load();
-      setSaved('اعتُمد المستند وأُقفل متنه، وحُفظت نسخته المعتمدة HTML مطبوعة على الأكليشة ببصمة SHA-256، وسُجّل الاعتماد في سجل التدقيق.');
+      setSaved('اعتُمد المستند وأُقفل متنه، ووُلّدت نسخته المعتمدة PDF داخل النظام على ترويسة المكتب ببصمة SHA-256 ثابتة، وسُجّل الاعتماد في سجل التدقيق.');
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -834,39 +834,19 @@ export default function DraftsPage() {
             className="btn"
             disabled={!form.id}
             onClick={() => form.id && window.open(printUrl(`/drafts/${form.id}/print`), '_blank', 'noopener')}
-            title={form.id ? 'معاينة الورقة والأكليشة ثم الطباعة المباشرة' : 'احفظ المستند أولًا'}
+            title={
+              form.id
+                ? 'يولّد الخادم نسخة PDF على ترويسة المكتب — تُعرض للطباعة أو الحفظ بلا صفحة HTML'
+                : 'احفظ المستند أولًا'
+            }
           >
-            طباعة مباشرة
+            طباعة / PDF
           </button>
           {form.id && (
             <>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => window.open(printUrl(`/drafts/${form.id}/print?auto=1`), '_blank', 'noopener')}
-                title="يفتح معاينة الطباعة على الأكليشة — لحفظ ملف PDF اختر «Save as PDF» من نافذة الطباعة؛ لا يُنزَّل ملف تلقائيًا"
-              >
-                طباعة / حفظ PDF من المتصفح
-              </button>
               <a className="btn" href={printUrl(`/drafts/${form.id}/docx`)} title="ملف Word قابل للتحرير مع الترويسة والتذييل">
                 تصدير Word (.docx)
               </a>
-              {typeof window !== 'undefined' && (window as any).whbDesktop?.exportPdf && (
-                <button
-                  type="button"
-                  className="btn"
-                  title="تصدير PDF عبر Chromium داخل التطبيق المكتبي — بلا إنترنت"
-                  onClick={async () => {
-                    const res = await (window as any).whbDesktop.exportPdf(
-                      printUrl(`/drafts/${form.id}/print`),
-                      `WHB-${(form.title || 'document').slice(0, 50)}.pdf`
-                    );
-                    if (res && !res.ok && !res.canceled) setError(res.error || 'تعذّر تصدير PDF');
-                  }}
-                >
-                  تصدير PDF (سطح المكتب)
-                </button>
-              )}
             </>
           )}
         </footer>
@@ -920,7 +900,11 @@ export default function DraftsPage() {
                       <button
                         className="btn ghost small"
                         onClick={() => window.open(printUrl(`/drafts/${row.id}/print`), '_blank', 'noopener')}
-                        title={row.locked ? 'طباعة متن النسخة المعتمدة (HTML) بترويسة المكتب' : 'معاينة الورقة ثم الطباعة'}
+                        title={
+                          row.locked
+                            ? 'طباعة PDF للنسخة المعتمدة كما اعتُمدت (نفس البصمة)'
+                            : 'يولّد الخادم نسخة PDF على ترويسة المكتب للطباعة أو الحفظ'
+                        }
                       >
                         {row.locked ? 'طباعة المعتمد' : 'طباعة'}
                       </button>

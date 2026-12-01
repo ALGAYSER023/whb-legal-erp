@@ -423,12 +423,246 @@ export class PdfDoc {
   }
 }
 
-/* مولّد PDF النصي للمذكرات أُزيل: النسخة المعتمدة تُحفظ HTML مطبوعة،
-   ويبقى هنا محرّك PDF المستخدم في مطبوعات التركات (pdf-estate.js). */
 export { loadFont, NAVY, GOLD, MUTED, LINE, PAGE_W, PAGE_H, MARGIN };
 
+/* ================================================================== */
+/* مولّد PDF العرائض والمذكرات (النسخة المعتمدة تُحفظ PDF داخليًا)      */
+/* ================================================================== */
+
+const HEADING_MARK = '\u0001';
+const QUOTE_MARK = '\u0002';
+const BLOCK_TAGS =
+  'p|div|section|article|header|footer|main|aside|table|thead|tbody|tfoot|tr|td|th|ul|ol|li|blockquote|h[1-6]|pre|figure|figcaption';
+
+const NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  hellip: '…',
+  mdash: '—',
+  ndash: '–',
+  laquo: '«',
+  raquo: '»',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+};
+
+/** يفكّ رموز HTML (&amp; &#171; …) حتى يظهر المتن كما يراه المحرِّر */
+export function decodeEntities(value) {
+  return String(value ?? '').replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, body) => {
+    if (body[0] === '#') {
+      const hex = body[1] === 'x' || body[1] === 'X';
+      const code = hex ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    }
+    const named = NAMED_ENTITIES[body.toLowerCase()];
+    return named ?? match;
+  });
+}
+
+/**
+ * يحوّل متن المستند (HTML غني أو نصًا خامًا) إلى فقرات وعناوين واقتباسات
+ * مرتّبة، وهي وحدة البناء التي يفهمها مولّد PDF النصي.
+ */
+export function draftHtmlBlocks(html) {
+  const raw = String(html ?? '');
+  const plain = !/<[a-z!/]/i.test(raw);
+  let body = raw
+    .replace(/<\s*(script|style)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<\s*br\s*\/?\s*>/gi, '\n')
+    .replace(
+      new RegExp(`<\\s*(h[1-6])\\b[^>]*>([\\s\\S]*?)<\\s*\\/\\s*\\1\\s*>`, 'gi'),
+      (_match, _tag, inner) => `\n\n${HEADING_MARK}${inner}\n\n`
+    )
+    .replace(
+      /<\s*blockquote\b[^>]*>([\s\S]*?)<\s*\/\s*blockquote\s*>/gi,
+      (_match, inner) => `\n\n${QUOTE_MARK}${inner}\n\n`
+    )
+    .replace(new RegExp(`<\\s*(${BLOCK_TAGS})\\b[^>]*>`, 'gi'), '\n\n')
+    .replace(new RegExp(`<\\s*\\/\\s*(${BLOCK_TAGS})\\s*>`, 'gi'), '\n\n')
+    .replace(/<[^>]*>/g, ' ');
+  body = decodeEntities(body).replace(/\u00a0/g, ' ').replace(/\r/g, '');
+  const chunks = body.split(plain ? /\n+/ : /\n{2,}/);
+  return chunks
+    .map((chunk) =>
+      plain
+        ? chunk.replace(/[ \t]+/g, ' ').trim()
+        : chunk.replace(/[ \t]+/g, ' ').replace(/ *\n */g, ' ').trim()
+    )
+    .filter(Boolean)
+    .map((chunk) => {
+      if (chunk.startsWith(HEADING_MARK)) return { kind: 'heading', text: chunk.slice(1).trim() };
+      if (chunk.startsWith(QUOTE_MARK)) return { kind: 'quote', text: chunk.slice(1).trim() };
+      return { kind: 'paragraph', text: chunk };
+    })
+    .filter((block) => block.text);
+}
+
+async function sha256Text(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function draftHeader(doc, office, draft, stamp) {
+  doc.scales(PAGE_W / 2, PAGE_H - MARGIN - 4, 34);
+  doc.y -= 42;
+  if (office.name) doc.rightLine(office.name, 16, NAVY);
+  const lawyer = [office.manager, office.managerTitle].filter(Boolean).join(' — ');
+  if (lawyer) doc.rightLine(lawyer, 10, NAVY);
+  if (office.specialties) doc.rightLine(office.specialties, 8, GOLD);
+  const contact = [
+    office.address,
+    office.phone ? `هاتف: ${office.phone}` : '',
+    office.mobile ? `جوال: ${office.mobile}` : '',
+    office.whatsapp ? `واتساب: ${office.whatsapp}` : '',
+    office.email,
+    office.website ? String(office.website).replace(/^https?:\/\//, '') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (contact) doc.rightLine(contact, 8, MUTED);
+  doc.rule(GOLD, 1.6, 4);
+  const status = stamp.locked
+    ? `نسخة معتمدة — اعتمدها ${draft.approved_by_name || office.manager || 'المحامي المختص'}`
+    : 'مسودة غير معتمدة';
+  doc.rightLine(
+    `المرجع: ${stamp.ref} · النسخة ${stamp.version} · ${stamp.date || '—'} · ${status}`,
+    8,
+    MUTED,
+    4
+  );
+  if (draft.kind) doc.centerLine(draft.kind, 10, GOLD, 10);
+  doc.centerLine(draft.title || '', 15, NAVY, 2);
+  doc.centerLine(`بصمة المحتوى: ${stamp.contentHash.slice(0, 16)}`, 8, MUTED, 2);
+}
+
+function draftCaseBox(doc, draft) {
+  const rows = [
+    ['المحكمة', draft.court],
+    ['رقم القضية', draft.case_number],
+    ['الموضوع', draft.case_subject],
+    ['الموكل', draft.client_name],
+    ['الخصم', draft.opponent_name],
+  ].filter(([, value]) => value);
+  if (!rows.length) return;
+  doc.ensure(rows.length * 13 + 12);
+  for (const [label, value] of rows) doc.rightLine(`${label}: ${value}`, 9.5, NAVY);
+  doc.rule(LINE, 0.6, 6);
+}
+
+function draftBody(doc, draft) {
+  const blocks = draftHtmlBlocks(draft.body);
+  if (!blocks.length) {
+    doc.paragraph('—', { size: 10.5, lineHeight: 17, gapBefore: 6 });
+    return;
+  }
+  for (const block of blocks) {
+    if (block.kind === 'heading') {
+      doc.ensure(32);
+      doc.rightLine(block.text, 12, NAVY, 10);
+      doc.rule(LINE, 0.6, 2);
+    } else if (block.kind === 'quote') {
+      doc.paragraph(`«${block.text}»`, { size: 9.5, lineHeight: 15, rgb: MUTED, gapBefore: 6 });
+    } else {
+      doc.paragraph(block.text, { size: 10.5, lineHeight: 17, gapBefore: 4 });
+    }
+  }
+}
+
+function draftReferences(doc, draft) {
+  const refs = Array.isArray(draft.library_refs) ? draft.library_refs : [];
+  if (!refs.length) return;
+  doc.ensure(48);
+  doc.rightLine('المراجع القانونية المستخدمة', 11, NAVY, 10);
+  doc.rule(LINE, 0.6, 2);
+  for (const item of refs) {
+    doc.paragraph(`${item.reference || ''}${item.law ? ` — ${item.law}` : ''}`, {
+      size: 9.5,
+      lineHeight: 14,
+      gapBefore: 3,
+    });
+    if (item.quote) {
+      doc.paragraph(`«${item.quote}»`, { size: 9, lineHeight: 13, rgb: MUTED, gapBefore: 1 });
+    }
+  }
+}
+
+function draftSignature(doc, office, draft) {
+  doc.paragraph('وتفضلوا بقبول فائق الاحترام.', {
+    size: 10.5,
+    lineHeight: 17,
+    gapBefore: 12,
+    rgb: NAVY,
+  });
+  doc.ensure(76);
+  doc.y -= 26;
+  if (office.name) doc.rightLine(office.name, 10, NAVY);
+  doc.rightLine(draft.attorney_name || office.manager || 'المحامي المختص', 9.5, MUTED);
+  doc.rule(LINE, 0.5, 22);
+}
+
+/**
+ * يبني PDF العريضة/المذكرة من بياناتها المخزّنة على ترويسة المكتب.
+ * البناء حتمي: نفس البيانات ونفس تاريخ الإنشاء تعطي البايتات نفسها،
+ * فتبقى بصمة SHA-256 للنسخة المعتمدة ثابتة عند إعادة التوليد.
+ * @returns {Promise<Uint8Array>}
+ */
+export async function buildDraftPdf(draft, office = {}, { creationDate } = {}) {
+  const doc = new PdfDoc(loadFont());
+  const version = Number(draft.version || 1);
+  const ref = `DRF-${String(draft.id || '').slice(0, 6).toUpperCase()}`;
+  const contentHash = await sha256Text(
+    JSON.stringify({
+      id: draft.id || '',
+      kind: draft.kind || '',
+      title: draft.title || '',
+      body: draft.body || '',
+      version,
+      case_number: draft.case_number || '',
+      court: draft.court || '',
+      client_name: draft.client_name || '',
+      opponent_name: draft.opponent_name || '',
+      library_refs: draft.library_refs || [],
+    })
+  );
+  const stamp = {
+    ref,
+    version,
+    date: String(draft.approved_at || draft.updated_at || '').slice(0, 10),
+    contentHash,
+    locked: Boolean(draft.locked),
+  };
+  draftHeader(doc, office, draft, stamp);
+  draftCaseBox(doc, draft);
+  draftBody(doc, draft);
+  draftReferences(doc, draft);
+  draftSignature(doc, office, draft);
+  doc.footer(office);
+  doc.stampPages(
+    `${ref} · النسخة ${version} · بصمة المحتوى ${contentHash.slice(0, 20)} — PDF مولّدة داخل النظام`
+  );
+  return assemblePdf(doc, {
+    office,
+    title: `${draft.kind || 'مستند'} — ${draft.title || ''}`,
+    creationDate,
+  });
+}
+
+/** تاريخ PDF ثابت المصدر (YYYYMMDDHHmmSS) حتى تتكرر البايتات عند إعادة التوليد */
+function pdfDate(value) {
+  const date = value ? new Date(value) : new Date();
+  const valid = Number.isFinite(date.getTime()) ? date : new Date();
+  return valid.toISOString().replace(/[-:T]/g, '').slice(0, 14);
+}
+
 /** يجمّع كائنات PDF: صفحات وخط مضمّن وToUnicode ومعلومات، ويعيد البايتات */
-export function assemblePdf(doc, { office, title }) {
+export function assemblePdf(doc, { office, title, creationDate } = {}) {
   const font = doc.font;
   // ترتيب الصفحات: كائن لكل صفحة + محتوى
   const totalPages = doc.pages.length;
@@ -508,13 +742,14 @@ export function assemblePdf(doc, { office, title }) {
   );
 
   // عنوان عربي بترميز UTF-16BE
+  const safeTitle = String(title ?? '');
   let titleHex = '';
-  for (let i = 0; i < title.length; i++) {
-    titleHex += title.charCodeAt(i).toString(16).padStart(4, '0');
+  for (let i = 0; i < safeTitle.length; i++) {
+    titleHex += safeTitle.charCodeAt(i).toString(16).padStart(4, '0');
   }
-  const now = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const now = pdfDate(creationDate);
   objects[infoNo - 1] = ascii(
-    `<< /Title <FEFF${titleHex.toUpperCase()}> /Author <FEFF${(office.name || '')
+    `<< /Title <FEFF${titleHex.toUpperCase()}> /Author <FEFF${(office?.name || '')
       .split('')
       .map((c) => c.charCodeAt(0).toString(16).padStart(4, '0'))
       .join('')

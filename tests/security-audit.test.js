@@ -14,7 +14,7 @@ import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import path from 'node:path';
 import { build } from 'esbuild';
 import worker, { ensureSchema } from '../worker/index.js';
@@ -24,7 +24,21 @@ import { encodeLicense } from '../server/license-format.js';
 
 const ORIGIN = 'http://localhost';
 const ADMIN_PASSWORD = 'TestPass2026!';
-const PRIVATE_KEY = fs.readFileSync(new URL('../scripts/keys/license-private.pem', import.meta.url), 'utf8');
+/*
+ * مفتاح توقيع التراخيص الخاص لا يُودَع في git (يبقى عند المطوّر)، لذا في CI
+ * نولّد زوج مفاتيح مؤقتًا ونوجّه التحقق إلى مفتاحه العام. محليًا يُستخدم
+ * المفتاح الحقيقي كما هو، فيبقى الفحص مطابقًا لبيئة الإنتاج.
+ */
+const PRIVATE_KEY_FILE = new URL('../scripts/keys/license-private.pem', import.meta.url);
+const PRIVATE_KEY = (() => {
+  if (fs.existsSync(PRIVATE_KEY_FILE)) return fs.readFileSync(PRIVATE_KEY_FILE, 'utf8');
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whb-lic-key-'));
+  const publicFile = path.join(dir, 'license-public.pem');
+  fs.writeFileSync(publicFile, publicKey.export({ type: 'spki', format: 'pem' }));
+  process.env.WHB_LICENSE_PUBLIC_KEY_FILE = publicFile;
+  return privateKey.export({ type: 'pkcs1', format: 'pem' });
+})();
 const HARDWARE = 'WHB-1111-2222-3333-4444-5555';
 
 /* ------------------------------------------------------------------ */
@@ -77,14 +91,15 @@ async function api(env, method, route, { token, body, headers = {} } = {}) {
     }),
     env
   );
-  const text = await res.text();
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const text = new TextDecoder().decode(bytes);
   let data;
   try {
     data = JSON.parse(text);
   } catch {
     data = text;
   }
-  return { status: res.status, headers: res.headers, data, text };
+  return { status: res.status, headers: res.headers, data, text, bytes };
 }
 
 async function login(env, username, password = ADMIN_PASSWORD) {
@@ -121,7 +136,7 @@ async function createClient(env, token, name) {
 async function createCase(env, token, payload) {
   const res = await api(env, 'POST', '/api/cases', {
     token,
-    body: { type: 'مدني', status: 'قيد النظر', court: 'المحكمة الابتدائية', ...payload },
+    body: { type: 'مدني', status: 'قيد النظر', court: 'المحكمة الابتدائية', venue_type: 'first', ...payload },
   });
   assert.equal(res.status, 201, `فشل إنشاء قضية: ${res.text}`);
   return res.data.item;
@@ -235,6 +250,7 @@ test('IDOR: المحامي لا يقرأ موكل محامٍ آخر ولا ين�
       subject: 'قضية بموكل خارج النطاق',
       type: 'مدني',
       court: 'المحكمة الابتدائية',
+      venue_type: 'first',
       client_id: state.clientB.id,
     },
   });
@@ -291,14 +307,24 @@ test('النسخة المعتمدة: تُنزَّل من التخزين ببصم
 
   const download = await api(env, 'GET', `/api/drafts/${draftId}/approved`, { token: state.adminToken });
   assert.equal(download.status, 200, download.text);
-  assert.match(download.headers.get('content-type') || '', /^text\/html/);
-  assert.match(download.headers.get('content-disposition') || '', /^attachment;/);
+  // النسخة المعتمدة ملف PDF مولّد داخل النظام، لا صفحة HTML
+  assert.match(download.headers.get('content-type') || '', /^application\/pdf/);
+  assert.match(download.headers.get('content-disposition') || '', /^attachment;.*\.pdf/);
   assert.equal(download.headers.get('x-whb-sha256'), sha);
   assert.equal(download.headers.get('etag'), `"${sha}"`);
   // الجسم هو نفسه الملف المخزّن: بصمته تطابق البصمة المسجّلة والمسلَّمة
-  const bodySha = createHash('sha256').update(download.text, 'utf8').digest('hex');
+  assert.ok(download.text.startsWith('%PDF-1.4'), 'النسخة المعتمدة يجب أن تكون PDF صالحًا');
+  const bodySha = createHash('sha256').update(Buffer.from(download.bytes)).digest('hex');
   assert.equal(bodySha, sha);
-  assert.match(download.text, /متن المذكرة المعتمدة/);
+
+  // الطباعة بعد الاعتماد تعيد توليد PDF البايتات نفسها — البصمة ثابتة
+  const printed = await api(env, 'GET', `/api/drafts/${draftId}/print`, { token: state.adminToken });
+  assert.equal(printed.status, 200, printed.text);
+  assert.match(printed.headers.get('content-type') || '', /^application\/pdf/);
+  assert.match(printed.headers.get('content-disposition') || '', /^inline;/);
+  assert.equal(printed.headers.get('x-whb-sha256'), sha, 'بصمة طباعة المعتمد يجب أن تطابق بصمة الاعتماد');
+  const printedSha = createHash('sha256').update(Buffer.from(printed.bytes)).digest('hex');
+  assert.equal(printedSha, sha);
 
   // إعادة الطلب ببصمة مطابقة لا تعيد تحميل الملف
   const cached = await api(env, 'GET', `/api/drafts/${draftId}/approved`, {

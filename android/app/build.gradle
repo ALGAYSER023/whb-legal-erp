@@ -3,7 +3,17 @@ apply plugin: 'com.android.application'
 // توقيع نسخة الإصدار: تُقرأ القيم من خصائص Gradle
 // (WHB_RELEASE_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD)
 // وتُمرَّر في GitHub Actions من الـ Secrets عبر متغيرات ORG_GRADLE_PROJECT_*.
-def hasReleaseSigning = project.hasProperty('WHB_RELEASE_STORE_FILE')
+// الخطوات الكاملة في docs/ANDROID-RELEASE-SIGNING.md
+def releaseSigningKeys = [
+    'WHB_RELEASE_STORE_FILE',
+    'WHB_RELEASE_STORE_PASSWORD',
+    'WHB_RELEASE_KEY_ALIAS',
+    'WHB_RELEASE_KEY_PASSWORD',
+]
+def missingSigningKeys = releaseSigningKeys.findAll {
+    !project.hasProperty(it) || !project.property(it)?.toString()?.trim()
+}
+def hasReleaseSigning = missingSigningKeys.isEmpty()
 
 // رقم الإصدار: يُمرَّر من الـworkflow كخاصية Gradle (WHB_VERSION_CODE/WHB_VERSION_NAME)
 // مع قيم افتراضية حتى تعمل البناءات المحلية بلا إعداد إضافي
@@ -43,6 +53,20 @@ android {
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
             }
+        }
+    }
+}
+
+// لا يُسلَّم APK إصدار غير موقّع بصمت: بناء release بلا الأسرار الأربعة يفشل
+// برسالة صريحة قبل التغليف، حتى لا يُنشر ملف لا يمكن تثبيته أو تحديثه.
+if (!hasReleaseSigning) {
+    tasks.matching { it.name in ['packageRelease', 'assembleRelease', 'bundleRelease'] }.configureEach {
+        doFirst {
+            throw new GradleException(
+                'توقيع الإصدار غير مضبوط. الخصائص الناقصة: ' + missingSigningKeys.join(', ') +
+                '. اضبط أسرار المستودع أو مرّر -PWHB_RELEASE_STORE_FILE و-PWHB_RELEASE_STORE_PASSWORD ' +
+                'و-PWHB_RELEASE_KEY_ALIAS و-PWHB_RELEASE_KEY_PASSWORD (راجع docs/ANDROID-RELEASE-SIGNING.md).'
+            )
         }
     }
 }

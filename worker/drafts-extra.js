@@ -7,6 +7,7 @@
  */
 import { esc, readOffice, htmlResponse, letterheadDocumentHtml, sanitizeDocumentHtml } from './letterhead.js';
 import { docxResponse } from './draft-docx.js';
+import { buildDraftPdf } from './pdf-draft.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -463,21 +464,22 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     if (!env.FILES) return fail('تخزين الملفات غير مهيأ — تعذّر حفظ النسخة المعتمدة', 503);
     const at = nowIso();
     const office = await readOffice(env);
-    // نسخة معتمدة HTML مطبوعة على الأكليشة نفسها (لا PDF نصي خام)، تُخزَّن
-    // بمفتاح فريد لكل محاولة فلا يتصادم اعتمادان متزامنان.
+    // النسخة المعتمدة = PDF مولّدة داخل النظام من بيانات المستند المخزّنة.
+    // البناء حتمي (تاريخ الإنشاء ثابت = وقت الاعتماد) فتبقى البصمة SHA-256
+    // ثابتة عند إعادة التوليد، وتُخزَّن بمفتاح فريد فلا يتصادم اعتمادان متزامنان.
     const snapshot = {
       ...hydrateDraft(current),
       locked: 1,
       approved_by_name: user.name || user.username,
       approved_at: at,
     };
-    const pdfBytes = new TextEncoder().encode(printHtml(snapshot, office));
+    const pdfBytes = await buildDraftPdf(snapshot, office, { creationDate: at });
     const sha256 = await sha256Hex(pdfBytes);
-    const pdfKey = `drafts/approved/${id}-v${current.version || 1}-${uuid()}.html`;
+    const pdfKey = `drafts/approved/${id}-v${current.version || 1}-${uuid()}.pdf`;
     let stored = false;
     try {
       await env.FILES.put(pdfKey, pdfBytes, {
-        httpMetadata: { contentType: 'text/html; charset=utf-8' },
+        httpMetadata: { contentType: 'application/pdf' },
         customMetadata: {
           draft_id: id,
           version: String(current.version || 1),
@@ -503,7 +505,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
           'case_drafts',
           id,
           'اعتماد مستند',
-          `اعتمد «${current.title}» النسخة ${current.version || 1} في ${at} — SHA-256: ${sha256}`,
+          `اعتمد «${current.title}» النسخة ${current.version || 1} كنسخة PDF في ${at} — SHA-256: ${sha256}`,
           true
         ),
       ]);
@@ -626,9 +628,56 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
         draft.locked ? ` — معتمد (النسخة المعتمدة ${draft.approved_sha256 ? draft.approved_sha256.slice(0, 16) : 'غير مسجّلة'})` : ' — مسودة'
       }`
     ).run();
-    // الطباعة دائمًا من HTML الذي يشكّله المتصفح/Electron — اتصال عربي سليم 100%.
-    const auto = url.searchParams.get('auto') === '1';
-    return htmlResponse(printHtml(hydrateDraft(draft), await readOffice(env), { autoPrint: auto }));
+    // الطباعة = PDF يولّدها الخادم من بيانات المستند المخزّنة، لا صفحة HTML
+    // تُطبع من المتصفح. المعتمد يُطبع من ملفه المؤرشف نفسه (بعد التحقق من
+    // بصمته) فلا يغيّر تعديل الترويسة لاحقًا ما يُطبع من نسخة معتمدة.
+    const item = hydrateDraft(draft);
+    let bytes = null;
+    let sha256 = '';
+    if (draft.locked && draft.approved_sha256 && env.FILES) {
+      const stored = await env.DB.prepare(
+        'SELECT approved_pdf_key FROM case_drafts WHERE id = ?'
+      )
+        .bind(id)
+        .first();
+      // النسخ المعتمدة القديمة حُفظت HTML — تُعاد توليدها PDF عند الطباعة.
+      const storedIsPdf = String(stored?.approved_pdf_key || '').endsWith('.pdf');
+      const obj = storedIsPdf ? await env.FILES.get(stored.approved_pdf_key) : null;
+      if (obj) {
+        bytes = new Uint8Array(
+          obj.arrayBuffer ? await obj.arrayBuffer() : await new Response(obj.body).arrayBuffer()
+        );
+        sha256 = await sha256Hex(bytes);
+        if (sha256 !== draft.approved_sha256) {
+          return fail(
+            'بصمة النسخة المخزّنة لا تطابق البصمة المسجّلة — أبلغ مدير المكتب قبل الاستخدام',
+            409
+          );
+        }
+      }
+    }
+    if (!bytes) {
+      bytes = await buildDraftPdf(item, await readOffice(env), {
+        creationDate: draft.approved_at || draft.updated_at,
+      });
+      sha256 = await sha256Hex(bytes);
+    }
+    const asciiName = `WHB-draft-${String(id).slice(0, 8)}-v${item.version || 1}.pdf`;
+    const utf8Name = `WHB-${String(item.title || 'document')
+      .replace(/[^\u0600-\u06FFa-zA-Z0-9]+/g, '-')
+      .slice(0, 60)}-v${item.version || 1}.pdf`;
+    return new Response(bytes, {
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Length': String(bytes.length),
+        'Content-Disposition': `inline; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(utf8Name)}`,
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-WHB-SHA256': sha256,
+        'X-WHB-Draft-Version': String(item.version || 1),
+        ETag: `"${sha256}"`,
+      },
+    });
   }
 
   /* ---- تصدير: HTML بترويسة المكتب للمعتمد والمسودة (تدقيق إلزامي) ---- */
@@ -650,7 +699,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     );
   }
 
-  /* ---- تنزيل النسخة المعتمدة المخزّنة (HTML) مع التحقق من بصمتها ---- */
+  /* ---- تنزيل النسخة المعتمدة المخزّنة (PDF) مع التحقق من بصمتها ---- */
   if (id && seg[3] === 'approved' && method === 'GET') {
     const draft = await getDraft(env, id);
     if (!draft) return fail('المستند غير موجود', 404);
@@ -686,13 +735,16 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
       'تنزيل النسخة المعتمدة',
       `نزّل النسخة المعتمدة من «${draft.title}» النسخة ${draft.version || 1} (${bytes.length} بايت) — SHA-256: ${sha256}`
     ).run();
-    const asciiName = `WHB-approved-${String(id).slice(0, 8)}.html`;
+    // النسخ المعتمدة القديمة (HTML) تُسلَّم بنوعها الأصلي وبصمتها المسجّلة كما هي.
+    const legacyHtml = !String(stored.approved_pdf_key).endsWith('.pdf');
+    const ext = legacyHtml ? 'html' : 'pdf';
+    const asciiName = `WHB-approved-${String(id).slice(0, 8)}.${ext}`;
     const utf8Name = `WHB-${String(draft.title || 'document')
       .replace(/[^\u0600-\u06FFa-zA-Z0-9]+/g, '-')
-      .slice(0, 60)}-v${draft.version || 1}.html`;
+      .slice(0, 60)}-v${draft.version || 1}.${ext}`;
     return new Response(bytes, {
       headers: {
-        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Type': legacyHtml ? 'text/html; charset=utf-8' : 'application/pdf',
         'Content-Length': String(bytes.length),
         'Content-Disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(utf8Name)}`,
         'Cache-Control': 'private, no-store',
