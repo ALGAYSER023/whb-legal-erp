@@ -10,6 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { LocalD1 } from '../server/d1.js';
 import { ensureSchema } from '../worker/index.js';
+import { ensureEstSchema } from '../worker/est-engine.js';
+import { ensureArbSchema } from '../worker/arb-engine.js';
 import {
   ensureArcSchema,
   handleArcRoutes,
@@ -17,6 +19,8 @@ import {
   stemArabic,
   similarity,
   splitPages,
+  syncEstateToArchive,
+  syncArbToArchive,
 } from '../worker/arc-engine.js';
 
 const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
@@ -275,4 +279,132 @@ test('الأرشيف الذكي: مجلد تلقائي للقضية القائم
   /* بحث بالوسوم/الاسم العربي عبر الفهرسة */
   const docsSearch = await call('GET', '/api/arc/search?q=عريضة');
   assert.ok(docsSearch.data.results.length >= 0);
+});
+
+test('الأرشيف الذكي: مجلد تلقائي لملف القسمة/التركة وحوافظه ومحاضره', async () => {
+  await ensureSchema(env);
+  await ensureEstSchema(env);
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO est_cases (id, case_no, opened_at, subject, deceased_name, school, status, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('est-1', 'EST-2026-001', '2026-03-01', 'قسمة أرض الجرن بين الورثة', 'أحمد وهيب', 'shafii', 'قيد الحصر', LAWYER.id, now, now)
+    .run();
+  await db
+    .prepare('INSERT INTO est_heirs (id, case_id, heir_seq, name, relation, created_at) VALUES (?,?,?,?,?,?)')
+    .bind('eh-1', 'est-1', 1, 'سالم وهيب', 'ابن', now)
+    .run();
+  putFile('uploads/est/proof.pdf', '%PDF-1.4 proof');
+  await db.prepare('UPDATE est_cases SET proof_file_key = ?, proof_file_name = ? WHERE id = ?')
+    .bind('uploads/est/proof.pdf', 'proof.pdf', 'est-1')
+    .run();
+  putFile('uploads/est/minute-1.pdf', '%PDF-1.4 minute');
+  await db
+    .prepare(
+      `INSERT INTO est_sessions (id, case_id, seq, minute_no, session_date, status, minutes_file_key, minutes_file_name, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('es-1', 'est-1', 1, 'EST-2026-001-MIN-1', '2026-03-05', 'archived_locked', 'uploads/est/minute-1.pdf', 'minute-1.pdf', now, now)
+    .run();
+  putFile('uploads/est/exhibit-1.png', 'PNG exhibit');
+  await db
+    .prepare(
+      `INSERT INTO est_exhibits (id, case_id, session_id, session_seq, ref_code, doc_type, title, file_key, file_name, mime, size, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('ex-1', 'est-1', 'es-1', 1, 'EST-2026-001-MIN1-W-01', 'بصيرة', 'بصيرة الأرض', 'uploads/est/exhibit-1.png', 'exhibit-1.png', 'image/png', 11, now)
+    .run();
+
+  const est = await syncEstateToArchive(env, LAWYER, 'est-1');
+  assert.match(est.archive_no, /^CAS-2026-\d{3}$/);
+  assert.equal(est.linked, 3, JSON.stringify(est));
+  const estCase = await call('GET', `/api/arc/cases/${est.arc_id}`);
+  assert.equal(estCase.status, 200);
+  assert.equal(estCase.data.category, 'قسمة وتركات');
+  assert.equal(estCase.data.stage, 'قسمة فرز شرعي');
+  assert.ok(estCase.data.documents.some((d) => d.doc_kind === 'محضر جلسة'));
+  assert.ok(estCase.data.documents.some((d) => /حافظة/.test(d.tags)));
+
+  /* إعادة المزامنة: تحديث البيانات بلا تكرار مستندات */
+  await db.prepare("UPDATE est_cases SET status = 'منتهية بالقسمة' WHERE id = ?").bind('est-1').run();
+  const estAgain = await syncEstateToArchive(env, LAWYER, 'est-1');
+  assert.equal(estAgain.arc_id, est.arc_id);
+  assert.equal(estAgain.linked, 0);
+  const estUpdated = await call('GET', `/api/arc/cases/${est.arc_id}`);
+  assert.equal(estUpdated.data.status, 'منتهية بالقسمة');
+  assert.equal(estUpdated.data.documents.length, 3);
+
+  /* محضر جديد يُربط في المزامنة التالية */
+  putFile('uploads/est/minute-2.pdf', '%PDF-1.4 minute2');
+  await db
+    .prepare(
+      `INSERT INTO est_sessions (id, case_id, seq, minute_no, session_date, status, minutes_file_key, minutes_file_name, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('es-2', 'est-1', 2, 'EST-2026-001-MIN-2', '2026-03-12', 'archived_locked', 'uploads/est/minute-2.pdf', 'minute-2.pdf', now, now)
+    .run();
+  const estThird = await syncEstateToArchive(env, LAWYER, 'est-1');
+  assert.equal(estThird.linked, 1);
+
+  const estSearch = await call('GET', '/api/arc/search?q=أحمد وهيب');
+  assert.ok(estSearch.data.results.some((r) => r.arc_id === est.arc_id));
+});
+
+test('الأرشيف الذكي: مجلد تلقائي لملف التحكيم وحوافظه ومحاضره', async () => {
+  await ensureSchema(env);
+  await ensureArbSchema(env);
+  const now = new Date().toISOString();
+  putFile('uploads/arb/agreement.pdf', '%PDF-1.4 agreement');
+  await db
+    .prepare(
+      `INSERT INTO arb_cases (id, case_no, opened_at, subject, status, agreement_file_key, agreement_file_name,
+        tribunal_type, deadline_start, deadline_due, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('arb-1', 'ARB-2026-001', '2026-04-01', 'نزاع مقاولة على أرض وهيب', 'قيد التداول', 'uploads/arb/agreement.pdf', 'agreement.pdf', 'محكم فرد', '2026-04-01', '2026-10-01', LAWYER.id, now, now)
+    .run();
+  await db
+    .prepare('INSERT INTO arb_parties (id, case_id, side, sort_order, name, created_at) VALUES (?,?,?,?,?,?)')
+    .bind('ap-1', 'arb-1', 'CL', 1, 'شركة وهيب للمقاولات', now)
+    .run();
+  await db
+    .prepare('INSERT INTO arb_parties (id, case_id, side, sort_order, name, created_at) VALUES (?,?,?,?,?,?)')
+    .bind('ap-2', 'arb-1', 'RE', 1, 'مؤسسة القسمة العقارية', now)
+    .run();
+  putFile('uploads/arb/minute-1.pdf', '%PDF-1.4 arb minute');
+  await db
+    .prepare(
+      `INSERT INTO arb_sessions (id, case_id, seq, minute_no, session_date, status, minutes_file_key, minutes_file_name, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('as-1', 'arb-1', 1, 'ARB-2026-001-MIN-1', '2026-04-10', 'archived_locked', 'uploads/arb/minute-1.pdf', 'minute-1.pdf', now, now)
+    .run();
+  putFile('uploads/arb/exhibit-1.pdf', '%PDF-1.4 arb exhibit');
+  await db
+    .prepare(
+      `INSERT INTO arb_exhibits (id, case_id, session_id, session_seq, ref_code, side, title, file_key, file_name, mime, size, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('ax-1', 'arb-1', 'as-1', 1, 'ARB-2026-001-MIN1-CL-01', 'CL', 'عقد المقاولة', 'uploads/arb/exhibit-1.pdf', 'exhibit-1.pdf', 'application/pdf', 22, now)
+    .run();
+
+  const arb = await syncArbToArchive(env, LAWYER, 'arb-1');
+  assert.match(arb.archive_no, /^CAS-2026-\d{3}$/);
+  assert.equal(arb.linked, 3, JSON.stringify(arb));
+  const arbCase = await call('GET', `/api/arc/cases/${arb.arc_id}`);
+  assert.equal(arbCase.data.category, 'تحكيم');
+  assert.equal(arbCase.data.stage, 'لجنة تحكيم');
+  assert.equal(arbCase.data.client_name, 'شركة وهيب للمقاولات');
+  assert.equal(arbCase.data.opponents[0].name, 'مؤسسة القسمة العقارية');
+  assert.ok(arbCase.data.documents.some((d) => d.title === 'اتفاق التحكيم'));
+  assert.ok(arbCase.data.documents.some((d) => d.doc_kind === 'محضر جلسة'));
+
+  const arbAgain = await syncArbToArchive(env, LAWYER, 'arb-1');
+  assert.equal(arbAgain.arc_id, arb.arc_id);
+  assert.equal(arbAgain.linked, 0);
+
+  const arbSearch = await call('GET', '/api/arc/search?q=مقاولة');
+  assert.ok(arbSearch.data.results.some((r) => r.arc_id === arb.arc_id));
 });

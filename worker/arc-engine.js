@@ -862,6 +862,291 @@ export async function ensureArcFolder(env, user, caseId) {
   }
 }
 
+/* ==================== أرشفة ملفات القسمة والتركات والتحكيم ==================== */
+
+const arcSchemaReady = new WeakSet();
+async function readyArcSchema(env) {
+  if (!env?.DB) return;
+  if (arcSchemaReady.has(env.DB)) return;
+  await ensureArcSchema(env);
+  arcSchemaReady.add(env.DB);
+}
+
+/**
+ * ينشئ/يحدّث مجلد أرشيف لملف من وحدة مستقلة (قسمة/تركة أو تحكيم) ويربط مستنداته
+ * وحوافظه ومحاضره مرة واحدة بلا تكرار (بمفتاح الملف في المخزن).
+ * يُستدعى تلقائيًا بعد أي تعديل على ملف القسمة أو التحكيم.
+ */
+async function syncModuleFolder(env, user, spec) {
+  await readyArcSchema(env);
+  const sourceKey = `${spec.source}:${spec.caseId}`;
+  const year = Number(String(spec.opened_at || '').slice(0, 4)) || new Date().getFullYear();
+  const opponents = (spec.opponents || [])
+    .map((o) => ({ name: text(o?.name, 200), role: text(o?.role, 60) }))
+    .filter((o) => o.name)
+    .slice(0, 40);
+  if (!opponents.length) opponents.push({ name: 'غير محدد', role: '' });
+  const fields = {
+    title: text(spec.title, 300) || 'ملف',
+    subject: text(spec.subject, 500),
+    category: CASE_CATEGORIES.includes(spec.category) ? spec.category : 'مدني',
+    open_year: Math.min(2100, Math.max(1900, year)),
+    client_name: text(spec.client_name, 200) || 'غير محدد',
+    client_role: CLIENT_ROLES.includes(spec.client_role) ? spec.client_role : '',
+    court: text(spec.court, 200),
+    stage: STAGES.includes(spec.stage) ? spec.stage : '',
+    status: text(spec.status, 200),
+    summary: text(spec.summary, 900),
+    tags: text(spec.tags, 400),
+  };
+  const searchText = caseSearchText({ ...fields, opponents, archive_no: '' });
+  const now = stamp();
+  let arc = await env.DB.prepare('SELECT * FROM arc_cases WHERE source_case_id = ?').bind(sourceKey).first();
+  let created = false;
+  if (arc) {
+    if (!arc.locked) {
+      await env.DB.prepare(
+        `UPDATE arc_cases SET title=?, subject=?, category=?, open_year=?, client_name=?, client_role=?, opponents_json=?,
+           court=?, stage=?, status=?, summary=?, tags=?, search_text=?, updated_at=? WHERE id=?`
+      )
+        .bind(
+          fields.title,
+          fields.subject,
+          fields.category,
+          fields.open_year,
+          fields.client_name,
+          fields.client_role,
+          JSON.stringify(opponents),
+          fields.court,
+          fields.stage,
+          fields.status,
+          fields.summary,
+          fields.tags,
+          searchText,
+          now,
+          arc.id
+        )
+        .run();
+    }
+  } else {
+    const id = uid();
+    const archiveNo = await nextArchiveNo(env, 'ساري', fields.open_year);
+    await env.DB.prepare(
+      `INSERT INTO arc_cases (id, archive_no, archive_kind, court_case_no, title, subject, category, open_year,
+        client_name, client_role, opponents_json, lawyer_id, lawyer_name, court, bench, experts, stage, status,
+        judgment_date, summary, tags, source_case_id, created_by, created_at, updated_at, locked, search_text)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`
+    )
+      .bind(
+        id,
+        archiveNo,
+        'ساري',
+        text(spec.court_case_no, 120),
+        fields.title,
+        fields.subject,
+        fields.category,
+        fields.open_year,
+        fields.client_name,
+        fields.client_role,
+        JSON.stringify(opponents),
+        text(spec.lawyer_id, 60),
+        text(spec.lawyer_name, 200),
+        fields.court,
+        '',
+        '',
+        fields.stage,
+        fields.status,
+        '',
+        fields.summary,
+        fields.tags,
+        sourceKey,
+        user.id,
+        now,
+        now,
+        searchText
+      )
+      .run();
+    arc = { id, archive_no: archiveNo };
+    created = true;
+    await auditArc(env, user, id, spec.audit_title || 'فتح مجلد أرشيف تلقائي');
+  }
+
+  const linked = [];
+  for (const doc of spec.docs || []) {
+    const fileKey = text(doc?.file_key, 300);
+    if (!fileKey) continue;
+    const exists = await env.DB.prepare('SELECT id FROM arc_documents WHERE arc_id = ? AND file_key = ?')
+      .bind(arc.id, fileKey)
+      .first();
+    if (exists) continue;
+    try {
+      const stored = await addDocument(env, user, arc.id, {
+        file_key: fileKey,
+        doc_kind: DOC_KINDS.includes(doc.doc_kind) ? doc.doc_kind : 'أخرى',
+        title: text(doc.title, 200),
+        file_name: text(doc.file_name, 200),
+        mime: text(doc.mime, 120),
+        size: num(doc.size, 0),
+        tags: text(doc.tags, 300),
+        upload_source: spec.source,
+      });
+      if (stored) linked.push(stored.id);
+    } catch {
+      /* ملف مرفوع بلا كائن في المخزن — يُتجاوز ولا يُفشل المزامنة */
+    }
+  }
+  return { arc_id: arc.id, archive_no: arc.archive_no, created, linked: linked.length };
+}
+
+/** أرشفة ملف قسمة/تركة مع حوافظه ومحاضره ووثائقه */
+export async function syncEstateToArchive(env, user, caseId) {
+  const row = await env.DB.prepare('SELECT * FROM est_cases WHERE id = ?').bind(caseId).first();
+  if (!row) return { error: 'ملف القسمة غير موجود', status: 404 };
+  const [heirs, sessions, exhibits, liabilities, survey, distributions] = await Promise.all([
+    env.DB.prepare('SELECT name, relation FROM est_heirs WHERE case_id = ? ORDER BY heir_seq ASC').bind(caseId).all(),
+    env.DB.prepare('SELECT seq, minute_no, session_date, minutes_file_key, minutes_file_name FROM est_sessions WHERE case_id = ? ORDER BY seq ASC').bind(caseId).all(),
+    env.DB.prepare('SELECT ref_code, doc_type, title, file_key, file_name, mime, size FROM est_exhibits WHERE case_id = ? ORDER BY session_seq ASC, ref_code ASC').bind(caseId).all(),
+    env.DB.prepare('SELECT title, receipt_file_key, receipt_file_name FROM est_liabilities WHERE case_id = ?').bind(caseId).all(),
+    env.DB.prepare('SELECT surveyor, report_file_key, report_file_name, map_file_key, map_file_name FROM est_survey_data WHERE case_id = ?').bind(caseId).all(),
+    env.DB.prepare('SELECT kind, title, signed_file_key, signed_file_name FROM est_distributions WHERE case_id = ?').bind(caseId).all(),
+  ]);
+  const docs = [
+    { file_key: row.proof_file_key, file_name: row.proof_file_name, doc_kind: 'بصيرة ملكية', title: 'حصر الورثة', tags: 'قسمة تركة' },
+    { file_key: row.commission_file_key, file_name: row.commission_file_name, doc_kind: 'أخرى', title: 'صورة التكليف', tags: 'قسمة تركة' },
+  ];
+  for (const s of sessions.results || []) {
+    docs.push({
+      file_key: s.minutes_file_key,
+      file_name: s.minutes_file_name,
+      doc_kind: 'محضر جلسة',
+      title: `محضر جلسة ${s.minute_no || s.seq || ''}${s.session_date ? ` — ${s.session_date}` : ''}`.trim(),
+      tags: 'محضر قسمة',
+    });
+  }
+  for (const x of exhibits.results || []) {
+    docs.push({
+      file_key: x.file_key,
+      file_name: x.file_name,
+      mime: x.mime,
+      size: x.size,
+      doc_kind: 'أخرى',
+      title: `${x.ref_code || ''} — ${x.title || 'حافظة'}`.trim(),
+      tags: `${x.doc_type || 'حافظة'} • حافظة وارث`,
+    });
+  }
+  for (const l of liabilities.results || []) {
+    docs.push({ file_key: l.receipt_file_key, file_name: l.receipt_file_name, doc_kind: 'أخرى', title: `سند ${l.title || ''}`.trim(), tags: 'خصوم التركة' });
+  }
+  for (const sv of survey.results || []) {
+    docs.push({ file_key: sv.report_file_key, file_name: sv.report_file_name, doc_kind: 'تقرير خبير', title: `تقرير مسح${sv.surveyor ? ` — ${sv.surveyor}` : ''}`, tags: 'مسح' });
+    docs.push({ file_key: sv.map_file_key, file_name: sv.map_file_name, doc_kind: 'أخرى', title: 'خريطة مسح', tags: 'مسح' });
+  }
+  for (const d of distributions.results || []) {
+    docs.push({ file_key: d.signed_file_key, file_name: d.signed_file_name, doc_kind: 'فصل فرز وقسمة', title: d.title || `فرز ${d.kind || ''}`.trim(), tags: 'فرز وقسمة' });
+  }
+  const heirRows = heirs.results || [];
+  return syncModuleFolder(env, user, {
+    source: 'est',
+    caseId,
+    court_case_no: row.case_no,
+    opened_at: row.opened_at,
+    title: `قسمة وتركة ${row.deceased_name}`.trim(),
+    subject: row.subject,
+    category: 'قسمة وتركات',
+    client_name: `ورثة ${row.deceased_name}`.trim(),
+    client_role: 'وريث',
+    court: '',
+    stage: 'قسمة فرز شرعي',
+    status: row.status,
+    summary: `${row.subject || 'قسمة تركة'} — المورث ${row.deceased_name} — ${heirRows.length} وارثًا — الحالة: ${row.status || 'قيد الحصر'}`,
+    tags: ['قسمة', 'تركة', row.case_no, row.school].filter(Boolean).join(' '),
+    opponents: heirRows.map((h) => ({ name: h.name, role: 'وريث' })),
+    docs,
+    audit_title: `فتح مجلد أرشيف تلقائي لملف القسمة ${row.case_no}`,
+  });
+}
+
+/** أرشفة ملف تحكيم مع اتفاقه وحوافظه ومحاضره وحكمه */
+export async function syncArbToArchive(env, user, caseId) {
+  const row = await env.DB.prepare('SELECT * FROM arb_cases WHERE id = ?').bind(caseId).first();
+  if (!row) return { error: 'ملف التحكيم غير موجود', status: 404 };
+  const [parties, sessions, exhibits, awards, post] = await Promise.all([
+    env.DB.prepare('SELECT side, sort_order, name FROM arb_parties WHERE case_id = ? ORDER BY sort_order ASC').bind(caseId).all(),
+    env.DB.prepare('SELECT seq, minute_no, session_date, minutes_file_key, minutes_file_name FROM arb_sessions WHERE case_id = ? ORDER BY seq ASC').bind(caseId).all(),
+    env.DB.prepare('SELECT ref_code, doc_type, title, file_key, file_name, mime, size FROM arb_exhibits WHERE case_id = ? ORDER BY session_seq ASC, ref_code ASC').bind(caseId).all(),
+    env.DB.prepare('SELECT award_no, status, signed_file_key, signed_file_name FROM arb_awards WHERE case_id = ?').bind(caseId).first(),
+    env.DB.prepare('SELECT delivery_receipt_key, delivery_receipt_name, deposit_receipt_key, deposit_receipt_name FROM arb_post_award WHERE case_id = ?').bind(caseId).first(),
+  ]);
+  const docs = [
+    { file_key: row.agreement_file_key, file_name: row.agreement_file_name, doc_kind: 'أخرى', title: 'اتفاق التحكيم', tags: 'اتفاق تحكيم' },
+  ];
+  for (const s of sessions.results || []) {
+    docs.push({
+      file_key: s.minutes_file_key,
+      file_name: s.minutes_file_name,
+      doc_kind: 'محضر جلسة',
+      title: `محضر جلسة تحكيم ${s.minute_no || s.seq || ''}${s.session_date ? ` — ${s.session_date}` : ''}`.trim(),
+      tags: 'محضر تحكيم',
+    });
+  }
+  for (const x of exhibits.results || []) {
+    docs.push({
+      file_key: x.file_key,
+      file_name: x.file_name,
+      mime: x.mime,
+      size: x.size,
+      doc_kind: 'أخرى',
+      title: `${x.ref_code || ''} — ${x.title || 'حافظة'}`.trim(),
+      tags: `${x.doc_type || 'حافظة'} • حافظة تحكيم`,
+    });
+  }
+  if (awards) docs.push({ file_key: awards.signed_file_key, file_name: awards.signed_file_name, doc_kind: 'حكم قضائي نهائي', title: `حكم التحكيم ${awards.award_no || ''}`.trim(), tags: 'حكم تحكيم' });
+  if (post) {
+    docs.push({ file_key: post.delivery_receipt_key, file_name: post.delivery_receipt_name, doc_kind: 'أخرى', title: 'محضر تسليم الحكم', tags: 'إيداع' });
+    docs.push({ file_key: post.deposit_receipt_key, file_name: post.deposit_receipt_name, doc_kind: 'أخرى', title: 'إيصال الإيداع', tags: 'إيداع' });
+  }
+  const partyRows = parties.results || [];
+  const claimants = partyRows.filter((p) => p.side === 'CL');
+  const respondents = partyRows.filter((p) => p.side !== 'CL');
+  return syncModuleFolder(env, user, {
+    source: 'arb',
+    caseId,
+    court_case_no: row.case_no,
+    opened_at: row.opened_at,
+    title: `تحكيم — ${row.subject}`.trim(),
+    subject: row.subject,
+    category: 'تحكيم',
+    client_name: claimants.map((p) => p.name).join('، ') || 'المحتكم',
+    client_role: 'محكم له',
+    court: 'هيئة التحكيم',
+    stage: 'لجنة تحكيم',
+    status: row.status,
+    summary: `${row.subject || 'نزاع تحكيمي'} — ${claimants.length} محتكم و${respondents.length} محتكم ضدهم — ${row.tribunal_type || 'محكم فرد'} — الحالة: ${row.status || 'قيد التداول'}`,
+    tags: ['تحكيم', row.case_no, row.tribunal_type, row.status].filter(Boolean).join(' '),
+    opponents: respondents.map((p) => ({ name: p.name, role: 'محكم عليه' })),
+    docs,
+    lawyer_id: row.created_by,
+    audit_title: `فتح مجلد أرشيف تلقائي لملف التحكيم ${row.case_no}`,
+  });
+}
+
+/** نسختان صامتتان للربط التلقائي — لا تُفشلان حفظ الملف */
+export async function ensureEstateArcFolder(env, user, caseId) {
+  try {
+    return await syncEstateToArchive(env, user, caseId);
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureArbArcFolder(env, user, caseId) {
+  try {
+    return await syncArbToArchive(env, user, caseId);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * معالجة أولية للمسح الضوئي قبل القراءة الضوئية:
  * تدرّج رمادي، تحسين تباين، تقويم ميلان تقريبي باختيار الزاوية الأعلى تباينًا
@@ -1136,6 +1421,13 @@ export async function handleArcRoutes(ctx) {
   /* ---- مزامنة تلقائية مع قضية قائمة ---- */
   if (seg[2] === 'sync' && seg[3] === 'case' && seg[4] && method === 'POST') {
     const result = await syncCaseToArchive(env, user, seg[4]);
+    if (result.error) return fail(result.error, result.status || 400);
+    return ok(result);
+  }
+
+  /* ---- مزامنة ملف قسمة/تركة أو تحكيم مع الأرشيف ---- */
+  if (seg[2] === 'sync' && (seg[3] === 'est' || seg[3] === 'arb') && seg[4] && method === 'POST') {
+    const result = seg[3] === 'est' ? await syncEstateToArchive(env, user, seg[4]) : await syncArbToArchive(env, user, seg[4]);
     if (result.error) return fail(result.error, result.status || 400);
     return ok(result);
   }

@@ -20,7 +20,13 @@ import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
 import { handleArbRoutes, ensureArbSchema } from './arb-engine.js';
 import { handleEstRoutes, handleEstFieldRoutes, ensureEstSchema } from './est-engine.js';
-import { handleArcRoutes, ensureArcSchema, ensureArcFolder } from './arc-engine.js';
+import {
+  handleArcRoutes,
+  ensureArcSchema,
+  ensureArcFolder,
+  ensureEstateArcFolder,
+  ensureArbArcFolder,
+} from './arc-engine.js';
 import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
 import { handleDraftRoutes } from './drafts-extra.js';
@@ -4011,11 +4017,17 @@ async function handleApi(request, env, url) {
 
   /* ---- منظومة القسمة والتركات المستقلة: ملفات/هيئة/ورثة/أصول/مسح/جلسات/حوافظ/فروز ---- */
   const estEngineResponse = await handleEstRoutes({ request, env, method, seg, user, perms, sameOrigin });
-  if (estEngineResponse) return estEngineResponse;
+  if (estEngineResponse) {
+    await syncModuleArchive(estEngineResponse, seg, method, (caseId) => ensureEstateArcFolder(env, user, caseId));
+    return estEngineResponse;
+  }
 
   /* ---- منظومة التحكيم المستقلة: ملفات/أطراف/جلسات/حوافظ/أحكام/إيداع ---- */
   const arbEngineResponse = await handleArbRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
-  if (arbEngineResponse) return arbEngineResponse;
+  if (arbEngineResponse) {
+    await syncModuleArchive(arbEngineResponse, seg, method, (caseId) => ensureArbArcFolder(env, user, caseId));
+    return arbEngineResponse;
+  }
 
   /* ---- ملف التحكيم الكامل (الواجهة القديمة): أطراف/هيئة/جلسات/مستندات/مذكرة/اتفاقية/حكم ---- */
   const arbitrationResponse = await handleArbitrationRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
@@ -4454,6 +4466,30 @@ async function handleApi(request, env, url) {
   }
 
   return err('المسار غير موجود', 404);
+}
+
+/* ------------------------------------------------------------------ */
+/* الأرشفة التلقائية لملفات القسمة والتركات والتحكيم                    */
+/* ------------------------------------------------------------------ */
+/**
+ * بعد أي تعديل ناجح على ملف قسمة أو تحكيم، يُحدَّث مجلد الأرشيف المرتبط به
+ * ويُربط ما أُضيف من حوافظ ومحاضر ومستندات. يقرأ معرّف الملف من المسار أو من
+ * جسم الاستجابة عند الإنشاء، ولا يؤثر في الاستجابة الأصلية إن تعذّر.
+ */
+async function syncModuleArchive(response, seg, method, ensureFolder) {
+  if (!response || response.status >= 300 || !['POST', 'PUT', 'PATCH'].includes(method)) return;
+  if (seg?.[2] !== 'cases') return;
+  let caseId = seg[3] || '';
+  if (!caseId) {
+    try {
+      const data = await response.clone().json();
+      caseId = data?.case?.id || data?.file?.id || data?.id || '';
+    } catch {
+      return;
+    }
+  }
+  if (!caseId) return;
+  await ensureFolder(caseId);
 }
 
 /* ------------------------------------------------------------------ */
