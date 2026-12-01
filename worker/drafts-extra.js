@@ -12,6 +12,25 @@ const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
 const text = (v, max = 20000) => String(v ?? '').trim().slice(0, max);
 const nowIso = () => new Date().toISOString();
+
+/**
+ * متن المستند يُحفظ HTML غنيًا، وكل وسم/نمط يستهلك أحرفًا لا تظهر في المطبوع،
+ * فحدّ ٢٠ ألف حرف كان يقصّ المذكرات الطويلة بصمت. نرفع الحد إلى مليوني حرف،
+ * ونرفض التجاوز برسالة صريحة بدل القص الصامت حتى لا يضيع شيء دون علم المحرِّر.
+ */
+export const MAX_DRAFT_BODY = 2_000_000;
+const bodyLimitLabel = new Intl.NumberFormat('ar-EG').format(MAX_DRAFT_BODY);
+
+/** يعيد { value } كما هو (بلا قص) أو { error } إن تجاوز الحد */
+export function draftBodyValue(raw) {
+  const value = String(raw ?? '').trim();
+  if (value.length > MAX_DRAFT_BODY) {
+    return {
+      error: `متن المستند أطول من الحد المسموح (${bodyLimitLabel} حرف) — قسّمه إلى مستندين أو أكثر ثم أعد الحفظ.`,
+    };
+  }
+  return { value };
+}
 const uuid = () => crypto.randomUUID();
 
 const DRAFT_KINDS = ['عريضة دعوى', 'مذكرة دفاع', 'إنذار قانوني', 'طلب/التماس', 'مراسلة', 'أخرى'];
@@ -19,7 +38,7 @@ const DRAFT_KINDS = ['عريضة دعوى', 'مذكرة دفاع', 'إنذار �
 const DRAFT_FIELDS = `d.id, d.case_id, d.client_id, d.kind, d.title, d.body,
   d.library_refs, d.version, d.parent_id, d.locked,
   d.approved_by_name, d.approved_at,
-  d.approved_pdf_key, d.approved_sha256, d.approved_pdf_size,
+  d.approved_sha256,
   d.approval_requested_at, d.returned_reason, d.returned_by_name, d.returned_at,
   d.created_by, d.created_at, d.updated_at,
   c.case_number, c.court, c.subject AS case_subject, c.opponent_name, c.assigned_lawyer_id,
@@ -208,24 +227,6 @@ function auditStatement(env, user, tableName, recordId, action, summary, afterCh
 async function sha256Hex(bytes) {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-/** استجابة ملف النسخة المعتمدة المحفوظ — لا يُعاد توليد PDF من المتن الحالي */
-async function approvedPdfResponse(env, draft, { attachment = false } = {}) {
-  if (!env.FILES) return fail('تخزين الملفات غير مهيأ لخدمة النسخة المعتمدة', 503);
-  const object = await env.FILES.get(draft.approved_pdf_key);
-  if (!object) return fail('ملف النسخة المعتمدة غير موجود في التخزين', 500);
-  const headers = new Headers();
-  const isHtml = /\.html?$/i.test(String(draft.approved_pdf_key || ''));
-  headers.set('Content-Type', isHtml ? 'text/html; charset=utf-8' : 'application/pdf');
-  headers.set(
-    'Content-Disposition',
-    `${attachment ? 'attachment' : 'inline'}; filename="draft-${String(draft.id).slice(0, 8)}-v${draft.version || 1}.${isHtml ? 'html' : 'pdf'}"`
-  );
-  headers.set('Cache-Control', 'no-store');
-  headers.set('X-Content-Type-Options', 'nosniff');
-  if (draft.approved_sha256) headers.set('X-Draft-SHA256', draft.approved_sha256);
-  return new Response(object.body, { headers });
 }
 
 /** تدقيق غير حاسم (مثل التفويض) — لا يُفشل العملية إن تعذّر */
@@ -622,7 +623,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
       id,
       'طباعة مستند',
       `طبع «${draft.title}» النسخة ${draft.version || 1}${
-        draft.locked ? ` — معتمد (الملف الأصلي ${draft.approved_sha256 ? draft.approved_sha256.slice(0, 16) : 'غير مسجّل'})` : ' — مسودة'
+        draft.locked ? ` — معتمد (النسخة المعتمدة ${draft.approved_sha256 ? draft.approved_sha256.slice(0, 16) : 'غير مسجّلة'})` : ' — مسودة'
       }`
     ).run();
     // الطباعة دائمًا من HTML الذي يشكّله المتصفح/Electron — اتصال عربي سليم 100%.
@@ -630,7 +631,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     return htmlResponse(printHtml(hydrateDraft(draft), await readOffice(env), { autoPrint: auto }));
   }
 
-  /* ---- تصدير: المعتمد PDF الأصلي، والمسودة HTML بترويسة المكتب (تدقيق إلزامي) ---- */
+  /* ---- تصدير: HTML بترويسة المكتب للمعتمد والمسودة (تدقيق إلزامي) ---- */
   if (id && seg[3] === 'export' && method === 'GET') {
     const draft = await getDraft(env, id);
     if (!draft) return fail('المستند غير موجود', 404);
@@ -641,12 +642,66 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
       id,
       'تصدير مستند',
       `صدّر «${draft.title}» النسخة ${draft.version || 1}${
-        draft.locked ? ` — معتمد (الملف الأصلي ${draft.approved_sha256 ? draft.approved_sha256.slice(0, 16) : 'غير مسجّل'})` : ' — مسودة'
+        draft.locked ? ` — معتمد (النسخة المعتمدة ${draft.approved_sha256 ? draft.approved_sha256.slice(0, 16) : 'غير مسجّلة'})` : ' — مسودة'
       }`
     ).run();
     return htmlResponse(
       printHtml(hydrateDraft(draft), await readOffice(env), { autoPrint: url.searchParams.get('auto') === '1' })
     );
+  }
+
+  /* ---- تنزيل النسخة المعتمدة المخزّنة (HTML) مع التحقق من بصمتها ---- */
+  if (id && seg[3] === 'approved' && method === 'GET') {
+    const draft = await getDraft(env, id);
+    if (!draft) return fail('المستند غير موجود', 404);
+    if (!draft.locked || !draft.approved_sha256) {
+      return fail('المستند غير معتمد — لا توجد نسخة معتمدة مخزّنة', 409);
+    }
+    if (!env.FILES) return fail('تخزين الملفات غير مهيأ — تعذّر قراءة النسخة المعتمدة', 503);
+    const stored = await env.DB.prepare(
+      'SELECT approved_pdf_key, approved_pdf_size FROM case_drafts WHERE id = ?'
+    )
+      .bind(id)
+      .first();
+    if (!stored?.approved_pdf_key) return fail('النسخة المعتمدة غير مسجّلة في التخزين', 404);
+    const obj = await env.FILES.get(stored.approved_pdf_key);
+    if (!obj) return fail('النسخة المعتمدة غير موجودة في التخزين', 404);
+    const bytes = new Uint8Array(
+      obj.arrayBuffer ? await obj.arrayBuffer() : await new Response(obj.body).arrayBuffer()
+    );
+    // البصمة تُحسب من البايتات المخزّنة نفسها؛ أي اختلاف عن المسجّل في قاعدة البيانات
+    // يعني تلاعبًا في التخزين فلا يُسلَّم المستند.
+    const sha256 = await sha256Hex(bytes);
+    if (sha256 !== draft.approved_sha256) {
+      return fail('بصمة النسخة المخزّنة لا تطابق البصمة المسجّلة — أبلغ مدير المكتب قبل الاستخدام', 409);
+    }
+    if (request.headers.get('if-none-match') === `"${sha256}"`) {
+      return new Response(null, { status: 304, headers: { ETag: `"${sha256}"` } });
+    }
+    await auditStatement(
+      env,
+      user,
+      'case_drafts',
+      id,
+      'تنزيل النسخة المعتمدة',
+      `نزّل النسخة المعتمدة من «${draft.title}» النسخة ${draft.version || 1} (${bytes.length} بايت) — SHA-256: ${sha256}`
+    ).run();
+    const asciiName = `WHB-approved-${String(id).slice(0, 8)}.html`;
+    const utf8Name = `WHB-${String(draft.title || 'document')
+      .replace(/[^\u0600-\u06FFa-zA-Z0-9]+/g, '-')
+      .slice(0, 60)}-v${draft.version || 1}.html`;
+    return new Response(bytes, {
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': String(bytes.length),
+        'Content-Disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(utf8Name)}`,
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ETag: `"${sha256}"`,
+        'X-WHB-SHA256': sha256,
+        'X-WHB-Draft-Version': String(draft.version || 1),
+      },
+    });
   }
 
   /* ---- تصدير Word (.docx) قابل للتحرير ---- */
@@ -697,6 +752,8 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     const draftId = uuid();
     const at = nowIso();
     const requestsApproval = ['clerk', 'trainee'].includes(user.role);
+    const nextBody = draftBodyValue(body.body);
+    if (nextBody.error) return fail(nextBody.error, 413);
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO case_drafts
@@ -709,7 +766,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
         clientId,
         kind,
         title,
-        text(body.body, 200000),
+        nextBody.value,
         JSON.stringify(cleanRefs(body.library_refs)),
         requestsApproval ? at : null,
         user.id,
@@ -746,7 +803,9 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     if (caseId && caseId !== current.case_id && !(await draftCase(env, caseId, user))) {
       return fail('القضية غير موجودة أو خارج نطاق صلاحيتك', 404);
     }
-    const draftBody = 'body' in body ? text(body.body, 200000) : current.body;
+    const nextBody = 'body' in body ? draftBodyValue(body.body) : { value: current.body };
+    if (nextBody.error) return fail(nextBody.error, 413);
+    const draftBody = nextBody.value;
     const libraryRefs = 'library_refs' in body ? JSON.stringify(cleanRefs(body.library_refs)) : current.library_refs;
     const at = nowIso();
     const requestsApproval = ['clerk', 'trainee'].includes(user.role);

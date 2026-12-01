@@ -27,7 +27,6 @@ type DraftForm = {
   approved_by_name?: string;
   approved_at?: string;
   approved_sha256?: string;
-  approved_pdf_size?: number;
   returned_reason?: string;
   returned_by_name?: string;
 };
@@ -197,7 +196,6 @@ export default function DraftsPage() {
       approved_by_name: item.approved_by_name || '',
       approved_at: item.approved_at || '',
       approved_sha256: item.approved_sha256 || '',
-      approved_pdf_size: Number(item.approved_pdf_size) || 0,
       returned_reason: item.returned_reason || '',
       returned_by_name: item.returned_by_name || '',
     });
@@ -357,7 +355,7 @@ export default function DraftsPage() {
       const res = await api.post(`/drafts/${id}/approve`);
       if (res.item && form.id === id) applyItem(res.item);
       await load();
-      setSaved('اعتُمد المستند وأُقفل متنه، وحُفظت نسخته الأصلية PDF ببصمة SHA-256، وسُجّل الاعتماد في سجل التدقيق.');
+      setSaved('اعتُمد المستند وأُقفل متنه، وحُفظت نسخته المعتمدة HTML مطبوعة على الأكليشة ببصمة SHA-256، وسُجّل الاعتماد في سجل التدقيق.');
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -759,9 +757,9 @@ export default function DraftsPage() {
                 type="button"
                 className="btn"
                 onClick={() => window.open(printUrl(`/drafts/${form.id}/print?auto=1`), '_blank', 'noopener')}
-                title="يفتح معاينة الطباعة ويحفظ PDF من نافذة الطباعة — حروف عربية متصلة"
+                title="يفتح معاينة الطباعة على الأكليشة — لحفظ ملف PDF اختر «Save as PDF» من نافذة الطباعة؛ لا يُنزَّل ملف تلقائيًا"
               >
-                تصدير PDF رسمي
+                طباعة / حفظ PDF من المتصفح
               </button>
               <a className="btn" href={printUrl(`/drafts/${form.id}/docx`)} title="ملف Word قابل للتحرير مع الترويسة والتذييل">
                 تصدير Word (.docx)
@@ -835,12 +833,36 @@ export default function DraftsPage() {
                       <button
                         className="btn ghost small"
                         onClick={() => window.open(printUrl(`/drafts/${row.id}/print`), '_blank', 'noopener')}
+                        title={row.locked ? 'طباعة متن النسخة المعتمدة (HTML) بترويسة المكتب' : 'معاينة الورقة ثم الطباعة'}
                       >
-                        {row.locked ? 'طباعة الأصل' : 'طباعة'}
+                        {row.locked ? 'طباعة المعتمد' : 'طباعة'}
                       </button>
-                      <a className="btn ghost small" href={printUrl(`/drafts/${row.id}/export`)} download>
-                        {row.locked ? 'PDF' : 'تصدير'}
+                      <a
+                        className="btn ghost small"
+                        href={printUrl(`/drafts/${row.id}/export`)}
+                        download
+                        title={
+                          row.locked
+                            ? 'نسخة HTML من المستند المعتمد على الأكليشة — يمكن طباعتها أو حفظها PDF من المتصفح'
+                            : 'نسخة HTML بترويسة المكتب — يمكن طباعتها أو حفظها PDF من المتصفح'
+                        }
+                      >
+                        {row.locked ? 'HTML المعتمد' : 'HTML'}
                       </a>
+                      {row.locked && (
+                        <a
+                          className="btn ghost small"
+                          href={printUrl(`/drafts/${row.id}/approved`)}
+                          download
+                          title={
+                            row.approved_sha256
+                              ? `تنزيل النسخة المعتمدة المخزّنة كما اعتُمدت (SHA-256: ${row.approved_sha256})`
+                              : 'تنزيل النسخة المعتمدة المخزّنة كما اعتُمدت'
+                          }
+                        >
+                          تنزيل المعتمد
+                        </a>
+                      )}
                       <button
                         className="btn ghost small danger"
                         onClick={() => remove(row)}

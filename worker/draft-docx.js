@@ -9,6 +9,8 @@ import { ZipArchive } from 'archiver';
 import { readOffice } from './letterhead.js';
 import { normalizeOffice, sanitizeDocumentHtml } from '../shared/letterhead-theme.js';
 
+const FONT = 'Amiri';
+
 const xml = (v) =>
   String(v ?? '')
     .replace(/&/g, '&amp;')
@@ -16,58 +18,70 @@ const xml = (v) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
-const FONT = 'Amiri';
+/** خصائص تشغيل Word: خط عربي + حجم + سمات النص (RTL دائمًا) */
+function rPr({ bold = false, italic = false, underline = false, highlight = false, color = '', size = 26 } = {}) {
+  return (
+    `<w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>` +
+    `${bold ? '<w:b/><w:bCs/>' : ''}${italic ? '<w:i/><w:iCs/>' : ''}` +
+    `${underline ? '<w:u w:val="single"/>' : ''}${highlight ? '<w:highlight w:val="yellow"/>' : ''}` +
+    `${color ? `<w:color w:val="${color}"/>` : ''}` +
+    `<w:sz w:val="${size}"/><w:szCs w:val="${size}"/><w:rtl/></w:rPr>`
+  );
+}
 
-function run(text, { bold = false, italic = false, underline = false, highlight = false, size = 26 } = {}) {
+/** نص → تشغيلات Word؛ كل سطر جديد يصبح فاصلًا داخليًا `<w:br/>` */
+function runs(text, opts = {}) {
   if (!text) return '';
-  const rpr = [
-    `<w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>`,
-    bold ? '<w:b/><w:bCs/>' : '',
-    italic ? '<w:i/><w:iCs/>' : '',
-    underline ? '<w:u w:val="single"/>' : '',
-    highlight ? '<w:highlight w:val="yellow"/>' : '',
-    `<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>`,
-    '<w:rtl/>',
-  ]
-    .filter(Boolean)
-    .join('');
   return String(text)
     .split('\n')
     .map(
-      (line, i) =>
-        `${i ? '<w:r><w:br/></w:r>' : ''}<w:r><w:rPr>${rpr}</w:rPr><w:t xml:space="preserve">${xml(line)}</w:t></w:r>`
+      (lineText, i) =>
+        `${i ? '<w:r><w:br/></w:r>' : ''}<w:r>${rPr(opts)}<w:t xml:space="preserve">${xml(lineText)}</w:t></w:r>`
     )
     .join('');
 }
 
-/** فقرة Word من HTML مبسّط (b/strong/i/em/u/mark/br) */
-function paraFromHtml(html, { align = 'both', bold = false, size = 26, style = '' } = {}) {
-  const tokens = String(html).split(/(<[^>]+>)/g).filter((t) => t !== '');
-  const runs = [];
-  let flags = { bold, italic: false, underline: false, highlight: false };
+/** فقرة Word: محتوى جاهز (تشغيلات) + خصائص الفقرة */
+function para(content, { align = 'both', style = 'WhbBody', spacing = true, border = null } = {}) {
+  const ppr = [
+    style ? `<w:pStyle w:val="${style}"/>` : '',
+    align ? `<w:jc w:val="${align}"/>` : '',
+    '<w:bidi/>',
+    spacing ? '<w:spacing w:after="140" w:line="360" w:lineRule="auto"/>' : '',
+    border === 'bottom' ? '<w:pBdr><w:bottom w:val="double" w:sz="6" w:space="2" w:color="C1A24E"/></w:pBdr>' : '',
+    border === 'top' ? '<w:pBdr><w:top w:val="single" w:sz="4" w:color="C1A24E"/></w:pBdr>' : '',
+  ]
+    .filter(Boolean)
+    .join('');
+  return `<w:p><w:pPr>${ppr}</w:pPr>${content}</w:p>`;
+}
+
+/** سطر بسيط (ترويسة/تذييل) */
+const line = (text, runOpts = {}, paraOpts = {}) =>
+  para(runs(text, { size: 16, ...runOpts }), { align: 'center', style: '', spacing: false, ...paraOpts });
+
+/** فقرة من HTML مبسّط (b/strong/i/em/u/mark/br) */
+function paraFromHtml(html, { align = 'both', bold = false, size = 26, style = 'WhbBody' } = {}) {
+  const tokens = String(html).split(/(<[^>]+>)/g).filter(Boolean);
+  const flags = { bold, italic: false, underline: false, highlight: false, size };
+  const out = [];
   for (const token of tokens) {
     if (token.startsWith('<')) {
-      const m = token.match(/^<\/?\s*([a-z0-9]+)/i);
-      const tag = (m?.[1] || '').toLowerCase();
-      const closing = /^<\//.test(token);
-      const on = !closing;
+      const tag = (token.match(/^<\/?\s*([a-z0-9]+)/i)?.[1] || '').toLowerCase();
+      const on = !/^<\//.test(token);
       if (tag === 'b' || tag === 'strong') flags.bold = on || bold;
       else if (tag === 'i' || tag === 'em') flags.italic = on;
       else if (tag === 'u') flags.underline = on;
       else if (tag === 'mark') flags.highlight = on;
-      else if (tag === 'br') runs.push('<w:r><w:br/></w:r>');
+      else if (tag === 'br') out.push('<w:r><w:br/></w:r>');
       continue;
     }
-    runs.push(run(token, { ...flags, size }));
+    out.push(runs(token, flags));
   }
-  const ppr = [
-    `<w:pStyle w:val="${style || 'WhbBody'}"/>`,
-    `<w:jc w:val="${align}"/>`,
-    '<w:bidi/>',
-    '<w:spacing w:after="140" w:line="360" w:lineRule="auto"/>',
-  ].join('');
-  return `<w:p><w:pPr>${ppr}</w:pPr>${runs.join('')}</w:p>`;
+  return para(out.join(''), { align, style });
 }
+
+const BLOCKS = /<(h[1-4]|p|li|blockquote)[^>]*>[\s\S]*?<\/\1>|<hr\s*\/?>/gi;
 
 /** يحوّل متن المستند (HTML من المحرر أو نصًا قديمًا) إلى فقرات Word */
 export function htmlToWordBody(html) {
@@ -82,29 +96,25 @@ export function htmlToWordBody(html) {
     body = sanitizeDocumentHtml(body);
   }
 
-  const out = [];
-  const blocks = body.match(/<(h[1-4]|p|li|blockquote)[^>]*>[\s\S]*?<\/\1>|<hr\s*\/?>/gi) || [];
+  const blocks = body.match(BLOCKS) || [];
   const source = blocks.length ? blocks : [`<p>${body}</p>`];
-  for (const block of source) {
-    if (/^<hr/i.test(block)) {
-      out.push(
-        '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:color="C1A24E"/></w:pBdr></w:pPr></w:p>'
-      );
-      continue;
-    }
-    const tag = block.match(/^<([a-z0-9]+)/i)?.[1]?.toLowerCase() || 'p';
-    const inner = block.replace(/^<[^>]+>/, '').replace(/<\/[^>]+>$/, '');
-    const isSectionHead = /class="[^"]*section-head/.test(block);
-    if (tag === 'h1') out.push(paraFromHtml(inner, { align: 'center', bold: true, size: 34, style: 'WhbTitle' }));
-    else if (tag === 'h2') out.push(paraFromHtml(inner, { bold: true, size: 30, style: 'WhbHeading1' }));
-    else if (tag === 'h3' || isSectionHead)
-      out.push(paraFromHtml(inner, { bold: true, size: 28, style: 'WhbSection' }));
-    else if (tag === 'li') out.push(paraFromHtml('• ' + inner, { align: 'both' }));
-    else if (tag === 'blockquote') out.push(paraFromHtml(inner, { bold: true, align: 'both' }));
-    else if (/text-align:\s*center/.test(block)) out.push(paraFromHtml(inner, { align: 'center' }));
-    else out.push(paraFromHtml(inner, { align: 'both' }));
-  }
-  return out.join('');
+  return source
+    .map((block) => {
+      if (/^<hr/i.test(block)) {
+        return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:color="C1A24E"/></w:pBdr></w:pPr></w:p>';
+      }
+      const tag = block.match(/^<([a-z0-9]+)/i)?.[1]?.toLowerCase() || 'p';
+      const inner = block.replace(/^<[^>]+>/, '').replace(/<\/[^>]+>$/, '');
+      const isSectionHead = /class="[^"]*section-head/.test(block);
+      if (tag === 'h1') return paraFromHtml(inner, { align: 'center', bold: true, size: 34, style: 'WhbTitle' });
+      if (tag === 'h2') return paraFromHtml(inner, { bold: true, size: 30, style: 'WhbHeading1' });
+      if (tag === 'h3' || isSectionHead) return paraFromHtml(inner, { bold: true, size: 28, style: 'WhbSection' });
+      if (tag === 'li') return paraFromHtml('• ' + inner);
+      if (tag === 'blockquote') return paraFromHtml(inner, { bold: true });
+      if (/text-align:\s*center/.test(block)) return paraFromHtml(inner, { align: 'center' });
+      return paraFromHtml(inner);
+    })
+    .join('');
 }
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -140,23 +150,24 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <w:style w:type="paragraph" w:styleId="WhbSection"><w:name w:val="Whb Section"/><w:pPr><w:bidi/><w:spacing w:before="160" w:after="100"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style>
 </w:styles>`;
 
+const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+const part = (tag, body) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<${tag} ${NS}>${body}</${tag}>`;
+
 function headerXml(office) {
   const o = normalizeOffice(office);
-  const line = (t, { bold = false, size = 20, color = '0D1F42', align = 'center', border = false } = {}) =>
-    `<w:p><w:pPr><w:jc w:val="${align}"/><w:bidi/>${border ? '<w:pBdr><w:bottom w:val="double" w:sz="6" w:space="2" w:color="C1A24E"/></w:pBdr>' : ''}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>${bold ? '<w:b/><w:bCs/>' : ''}<w:color w:val="${color}"/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/><w:rtl/></w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r></w:p>`;
-  const parts = [
-    line(o.name, { bold: true, size: 34 }),
-    o.specialties ? line(o.specialties, { size: 18, color: '7D6631' }) : '',
-    o.nameEn ? line(o.nameEn, { size: 20, color: '1C3F7D', border: true }) : line(' ', { border: true }),
-  ];
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${parts.join('')}</w:hdr>`;
+  const border = { border: 'bottom' };
+  return part(
+    'w:hdr',
+    [
+      line(o.name, { bold: true, size: 34 }),
+      o.specialties ? line(o.specialties, { size: 18, color: '7D6631' }) : '',
+      o.nameEn ? line(o.nameEn, { size: 20, color: '1C3F7D' }, border) : line(' ', {}, border),
+    ].join('')
+  );
 }
 
 function footerXml(office) {
   const o = normalizeOffice(office);
-  const line = (t, size = 16) =>
-    `<w:p><w:pPr><w:jc w:val="center"/><w:bidi/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/><w:color w:val="5B6577"/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/><w:rtl/></w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r></w:p>`;
   const l1 = [o.address, o.phone ? `هاتف: ${o.phone}` : '', o.whatsapp ? `واتساب: ${o.whatsapp}` : '']
     .filter(Boolean)
     .join(' | ');
@@ -166,15 +177,17 @@ function footerXml(office) {
   ]
     .filter(Boolean)
     .join(' | ');
-  const page =
-    `<w:p><w:pPr><w:jc w:val="center"/><w:bidi/><w:pBdr><w:top w:val="single" w:sz="4" w:color="C1A24E"/></w:pBdr></w:pPr>` +
-    `<w:r><w:rPr><w:sz w:val="16"/><w:szCs w:val="16"/><w:rtl/></w:rPr><w:t>الصفحة </w:t></w:r>` +
-    `<w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>` +
-    `<w:r><w:rPr><w:sz w:val="16"/><w:rtl/></w:rPr><w:t> من </w:t></w:r>` +
-    `<w:fldSimple w:instr=" NUMPAGES "><w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>` +
-    `</w:p>`;
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${[l1 ? line(l1) : '', l2 ? line(l2) : '', page].join('')}</w:ftr>`;
+  const grey = { size: 16, color: '5B6577' };
+  const field = (instr, value) =>
+    `<w:fldSimple w:instr=" ${instr} "><w:r>${rPr({ size: 16 })}<w:t>${value}</w:t></w:r></w:fldSimple>`;
+  const page = para(
+    `<w:r>${rPr({ size: 16 })}<w:t>الصفحة </w:t></w:r>` +
+      field('PAGE', '1') +
+      `<w:r>${rPr({ size: 16 })}<w:t> من </w:t></w:r>` +
+      field('NUMPAGES', '1'),
+    { align: 'center', style: '', spacing: false, border: 'top' }
+  );
+  return part('w:ftr', [l1 ? line(l1, grey) : '', l2 ? line(l2, grey) : '', page].join(''));
 }
 
 function zipFiles(files) {

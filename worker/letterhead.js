@@ -128,36 +128,6 @@ export function letterheadHeader(office) {
   return letterheadHeaderHtml(office, { font: office?.font });
 }
 
-/** رأس قديم — يُبقى للتوافق مع الصفحات التي تبني ترويستها بنفسها */
-export function legacyLetterheadHeader(office) {
-  let website = null;
-  try {
-    const parsed = new URL(String(office.website || ''));
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') website = parsed;
-  } catch {
-    website = null;
-  }
-  const contact = [
-    office.phone ? `هاتف: ${esc(office.phone)}` : '',
-    office.email ? `بريد: ${esc(office.email)}` : '',
-    office.address ? esc(office.address) : '',
-    website
-      ? `<a href="${esc(website.href)}" target="_blank" rel="noreferrer">${esc(website.host.replace(/^www\./, ''))}</a>`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('<br>');
-  return `<header class="lh">
-    ${office.logo ? `<img class="lh-logo" src="${office.logo}" alt="شعار المكتب">` : ''}
-    <div>
-      <h2 class="lh-name">${esc(office.name)}</h2>
-      ${office.department ? `<div class="lh-sub">${esc(office.department)}</div>` : ''}
-    </div>
-    ${contact ? `<div class="lh-contact">${contact}</div>` : ''}
-  </header>
-  <div class="gold-rule"></div>`;
-}
-
 /** تذييل المستند الموحّد: بيانات المكتب + ترقيم الصفحات */
 export function letterheadFooter(office, { pageLabel = false } = {}) {
   return letterheadFooterHtml(office, { pageLabel });

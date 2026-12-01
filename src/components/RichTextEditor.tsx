@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import {
   letterheadHeaderHtml,
   letterheadFooterHtml,
+  letterheadSheetCss,
   normalizeOffice,
   LETTERHEAD_FONTS,
 } from '../../shared/letterhead-theme.js';
@@ -238,11 +239,13 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
       </div>
 
       <div className="rte-scroll">
-        <section className={`rte-sheet rte-${o.template}`} dir="rtl">
+        <section className="rte-sheet" dir="rtl">
+          {/* أنماط الورقة من نفس مولّد الطباعة (مقيّدة داخل .rte-sheet) — لا نسخة مكررة في styles.css */}
+          <style>{letterheadSheetCss({ template: o.template, font: fontName, scope: '.rte-sheet' })}</style>
           <div dangerouslySetInnerHTML={{ __html: letterheadHeaderHtml(o, { font: fontName }) }} />
           <div
             ref={bodyRef}
-            className="rte-body"
+            className="rte-body doc-body"
             dir="rtl"
             contentEditable={!disabled}
             suppressContentEditableWarning

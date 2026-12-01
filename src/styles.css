@@ -1170,50 +1170,18 @@ tr.clickable:hover { background: #f7f3e7; }
   padding: 11mm 14mm 10mm; box-shadow: 0 10px 40px rgba(13,31,66,.16); display: flex; flex-direction: column;
   font-family: 'Amiri', 'Traditional Arabic', 'Sakkal Majalla', 'Cairo', 'Segoe UI', Tahoma, serif;
 }
-.rte-sheet::before {
-  content: ''; position: absolute; inset: 5mm; pointer-events: none;
-  border: 1.4pt double #c1a24e;
-}
-.rte-sheet.rte-classic::before { border-color: #1b1b1b; }
-.rte-sheet.rte-modern::before { border: 1pt solid #dbe4ef; }
-.rte-sheet .lh { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8mm; padding: 2mm 2mm 0; }
-.rte-sheet .lh-side { display: flex; flex-direction: column; gap: 1mm; }
-.rte-sheet .lh-right { text-align: right; }
-.rte-sheet .lh-left { text-align: left; }
-.rte-sheet .lh-ar { font-size: 16.5pt; font-weight: 700; line-height: 1.25; color: #0d1f42; }
-.rte-sheet .lh-spec { font-size: 8.6pt; color: #7d6631; font-weight: 600; }
-.rte-sheet .lh-en { font-size: 10pt; font-weight: 700; color: #1c3f7d; letter-spacing: .6px; text-transform: uppercase; }
-.rte-sheet .lh-lic { font-size: 7.8pt; color: #6b7383; line-height: 1.55; }
-.rte-sheet .lh-center { display: flex; align-items: center; gap: 3mm; }
-.rte-sheet .lh-logo { max-width: 20mm; max-height: 20mm; object-fit: contain; }
-.rte-sheet .lh-rule { margin: 3.4mm 0 3mm; }
-.rte-sheet .lh-rule::before { content: ''; display: block; height: 1.6pt; background: linear-gradient(90deg, #c1a24e, #1c3f7d 45%, #c1a24e); }
-.rte-sheet .lh-rule::after { content: ''; display: block; height: .5pt; background: #c1a24e; margin-top: .9mm; }
-.rte-sheet .lh-foot { position: static; margin-top: 6mm; padding-top: 2mm; }
-.rte-sheet .lh-foot-rule { height: 1.2pt; background: linear-gradient(90deg, #c1a24e, #1c3f7d); margin-bottom: 1.6mm; }
-.rte-sheet .lh-foot-lines { text-align: center; font-size: 7.8pt; color: #5b6577; line-height: 1.7; }
-.rte-sheet .lh-page { display: none; }
-.rte-body { flex: 1; min-height: 218mm; outline: none; font-size: 14pt; line-height: 1.9; text-align: justify; }
+/* أنماط الورقة (الإطار والترويسة والتذييل والمتن) تُولَّد من shared/letterhead-theme.js
+   داخل معاينة المحرر، فلا تُنسخ هنا؛ يبقى في styles.css هيكل المحرر وحده. */
+.rte-body { flex: 1; min-height: 218mm; outline: none; }
 .rte-body:empty::before { content: attr(data-placeholder); color: #9aa4b6; font-size: 12pt; }
 .rte-body:focus { outline: none; }
-.rte-body p { margin: 0 0 2.6mm; }
-.rte-body .basmala { text-align: center; font-weight: 700; font-size: 14pt; margin: 0 0 4mm; }
-.rte-body .court-line { text-align: center; font-weight: 700; text-decoration: underline; margin: 0 0 3mm; }
-.rte-body .subject-line { font-weight: 700; text-decoration: underline; margin: 0 0 2.5mm; }
-.rte-body .parties { font-weight: 700; margin: 0 0 1.6mm; }
-.rte-body .greeting { margin: 0 0 2.5mm; }
-.rte-body .section-head { background: #FDF3EB; font-weight: 700; text-decoration: underline; padding: 1.4mm 2.4mm; margin: 3.4mm 0 2mm; border-inline-start: 1mm solid #c1a24e; }
-.rte-body blockquote { margin: 0 0 2.6mm; padding: 1.6mm 4mm; border-inline-start: 1mm solid #c1a24e; background: #fcfaf4; font-weight: 600; }
-.rte-body table { width: 100%; border-collapse: collapse; margin: 0 0 3mm; }
-.rte-body td, .rte-body th { border: .6pt solid #9aa6b8; padding: 1.6mm 2mm; min-width: 12mm; }
-.rte-body .sign-off { margin-top: 8mm; }
 @media (max-width: 900px) {
   .rte-sheet { width: 100%; min-height: auto; padding: 8mm 6mm; }
-  .rte-sheet::before { inset: 3mm; }
   .rte-scroll { padding: 6px; max-height: none; }
-  .rte-sheet .lh { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 3mm; }
-  .rte-sheet .lh-center { justify-content: center; }
-  .rte-sheet .lh-left, .rte-sheet .lh-right { text-align: center; }
+  .rte-scroll .rte-sheet::before { inset: 3mm; }
+  .rte-scroll .rte-sheet .lh { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 3mm; }
+  .rte-scroll .rte-sheet .lh-center { justify-content: center; }
+  .rte-scroll .rte-sheet .lh-left, .rte-scroll .rte-sheet .lh-right { text-align: center; }
   .rte-body { min-height: 60vh; }
 }
 .letterhead-preview { margin: 12px 0; }

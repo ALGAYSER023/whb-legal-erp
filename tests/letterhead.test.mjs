@@ -4,12 +4,14 @@ import {
   letterheadHeaderHtml,
   letterheadFooterHtml,
   letterheadCss,
+  letterheadSheetCss,
   letterheadDocumentHtml,
   scalesOfJusticeSvg,
   sanitizeDocumentHtml,
   normalizeOffice,
 } from '../shared/letterhead-theme.js';
 import { htmlToWordBody, docxResponse } from '../worker/draft-docx.js';
+import { draftBodyValue, MAX_DRAFT_BODY } from '../worker/drafts-extra.js';
 
 const office = {
   name: 'مكتب النور للمحاماة',
@@ -77,6 +79,22 @@ test('الأكليشة: مستند الطباعة كامل مع ترحيل ال�
   assert.ok(!html.includes('onclick='));
 });
 
+test('الأكليشة: أنماط الورقة مشتركة بين المطبوع ومعاينة المحرر', () => {
+  const print = letterheadCss({ template: 'royal' });
+  // الإطار المزدوج على الورقة نفسها لا على قائمة محددات ملتصقة
+  assert.match(print, /\.doc-sheet::before, \.sheet::before/);
+  assert.ok(!print.includes('.doc-sheet, .sheet::before'));
+  assert.match(print, /--lh-gold:#c1a24e/);
+
+  const scoped = letterheadSheetCss({ template: 'classic', font: 'Amiri', scope: '.rte-sheet' });
+  assert.match(scoped, /\.rte-sheet \.lh-ar \{[^}]*color:var\(--lh-ink\)/);
+  assert.match(scoped, /\.rte-sheet \.doc-body p/);
+  assert.match(scoped, /\.rte-sheet::before/);
+  assert.match(scoped, /--lh-ink:#1b1b1b/);
+  assert.ok(!/^:root/m.test(scoped), 'الأنماط المقيّدة لا تلوّن الصفحة كاملة');
+  assert.match(scoped, /\.rte-sheet \.lh-foot \{[^}]*position:static/);
+});
+
 test('الأكليشة: تطبيع البيانات بلا قيم ثابتة لمكتب بعينه', () => {
   const o = normalizeOffice({ office_name: 'مكتب تجريبي', name_en: 'Test' });
   assert.equal(o.name, 'مكتب تجريبي');
@@ -99,4 +117,48 @@ test('Word: تحويل HTML إلى فقرات RTL وتوليد docx صالح', a
   assert.equal(response.headers.get('Content-Type').includes('wordprocessingml'), true);
   assert.equal(String.fromCharCode(bytes[0], bytes[1]), 'PK');
   assert.ok(bytes.length > 1000);
+});
+
+/* مذكرة طويلة: ٢٠٠٠ فقرة (~٣٠٠ ألف حرف من HTML) — لا تُقصّ في أي مسار */
+function longMemo(paragraphs = 2000) {
+  const body =
+    '<p style="text-align: justify">حيث إن المادة (١) من القانون المدني تنص على أن العقد شريعة المتعاقدين، ولا يجوز نقضه ولا تعديله إلا باتفاق الطرفين أو للأسباب التي يقررها القانون.</p>';
+  const rows = [];
+  for (let i = 1; i <= paragraphs; i++) rows.push(body.replace('المادة (١)', `المادة (${i})`));
+  rows.push('<p>خاتمة المذكرة: آخر فقرة في المستند الطويل.</p>');
+  return rows.join('\n');
+}
+
+const LONG_MEMO = longMemo();
+
+test('المتن الطويل: الحفظ يقبل HTML غنيًا بلا قصّ ويحتفظ بآخر فقرة', () => {
+  assert.ok(LONG_MEMO.length > 200000, `طول العينة ${LONG_MEMO.length}`);
+  const saved = draftBodyValue(LONG_MEMO);
+  assert.equal(saved.error, undefined);
+  assert.equal(saved.value.length, LONG_MEMO.length);
+  assert.ok(saved.value.endsWith('خاتمة المذكرة: آخر فقرة في المستند الطويل.</p>'));
+
+  // الحد الجديد يسع HTML غنيًا أضعاف الحد القديم (٢٠٠٠٠)
+  assert.ok(MAX_DRAFT_BODY >= 1000000);
+  const atLimit = draftBodyValue('ن'.repeat(MAX_DRAFT_BODY));
+  assert.equal(atLimit.value.length, MAX_DRAFT_BODY);
+
+  // التجاوز يُرفض برسالة صريحة ولا يُقصّ بصمت
+  const over = draftBodyValue('ن'.repeat(MAX_DRAFT_BODY + 1));
+  assert.equal(over.value, undefined);
+  assert.match(over.error, /الحد المسموح/);
+});
+
+test('المتن الطويل: التنقية والطباعة وWord تحتفظ بالمتن كاملًا', () => {
+  const clean = sanitizeDocumentHtml(LONG_MEMO);
+  assert.equal(clean.length, LONG_MEMO.length);
+
+  const printed = letterheadDocumentHtml({ office, title: 'مذكرة طويلة', bodyHtml: clean });
+  assert.ok(printed.includes('خاتمة المذكرة: آخر فقرة في المستند الطويل.'));
+  assert.ok(printed.includes('المادة (2000)'));
+
+  const word = htmlToWordBody(clean);
+  assert.ok(word.includes('المادة (1)'));
+  assert.ok(word.includes('خاتمة المذكرة: آخر فقرة في المستند الطويل.'));
+  assert.ok((word.match(/<w:p>/g) || []).length > 1900);
 });

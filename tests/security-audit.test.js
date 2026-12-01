@@ -14,6 +14,7 @@ import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { build } from 'esbuild';
 import worker, { ensureSchema } from '../worker/index.js';
@@ -263,6 +264,58 @@ test('IDOR: مسارات الإدارة محصورة بالمدير', async () =
   assert.equal(staff.status, 403);
   const created = await createStaff(env, state.tokenA, 'intruder');
   assert.equal(created.status, 403, 'محامٍ لا يستطيع إنشاء مستخدمين');
+});
+
+test('النسخة المعتمدة: تُنزَّل من التخزين ببصمتها ولا تُسلَّم إن حُرِّفت', async () => {
+  const { env } = state.main;
+
+  const created = await api(env, 'POST', '/api/drafts', {
+    token: state.adminToken,
+    body: {
+      title: 'مذكرة اختبار تنزيل المعتمد',
+      kind: 'مذكرة دفاع',
+      body: '<p>متن المذكرة المعتمدة — فقرة للاختبار.</p>',
+    },
+  });
+  assert.equal(created.status, 201, created.text);
+  const draftId = created.data.item.id;
+
+  // قبل الاعتماد لا توجد نسخة معتمدة
+  const premature = await api(env, 'GET', `/api/drafts/${draftId}/approved`, { token: state.adminToken });
+  assert.equal(premature.status, 409);
+
+  const approved = await api(env, 'POST', `/api/drafts/${draftId}/approve`, { token: state.adminToken });
+  assert.equal(approved.status, 200, approved.text);
+  const sha = approved.data.item.approved_sha256;
+  assert.match(sha, /^[a-f0-9]{64}$/);
+
+  const download = await api(env, 'GET', `/api/drafts/${draftId}/approved`, { token: state.adminToken });
+  assert.equal(download.status, 200, download.text);
+  assert.match(download.headers.get('content-type') || '', /^text\/html/);
+  assert.match(download.headers.get('content-disposition') || '', /^attachment;/);
+  assert.equal(download.headers.get('x-whb-sha256'), sha);
+  assert.equal(download.headers.get('etag'), `"${sha}"`);
+  // الجسم هو نفسه الملف المخزّن: بصمته تطابق البصمة المسجّلة والمسلَّمة
+  const bodySha = createHash('sha256').update(download.text, 'utf8').digest('hex');
+  assert.equal(bodySha, sha);
+  assert.match(download.text, /متن المذكرة المعتمدة/);
+
+  // إعادة الطلب ببصمة مطابقة لا تعيد تحميل الملف
+  const cached = await api(env, 'GET', `/api/drafts/${draftId}/approved`, {
+    token: state.adminToken,
+    headers: { 'If-None-Match': `"${sha}"` },
+  });
+  assert.equal(cached.status, 304);
+
+  // تلاعب في التخزين: البصمة لا تطابق السجل فلا يُسلَّم الملف
+  const stored = await env.DB.prepare('SELECT approved_pdf_key FROM case_drafts WHERE id = ?')
+    .bind(draftId)
+    .first();
+  assert.ok(stored?.approved_pdf_key);
+  env.FILES.map.set(stored.approved_pdf_key, new TextEncoder().encode('<p>متن مبدَّل</p>'));
+  const tampered = await api(env, 'GET', `/api/drafts/${draftId}/approved`, { token: state.adminToken });
+  assert.equal(tampered.status, 409);
+  assert.match(tampered.data.error, /بصمة/);
 });
 
 /* ================================================================== */
