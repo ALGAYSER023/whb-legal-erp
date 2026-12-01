@@ -1087,6 +1087,13 @@ async function readOfficeSettings(env) {
   }
   return {
     office_name: letter.officeName || BRAND.full,
+    name_en: letter.officeNameEn || '',
+    specialties: letter.specialties || letter.department || '',
+    manager_name: letter.managerName || '',
+    license_no: letter.licenseNo || '',
+    template: ['royal', 'classic', 'modern'].includes(letter.template) ? letter.template : 'royal',
+    mark: letter.mark === 'logo' || letter.mark === 'scales' ? letter.mark : 'both',
+    font: letter.font || '',
     department: letter.department || '',
     address: letter.address || '',
     phone: letter.phone || '',
@@ -2154,7 +2161,28 @@ async function handleApi(request, env, url) {
     } catch {
       letter = {};
     }
-    const map = { office_name: 'officeName', department: 'department', address: 'address', phone: 'phone', email: 'email', letterhead: 'footer', logo_key: 'logoKey' };
+    const map = {
+      office_name: 'officeName',
+      name_en: 'officeNameEn',
+      specialties: 'specialties',
+      manager_name: 'managerName',
+      license_no: 'licenseNo',
+      template: 'template',
+      mark: 'mark',
+      font: 'font',
+      department: 'department',
+      address: 'address',
+      phone: 'phone',
+      email: 'email',
+      letterhead: 'footer',
+      logo_key: 'logoKey',
+    };
+    if ('template' in body && !['royal', 'classic', 'modern'].includes(String(body.template))) {
+      return err('قالب الأكليشة غير معروف', 400);
+    }
+    if ('mark' in body && !['both', 'logo', 'scales'].includes(String(body.mark))) {
+      return err('خيار الشعار غير صالح', 400);
+    }
     for (const [key, target] of Object.entries(map)) {
       if (key in body) letter[target] = body[key] === '' ? '' : String(body[key]);
     }

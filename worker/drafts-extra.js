@@ -5,8 +5,8 @@
  * بيانات القضية تلقائيًا، ثم متن المحرَّر، وتوقيع المكتب، وتذييل الترويسة.
  * التخزين في case_drafts (مسودة → معتمدة مقفلة → نسخة جديدة) والطباعة عبر /api/drafts/:id/print.
  */
-import { esc, readOffice, sheetStyles, letterheadHeader, letterheadFooter, htmlResponse } from './letterhead.js';
-import { buildDraftPdf } from './pdf-draft.js';
+import { esc, readOffice, htmlResponse, letterheadDocumentHtml, sanitizeDocumentHtml } from './letterhead.js';
+import { docxResponse } from './draft-docx.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -216,10 +216,11 @@ async function approvedPdfResponse(env, draft, { attachment = false } = {}) {
   const object = await env.FILES.get(draft.approved_pdf_key);
   if (!object) return fail('ملف النسخة المعتمدة غير موجود في التخزين', 500);
   const headers = new Headers();
-  headers.set('Content-Type', 'application/pdf');
+  const isHtml = /\.html?$/i.test(String(draft.approved_pdf_key || ''));
+  headers.set('Content-Type', isHtml ? 'text/html; charset=utf-8' : 'application/pdf');
   headers.set(
     'Content-Disposition',
-    `${attachment ? 'attachment' : 'inline'}; filename="draft-${String(draft.id).slice(0, 8)}-v${draft.version || 1}.pdf"`
+    `${attachment ? 'attachment' : 'inline'}; filename="draft-${String(draft.id).slice(0, 8)}-v${draft.version || 1}.${isHtml ? 'html' : 'pdf'}"`
   );
   headers.set('Cache-Control', 'no-store');
   headers.set('X-Content-Type-Options', 'nosniff');
@@ -236,23 +237,19 @@ async function logAudit(env, user, tableName, recordId, action, summary) {
   }
 }
 
-function bodyHtml(body) {
-  const blocks = String(body || '')
+function bodyToHtml(body) {
+  const raw = String(body || '').trim();
+  if (!raw) return '<p>—</p>';
+  if (/<(p|div|h[1-4]|ul|ol|li|table|blockquote|br|strong|b|em|i|u|mark)\b/i.test(raw)) {
+    return sanitizeDocumentHtml(raw);
+  }
+  return raw
     .split(/\n{2,}/)
-    .map((block) => block.trim())
-    .filter(Boolean);
-  if (!blocks.length) return '<p class="lead">—</p>';
-  return blocks
-    .map((block) =>
-      `<p>${block
-        .split('\n')
-        .map((line) => esc(line))
-        .join('<br>')}</p>`
-    )
+    .map((block) => `<p>${esc(block).replace(/\n/g, '<br>')}</p>`)
     .join('');
 }
 
-function printHtml(draft, office) {
+function printHtml(draft, office, { autoPrint = false } = {}) {
   const ref = `DRF-${String(draft.id).slice(0, 6).toUpperCase()}`;
   const today = new Date().toISOString().slice(0, 10);
   const rows = [
@@ -263,21 +260,7 @@ function printHtml(draft, office) {
     draft.opponent_name ? `<div><b>الخصم</b><span>${esc(draft.opponent_name)}</span></div>` : '',
   ].filter(Boolean);
 
-  return `<!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(draft.title)} — ${esc(office.name)}</title>
-<style>${sheetStyles({ page: 'A4 portrait' })}
-  .refs { margin-top: 22px; font-size: 12px; color: #35435f; }
-  .refs h3 { font-size: 13px; color: var(--navy); margin: 0 0 6px; border-bottom: 1px solid #e3e8f2; padding-bottom: 4px; }
-  .refs ol { margin: 0; padding-inline-start: 18px; }
-  .refs li { margin-bottom: 6px; line-height: 1.8; }
-  .ref-quote { color: var(--muted); font-size: 11.5px; }
-</style></head>
-<body>
-  <div class="sheet">
-    ${letterheadHeader(office)}
-    <div class="doc-meta">
+  const meta = `<div class="doc-meta">
       <span>المرجع: ${esc(ref)} · النسخة ${esc(draft.version || 1)}</span>
       <span>التاريخ: ${esc(today)}</span>
     </div>
@@ -288,35 +271,39 @@ function printHtml(draft, office) {
       : '<div class="doc-kind">مسودة غير معتمدة</div>'}
     <div class="doc-kind">${esc(draft.kind)}</div>
     <h1 class="doc-title">${esc(draft.title)}</h1>
-    ${rows.length ? `<section class="case-box">${rows.join('')}</section>` : ''}
-    <section class="body">${bodyHtml(draft.body)}</section>
-    ${(draft.library_refs || []).length
-      ? `<section class="refs">
-          <h3>المراجع القانونية المستخدمة</h3>
-          <ol>${draft.library_refs
-            .map(
-              (ref) =>
-                `<li><b>${esc(ref.reference)}</b>${ref.law ? ` — ${esc(ref.law)}` : ''}${
-                  ref.quote ? `<div class="ref-quote">«${esc(ref.quote)}»</div>` : ''
-                }</li>`
-            )
-            .join('')}</ol>
-        </section>`
-      : ''}
-    <p class="respect">وتفضلوا بقبول فائق الاحترام.</p>
-    <div class="sign">
-      <div class="sign-box">
-        <div>${esc(office.name)}</div>
-        <div class="sign-line">المحامي المختص</div>
-      </div>
-    </div>
-    ${letterheadFooter(office)}
-  </div>
-  <div class="actions">
-    <button onclick="window.print()">طباعة / حفظ PDF</button>
-    <div class="hint">اختر «حفظ كـ PDF» في نافذة الطباعة لحفظ نسخة إلكترونية.</div>
-  </div>
-</body></html>`;
+    ${rows.length ? `<section class="case-box">${rows.join('')}</section>` : ''}`;
+
+  const refs = (draft.library_refs || []).length
+    ? `<section class="refs">
+        <h3>المراجع القانونية المستخدمة</h3>
+        <ol>${draft.library_refs
+          .map(
+            (item) =>
+              `<li><b>${esc(item.reference)}</b>${item.law ? ` — ${esc(item.law)}` : ''}${
+                item.quote ? `<div class="ref-quote">«${esc(item.quote)}»</div>` : ''
+              }</li>`
+          )
+          .join('')}</ol>
+      </section>`
+    : '';
+
+  const inner =
+    meta +
+    bodyToHtml(draft.body) +
+    refs +
+    `<p class="respect">وتفضلوا بقبول فائق الاحترام.</p>
+     <div class="sign"><div class="sign-box">
+       <div>${esc(office.name || '')}</div>
+       <div class="sign-line">${esc(draft.attorney_name || office.manager || 'المحامي المختص')}</div>
+     </div></div>`;
+
+  return letterheadDocumentHtml({
+    office,
+    title: draft.title,
+    bodyHtml: inner,
+    autoPrint,
+    font: draft.font || office.font,
+  });
 }
 
 export async function handleDraftRoutes({ request, env, url, method, seg, user, perms, sameOrigin }) {
@@ -475,21 +462,21 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     if (!env.FILES) return fail('تخزين الملفات غير مهيأ — تعذّر حفظ النسخة المعتمدة', 503);
     const at = nowIso();
     const office = await readOffice(env);
-    // PDF يُبنى من المتن الحالي مع بيانات الاعتماد نفسها (من اعتمد ومتى) قبل القفل،
-    // ثم يُخزَّن بمفتاح فريد لكل محاولة، فلا يتصادم اعتمادان متزامنان.
+    // نسخة معتمدة HTML مطبوعة على الأكليشة نفسها (لا PDF نصي خام)، تُخزَّن
+    // بمفتاح فريد لكل محاولة فلا يتصادم اعتمادان متزامنان.
     const snapshot = {
       ...hydrateDraft(current),
       locked: 1,
       approved_by_name: user.name || user.username,
       approved_at: at,
     };
-    const pdfBytes = await buildDraftPdf({ draft: snapshot, office });
+    const pdfBytes = new TextEncoder().encode(printHtml(snapshot, office));
     const sha256 = await sha256Hex(pdfBytes);
-    const pdfKey = `drafts/approved/${id}-v${current.version || 1}-${uuid()}.pdf`;
+    const pdfKey = `drafts/approved/${id}-v${current.version || 1}-${uuid()}.html`;
     let stored = false;
     try {
       await env.FILES.put(pdfKey, pdfBytes, {
-        httpMetadata: { contentType: 'application/pdf' },
+        httpMetadata: { contentType: 'text/html; charset=utf-8' },
         customMetadata: {
           draft_id: id,
           version: String(current.version || 1),
@@ -638,9 +625,9 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
         draft.locked ? ` — معتمد (الملف الأصلي ${draft.approved_sha256 ? draft.approved_sha256.slice(0, 16) : 'غير مسجّل'})` : ' — مسودة'
       }`
     ).run();
-    // المعتمد تُطبع نسخته الأصلية من الملف المحفوظ، لا من المتن الحالي.
-    if (draft.locked && draft.approved_pdf_key) return approvedPdfResponse(env, draft);
-    return htmlResponse(printHtml(hydrateDraft(draft), await readOffice(env)));
+    // الطباعة دائمًا من HTML الذي يشكّله المتصفح/Electron — اتصال عربي سليم 100%.
+    const auto = url.searchParams.get('auto') === '1';
+    return htmlResponse(printHtml(hydrateDraft(draft), await readOffice(env), { autoPrint: auto }));
   }
 
   /* ---- تصدير: المعتمد PDF الأصلي، والمسودة HTML بترويسة المكتب (تدقيق إلزامي) ---- */
@@ -657,10 +644,20 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
         draft.locked ? ` — معتمد (الملف الأصلي ${draft.approved_sha256 ? draft.approved_sha256.slice(0, 16) : 'غير مسجّل'})` : ' — مسودة'
       }`
     ).run();
-    if (draft.locked && draft.approved_pdf_key) return approvedPdfResponse(env, draft, { attachment: true });
-    const response = htmlResponse(printHtml(hydrateDraft(draft), await readOffice(env)));
-    response.headers.set('Content-Disposition', `attachment; filename="draft-${String(id).slice(0, 8)}.html"`);
-    return response;
+    return htmlResponse(
+      printHtml(hydrateDraft(draft), await readOffice(env), { autoPrint: url.searchParams.get('auto') === '1' })
+    );
+  }
+
+  /* ---- تصدير Word (.docx) قابل للتحرير ---- */
+  if (id && seg[3] === 'docx' && method === 'GET') {
+    const draft = await getDraft(env, id);
+    if (!draft) return fail('المستند غير موجود', 404);
+    await auditStatement(env, user, 'case_drafts', id, 'تصدير Word', `صدّر «${draft.title}» كملف Word`).run();
+    const item = hydrateDraft(draft);
+    return docxResponse(item, await readOffice(env), {
+      filename: `WHB-${String(item.title || 'draft').replace(/[^\u0600-\u06FFa-zA-Z0-9]+/g, '-').slice(0, 60)}.docx`,
+    });
   }
 
   /* ---- قراءة مستند واحد ---- */

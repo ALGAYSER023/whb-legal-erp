@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { api, fileUrl } from '../lib/api';
+import { LETTERHEAD_TEMPLATES, LETTERHEAD_FONTS, letterheadDocumentHtml } from '../../shared/letterhead-theme.js';
 import { useAuth } from '../lib/auth';
 import ModulePanel from '../components/ModulePanel';
 import CloudBackups from '../components/CloudBackups';
@@ -455,6 +456,34 @@ export default function Settings() {
     }
   };
 
+  const lhOffice = {
+    name: settings.office_name,
+    nameEn: settings.name_en,
+    specialties: settings.specialties,
+    manager: settings.manager_name,
+    license: settings.license_no,
+    address: settings.address,
+    phone: settings.phone,
+    whatsapp: settings.whatsapp,
+    email: settings.email,
+    website: settings.website,
+    template: settings.template,
+    mark: settings.mark,
+    logo: settings.logo_key ? fileUrl(settings.logo_key) : '',
+  };
+  const letterheadPreview = letterheadDocumentHtml({
+    office: lhOffice,
+    title: 'معاينة الأكليشة',
+    font: settings.font,
+    hideActions: true,
+    bodyHtml: `<p class="basmala">بسم الله الرحمن الرحيم</p>
+      <p class="court-line">(( لدى محكمة ............... المحترمة ))</p>
+      <p class="subject-line">الموضوع / ...............</p>
+      <p>هكذا يخرج متن العريضة على ورق المكتب: حروف عربية متصلة، وضبط كامل للفقرات، وإطار مزدوج، وترويسة وتذييل وترقيم صفحات تلقائي.</p>
+      <p class="section-head">أولاً / الوقائع :-</p>
+      <p>معاينة حية تتغيّر فور تعديل أي بيان من بيانات المكتب أعلى الصفحة.</p>`,
+  });
+
   const field = (key: string, label: string, type = 'text') => (
     <label>
       {label}
@@ -554,6 +583,74 @@ export default function Settings() {
             <button className="btn primary">حفظ التغييرات</button>
           </footer>
         </form>
+      )}
+
+      {tab === 'office' && (
+        <div className="card">
+          <h3>إعدادات الأكليشة والهوية البصرية للمطبوعات</h3>
+          <p className="muted small">
+            تُولَّد الأكليشة تلقائيًا من هذه البيانات وتُطبَّق على العرائض والمذكرات والدعاوى والعقود والمحاضر
+            والأحكام والتقارير — بلا أي بيانات ثابتة لمكتب بعينه.
+          </p>
+          <form onSubmit={saveSettings}>
+            <div className="form-grid">
+              {field('name_en', 'اسم المكتب بالإنجليزية')}
+              {field('specialties', 'التخصصات (تحت الاسم العربي)')}
+              {field('manager_name', 'اسم المحامي / المدير')}
+              {field('license_no', 'رقم القيد / الترخيص')}
+              <label>
+                قالب الأكليشة
+                <select
+                  value={settings.template || 'royal'}
+                  onChange={(e) => setSettings({ ...settings, template: e.target.value })}
+                >
+                  {LETTERHEAD_TEMPLATES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} — {t.hint}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                الشعار في المنتصف
+                <select
+                  value={settings.mark || 'both'}
+                  onChange={(e) => setSettings({ ...settings, mark: e.target.value })}
+                >
+                  <option value="both">ميزان العدالة + شعار المكتب</option>
+                  <option value="scales">ميزان العدالة الذهبي فقط</option>
+                  <option value="logo">شعار المكتب فقط</option>
+                </select>
+              </label>
+              <label>
+                خط المستند الافتراضي
+                <select value={settings.font || ''} onChange={(e) => setSettings({ ...settings, font: e.target.value })}>
+                  <option value="">افتراضي القالب</option>
+                  {LETTERHEAD_FONTS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                رقم الواتساب (يظهر في التذييل)
+                <input
+                  value={settings.whatsapp ?? ''}
+                  onChange={(e) => setSettings({ ...settings, whatsapp: e.target.value })}
+                />
+              </label>
+            </div>
+            <div className="letterhead-preview">
+              <div className="muted small">معاينة حية كما ستُطبع (A4):</div>
+              <iframe title="معاينة الأكليشة" className="letterhead-preview-frame" srcDoc={letterheadPreview} />
+            </div>
+            {saved && <div className="ok">{saved}</div>}
+            <footer className="modal-foot">
+              <button className="btn primary">حفظ الأكليشة</button>
+            </footer>
+          </form>
+        </div>
       )}
 
       {tab === 'staff' && (

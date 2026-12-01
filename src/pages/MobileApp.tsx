@@ -131,6 +131,9 @@ export default function MobileApp() {
             <h3>المكتبة القانونية الذكية</h3>
             <p className="muted small">تشريعات وقواعد قضائية ونماذج مفهرسة، وبحث عربي فوري يعمل بلا إنترنت.</p>
           </div>
+          <button className="btn ghost small" onClick={() => navigate('/mobile/drafts')}>
+            ✍ العرائض والمذكرات
+          </button>
           <button className="btn primary small" onClick={() => navigate('/mobile/library')}>
             فتح المكتبة
           </button>

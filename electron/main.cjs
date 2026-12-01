@@ -20,6 +20,7 @@ const {
   nativeImage,
   session,
   utilityProcess,
+  ipcMain,
 } = require('electron');
 const { startLocalServer } = require('./server-runtime.cjs');
 
@@ -284,6 +285,7 @@ function createWindow() {
     backgroundColor: '#0f2a24',
     autoHideMenuBar: false,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -446,6 +448,44 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('activate', showWindow);
+
+  /* تصدير PDF من HTML عبر Chromium نفسه: حروف عربية متصلة، أكليشة كاملة */
+  ipcMain.handle('whb:export-pdf', async (_event, payload = {}) => {
+    const target = String(payload.url || '');
+    if (!/^https?:\/\//i.test(target)) return { ok: false, error: 'رابط غير صالح' };
+    const job = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    try {
+      await job.loadURL(target);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const pdf = await job.webContents.printToPDF({
+        printBackground: true,
+        pageSize: 'A4',
+        margins: { marginType: 'none' },
+      });
+      const suggested = String(payload.filename || 'WHB-Document.pdf');
+      const result = await dialog.showSaveDialog(mainWindow || undefined, {
+        title: 'تصدير PDF',
+        defaultPath: path.join(app.getPath('documents'), suggested),
+        filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      });
+      if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+      fs.writeFileSync(result.filePath, pdf);
+      shell.showItemInFolder(result.filePath);
+      return { ok: true, path: result.filePath };
+    } catch (error) {
+      return { ok: false, error: String(error && error.message ? error.message : error) };
+    } finally {
+      if (!job.isDestroyed()) job.destroy();
+    }
+  });
 
   app.whenReady().then(async () => {
     fs.mkdirSync(DATA_DIR, { recursive: true });

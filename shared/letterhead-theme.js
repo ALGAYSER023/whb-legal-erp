@@ -1,0 +1,348 @@
+/**
+ * مولّد الأكليشة (ترويسة + تذييل + إطار) — مصدر واحد للخادم والواجهة والطباعة.
+ *
+ * كل القيم تُشتق من بيانات المكتب المحفوظة في الإعدادات، ولا يوجد أي اسم أو
+ * رقم مكتب ثابت في الكود. يُستخدم في معاينة المحرر الحية وفي صفحات الطباعة
+ * وفي تصدير Word، فما يراه المحامي على الشاشة هو ما يُطبع حرفيًا.
+ */
+
+export const LETTERHEAD_TEMPLATES = [
+  { id: 'royal', name: 'ملكي ذهبي وكحلي', hint: 'كحلي فاخر بزخرفة ذهبية — الافتراضي' },
+  { id: 'classic', name: 'كلاسيكي رسمي', hint: 'خطوط سوداء هادئة وإطار رسمي' },
+  { id: 'modern', name: 'حديث بسيط', hint: 'مساحات بيضاء وشريط رفيع' },
+];
+
+export const LETTERHEAD_FONTS = [
+  { id: 'Traditional Arabic', name: 'Traditional Arabic' },
+  { id: 'Amiri', name: 'Amiri' },
+  { id: 'Cairo', name: 'Cairo' },
+  { id: 'Sakkal Majalla', name: 'Sakkal Majalla' },
+  { id: 'Arial', name: 'Arial' },
+];
+
+export const TEMPLATE_IDS = LETTERHEAD_TEMPLATES.map((t) => t.id);
+
+const PALETTES = {
+  royal: { ink: '#0d1f42', ink2: '#1c3f7d', gold: '#c1a24e', soft: '#fbf7ec', rule: '#c1a24e' },
+  classic: { ink: '#1b1b1b', ink2: '#3c3c3c', gold: '#8a6d2f', soft: '#f7f6f2', rule: '#1b1b1b' },
+  modern: { ink: '#16324f', ink2: '#3d5a80', gold: '#b98a3c', soft: '#f4f7fb', rule: '#dbe4ef' },
+};
+
+export function paletteOf(template) {
+  return PALETTES[TEMPLATE_IDS.includes(template) ? template : 'royal'];
+}
+
+/** ميزان العدالة الذهبي — SVG خطي أنيق بلا صور خارجية */
+export function scalesOfJusticeSvg({ ink = '#0d1f42', gold = '#c1a24e', size = 66 } = {}) {
+  return `<svg class="lh-scales" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="ميزان العدالة" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="lhGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f3e2b3"/><stop offset=".45" stop-color="${gold}"/><stop offset="1" stop-color="#9b7b31"/>
+    </linearGradient>
+  </defs>
+  <circle cx="60" cy="60" r="54" fill="none" stroke="url(#lhGold)" stroke-width="1.4" opacity=".55"/>
+  <circle cx="60" cy="60" r="49" fill="none" stroke="${ink}" stroke-width=".6" opacity=".25"/>
+  <g stroke="url(#lhGold)" stroke-width="3" stroke-linecap="round" fill="none">
+    <path d="M60 30v52"/>
+    <path d="M36 38h48"/>
+    <path d="M60 82h16M60 82h-16"/>
+  </g>
+  <g stroke="url(#lhGold)" stroke-width="1.6" fill="none">
+    <path d="M36 38l-8 20M36 38l8 20M28 58h16"/>
+    <path d="M84 38l-8 20M84 38l8 20M76 58h16"/>
+  </g>
+  <g fill="url(#lhGold)">
+    <circle cx="60" cy="28" r="3.2"/>
+    <path d="M28 58q8 9 16 0z"/>
+    <path d="M76 58q8 9 16 0z"/>
+    <rect x="46" y="84" width="28" height="4.6" rx="2.3"/>
+    <rect x="50" y="90" width="20" height="3.4" rx="1.7"/>
+  </g>
+</svg>`;
+}
+
+const esc = (v) =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+/** يوحّد بيانات المكتب القادمة من الإعدادات (أو من الواجهة) */
+export function normalizeOffice(office = {}) {
+  const template = TEMPLATE_IDS.includes(office.template) ? office.template : 'royal';
+  return {
+    name: String(office.name || office.office_name || '').trim(),
+    nameEn: String(office.nameEn || office.name_en || '').trim(),
+    specialties: String(office.specialties || office.department || '').trim(),
+    manager: String(office.manager || office.manager_name || '').trim(),
+    license: String(office.license || office.license_no || '').trim(),
+    address: String(office.address || '').trim(),
+    phone: String(office.phone || '').trim(),
+    whatsapp: String(office.whatsapp || '').trim(),
+    email: String(office.email || '').trim(),
+    website: String(office.website || '').trim(),
+    footer: String(office.footer || office.letterhead || '').trim(),
+    logoSrc: String(office.logo || office.logoSrc || '').trim(),
+    mark: office.mark === 'logo' || office.mark === 'scales' ? office.mark : 'both',
+    template,
+  };
+}
+
+export function templateFont(template, font) {
+  const chosen = String(font || '').trim();
+  const stacks = {
+    royal: `"${chosen || 'Amiri'}", "Traditional Arabic", "Sakkal Majalla", "Cairo", "Segoe UI", Tahoma, serif`,
+    classic: `"${chosen || 'Traditional Arabic'}", "Amiri", "Times New Roman", "Sakkal Majalla", serif`,
+    modern: `"${chosen || 'Cairo'}", "Segoe UI", Tahoma, "Amiri", sans-serif`,
+  };
+  return stacks[template] || stacks.royal;
+}
+
+/** رأس الترويسة: يمين عربي · وسط ميزان/شعار · يسار إنجليزي + ترخيص */
+export function letterheadHeaderHtml(officeInput, { font } = {}) {
+  const o = normalizeOffice(officeInput);
+  const p = paletteOf(o.template);
+  const showLogo = o.logoSrc && o.mark !== 'scales';
+  const showScales = o.mark !== 'logo';
+  const ltr = (v) => `<span dir="ltr" style="unicode-bidi:isolate">${esc(v)}</span>`;
+  const lic = [
+    o.license ? `ترخيص: ${ltr(o.license)}` : '',
+    o.manager ? `المسؤول: ${esc(o.manager)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return `<header class="lh lh-${o.template}" style="font-family:${templateFont(o.template, font)}">
+    <div class="lh-side lh-right">
+      <div class="lh-ar">${esc(o.name)}</div>
+      ${o.specialties ? `<div class="lh-spec">${esc(o.specialties)}</div>` : ''}
+    </div>
+    <div class="lh-center">
+      ${showLogo ? `<img class="lh-logo" src="${esc(o.logoSrc)}" alt="شعار المكتب">` : ''}
+      ${showScales ? scalesOfJusticeSvg({ ink: p.ink, gold: p.gold }) : ''}
+    </div>
+    <div class="lh-side lh-left">
+      ${o.nameEn ? `<div class="lh-en">${esc(o.nameEn)}</div>` : ''}
+      ${lic ? `<div class="lh-lic">${lic}</div>` : ''}
+    </div>
+  </header>
+  <div class="lh-rule"><span></span></div>`;
+}
+
+const digits = (v) => String(v ?? '').replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+
+/** تذييل ثابت: بيانات المكتب سطرين + ترقيم الصفحات */
+export function letterheadFooterHtml(officeInput, { pageLabel = true } = {}) {
+  const o = normalizeOffice(officeInput);
+  /* الأرقام والبريد والروابط بعزل ثنائي الاتجاه حتى لا تنقلب في السياق العربي */
+  const ltr = (v) => `<span dir="ltr" style="unicode-bidi:isolate">${esc(v)}</span>`;
+  const line1 = [
+    o.address,
+    o.phone ? `هاتف: ${ltr(o.phone)}` : '',
+    o.whatsapp ? `واتساب: ${ltr(o.whatsapp)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  const line2 = [
+    o.email ? `البريد الإلكتروني: ${ltr(o.email)}` : '',
+    o.website ? `الموقع الإلكتروني: ${ltr(o.website.replace(/^https?:\/\//, ''))}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  return `<footer class="lh-foot">
+    <div class="lh-foot-rule"></div>
+    <div class="lh-foot-lines">
+      ${line1 ? `<div>${line1}</div>` : ''}
+      ${line2 ? `<div>${line2}</div>` : ''}
+      ${!line1 && !line2 && o.footer ? `<div>${esc(o.footer)}</div>` : ''}
+    </div>
+    ${
+      pageLabel
+        ? `<div class="lh-page">الصفحة <span class="pn">${digits(1)}</span> من <span class="pt">${digits(1)}</span></div>`
+        : ''
+    }
+  </footer>`;
+}
+
+/** أنماط الورقة الكاملة (A4 + إطار مزدوج + ترويسة/تذييل) */
+export function letterheadCss({ template = 'royal', font = '', page = 'A4 portrait' } = {}) {
+  const id = TEMPLATE_IDS.includes(template) ? template : 'royal';
+  const p = PALETTES[id];
+  return `
+  :root { --lh-ink:${p.ink}; --lh-ink2:${p.ink2}; --lh-gold:${p.gold}; --lh-soft:${p.soft}; --lh-rule:${p.rule}; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; }
+  body { background:#e9edf4; color:var(--lh-ink); font-family:${templateFont(id, font)}; }
+  .doc-sheet, .sheet {
+    position: relative; background:#fff; width:210mm; min-height:297mm; margin:16px auto;
+    padding:11mm 14mm 10mm; box-shadow:0 10px 40px rgba(13,31,66,.18);
+    display:flex; flex-direction:column;
+  }
+  .sheet { padding-bottom:24mm; }
+  .doc-sheet::before, .sheet::before {
+    content:''; position:absolute; inset:5mm; pointer-events:none;
+    border:1.4pt double var(--lh-gold);
+    ${id === 'classic' ? 'border-color:#1b1b1b;' : ''}
+    ${id === 'modern' ? 'border:1pt solid var(--lh-rule);' : ''}
+  }
+  .doc-sheet::after, .sheet::after {
+    content:''; position:absolute; inset:7mm; pointer-events:none;
+    ${id === 'royal' ? 'border:.4pt solid rgba(193,162,78,.35);' : 'border:0;'}
+  }
+  .lh { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8mm; padding:2mm 2mm 0; }
+  .lh-side { display:flex; flex-direction:column; gap:1mm; }
+  .lh-right { text-align:right; }
+  .lh-left { text-align:left; }
+  .lh-ar { font-size:16.5pt; font-weight:700; line-height:1.3; color:var(--lh-ink); letter-spacing:0; }
+  .lh-spec { font-size:8.6pt; color:${id === 'royal' ? '#7d6631' : '#5b6577'}; font-weight:600; }
+  .lh-en { font-size:10pt; font-weight:700; color:var(--lh-ink2); letter-spacing:.6px; text-transform:uppercase; }
+  .lh-lic { font-size:7.8pt; color:#6b7383; line-height:1.55; }
+  .lh-center { display:flex; align-items:center; gap:3mm; }
+  .lh-logo { max-width:20mm; max-height:20mm; object-fit:contain; }
+  .lh-scales { display:block; }
+  .lh-rule { margin:3.4mm 0 3mm; display:flex; flex-direction:column; gap:.9mm; }
+  .lh-rule::before, .lh-rule::after { content:''; display:block; }
+  .lh-rule::before { height:1.6pt; background:${id === 'modern' ? 'var(--lh-rule)' : 'linear-gradient(90deg,var(--lh-gold),var(--lh-ink2) 45%,var(--lh-gold))'}; }
+  .lh-rule::after { height:.5pt; background:${id === 'royal' ? 'var(--lh-gold)' : '#b9c2d1'}; }
+  .doc-body, .body { flex:1; font-size:13pt; line-height:1.95; text-align:justify; text-justify:inter-word; overflow-wrap:break-word; }
+  .doc-sheet { height:297mm; overflow:hidden; }
+  .doc-sheet .doc-body { flex:0 0 auto; height:222mm; min-height:0; overflow:hidden; }
+  .doc-body p, .body p { margin:0 0 2.6mm; }
+  .doc-body h1 { font-size:16pt; text-align:center; margin:0 0 3mm; }
+  .doc-body h2 { font-size:14pt; margin:3mm 0 2mm; }
+  .doc-body h3 { font-size:12.5pt; margin:2.6mm 0 1.6mm; }
+  .doc-body ul, .doc-body ol { margin:0 0 2.6mm; padding-inline-start:7mm; }
+  .doc-body li { margin-bottom:1.4mm; }
+  .doc-body table { width:100%; border-collapse:collapse; margin:0 0 3mm; font-size:11pt; }
+  .doc-body th, .doc-body td { border:.6pt solid #9aa6b8; padding:1.6mm 2mm; vertical-align:top; }
+  .doc-body th { background:var(--lh-soft); font-weight:700; }
+  .doc-title { text-align:center; color:var(--lh-ink); font-size:16pt; margin:4mm 0 1mm; }
+  .doc-kind { text-align:center; font-size:9pt; color:var(--lh-gold); font-weight:700; letter-spacing:1.5px; }
+  .doc-meta { display:flex; justify-content:space-between; gap:12px; font-size:8.6pt; color:#5b6577; margin:2mm 0 0; }
+  .case-box { margin:3mm 0 1mm; border:.6pt solid #dbe2ef; border-radius:3mm; overflow:hidden; font-size:10pt; }
+  .case-box div { display:flex; gap:2mm; padding:1.4mm 3mm; border-bottom:.5pt solid #eef1f7; }
+  .case-box div:last-child { border-bottom:0; }
+  .case-box b { color:var(--lh-ink); min-width:26mm; }
+  .respect { margin-top:5mm; font-size:11pt; }
+  .sign { margin-top:12mm; display:flex; justify-content:flex-start; }
+  .sign-box { text-align:center; min-width:58mm; font-size:10pt; color:var(--lh-ink); }
+  .sign-line { border-top:.5pt dashed #a9b6cf; margin-top:9mm; padding-top:1.5mm; }
+  .refs { margin-top:5mm; font-size:9pt; color:#35435f; }
+  .refs h3 { font-size:10pt; color:var(--lh-ink); margin:0 0 1.5mm; border-bottom:.5pt solid #e3e8f2; padding-bottom:1mm; }
+  .refs ol { margin:0; padding-inline-start:5mm; }
+  .refs li { margin-bottom:1.5mm; line-height:1.8; }
+  .ref-quote { color:#5b6577; font-size:8.6pt; }
+  .doc-body .basmala { text-align:center; font-weight:700; font-size:14pt; margin:0 0 4mm; }
+  .doc-body .court-line { text-align:center; font-weight:700; text-decoration:underline; font-size:13.5pt; margin:0 0 3mm; }
+  .doc-body .subject-line { font-weight:700; text-decoration:underline; margin:0 0 2.5mm; }
+  .doc-body .parties { font-weight:700; margin:0 0 1.6mm; }
+  .doc-body .greeting { margin:0 0 2.5mm; }
+  .doc-body .section-head { background:#FDF3EB; font-weight:700; text-decoration:underline; padding:1.4mm 2.4mm; margin:3.4mm 0 2mm; border-inline-start:1mm solid var(--lh-gold); }
+  .doc-body .sign-off { margin-top:8mm; }
+  .doc-body blockquote { margin:0 0 2.6mm; padding:1.6mm 4mm; border-inline-start:1mm solid var(--lh-gold); background:#fcfaf4; font-weight:600; }
+  .lh-foot { position:absolute; left:14mm; right:14mm; bottom:9mm; font-family:${templateFont(id, font)}; }
+  .lh-foot-rule { height:1.2pt; background:${id === 'royal' ? 'linear-gradient(90deg,var(--lh-gold),var(--lh-ink2))' : 'var(--lh-rule)'}; margin-bottom:1.6mm; }
+  .lh-foot-lines { text-align:center; font-size:7.8pt; color:#5b6577; line-height:1.7; }
+  .lh-page { position:absolute; left:0; bottom:-1mm; font-size:7.8pt; color:#6b7383; }
+  .actions { text-align:center; margin:0 0 24px; }
+  .actions button { background:var(--lh-ink); color:#fff; border:0; padding:10px 22px; border-radius:8px; font-size:13px; cursor:pointer; margin:0 4px; font-family:inherit; }
+  @media print {
+    body { background:#fff; }
+    .doc-sheet { box-shadow:none; margin:0; width:210mm; height:297mm; min-height:297mm; page-break-after:always; break-after:page; }
+    .doc-sheet:last-of-type { page-break-after:auto; break-after:auto; }
+    .actions { display:none; }
+    @page { size:${page}; margin:0; }
+  }`;
+}
+
+/**
+ * ترحيل المحتوى إلى صفحات A4 مقاسّة، مع ترقيم «الصفحة ١ من ٢» حقيقي.
+ * يعمل داخل صفحة الطباعة وفي معاينة المتصفح.
+ */
+export const paginateScript = `
+(function () {
+  function num(n) { return String(n).replace(/[0-9]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'[+d]; }); }
+  function run() {
+    if (document.body.dataset.paginated === '1') return;
+    var first = document.querySelector('.doc-sheet');
+    if (!first) return;
+    document.body.dataset.paginated = '1';
+    var head = first.querySelector('.lh').outerHTML + (first.querySelector('.lh-rule') ? first.querySelector('.lh-rule').outerHTML : '');
+    var foot = first.querySelector('.lh-foot').innerHTML;
+    var blocks = [].slice.call(first.querySelector('.doc-body').childNodes);
+    var holder = first.parentNode;
+    first.remove();
+    var pages = [];
+    function newPage() {
+      var s = document.createElement('section');
+      s.className = 'doc-sheet';
+      s.innerHTML = head + '<div class="doc-body"></div>' + '<footer class="lh-foot">' + foot + '</footer>';
+      holder.appendChild(s);
+      pages.push(s);
+      return s;
+    }
+    var page = newPage();
+    var body = page.querySelector('.doc-body');
+    blocks.forEach(function (node) {
+      if (node.nodeType === 1 && node.tagName === 'SCRIPT') return;
+      body.appendChild(node);
+      if (body.scrollHeight - body.clientHeight > 2 && body.childNodes.length > 1) {
+        body.removeChild(node);
+        page = newPage();
+        body = page.querySelector('.doc-body');
+        body.appendChild(node);
+      }
+    });
+    pages.forEach(function (s, i) {
+      s.querySelectorAll('.pn').forEach(function (el) { el.textContent = num(i + 1); });
+      s.querySelectorAll('.pt').forEach(function (el) { el.textContent = num(pages.length); });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
+  else run();
+  window.addEventListener('load', run);
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-print]');
+    if (b) { window.print(); }
+  });
+})();
+`;
+
+/** يبني مستند طباعة كاملًا (رأس + متن + تذييل + ترقيم) */
+export function letterheadDocumentHtml({ office, title, bodyHtml, meta = '', autoPrint = false, font = '', extraCss = '', hideActions = false }) {
+  const o = normalizeOffice(office);
+  return `<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title || o.name)} — ${esc(o.name)}</title>
+<style>${letterheadCss({ template: o.template, font })}${extraCss}</style>
+</head><body>
+  <section class="doc-sheet">
+    ${letterheadHeaderHtml(o, { font })}
+    ${meta}
+    <div class="doc-body">${bodyHtml || '<p>—</p>'}</div>
+    ${letterheadFooterHtml(o)}
+  </section>
+  ${hideActions ? '' : `<div class="actions">
+    <button data-print type="button">طباعة / حفظ PDF</button>
+    <div class="hint" style="font-size:11px;color:#8792a6;margin-top:8px">اختر «حفظ كـ PDF» في نافذة الطباعة لنسخة إلكترونية.</div>
+  </div>`}
+  <script>${paginateScript}${autoPrint ? "window.addEventListener('load',function(){setTimeout(function(){window.print()},350)});" : ''}</script>
+</body></html>`;
+}
+
+/** تعداد HTML مسموح داخل المستندات المحفوظة (يمنع الحقن عند الطباعة) */
+export function sanitizeDocumentHtml(html) {
+  return String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<(iframe|object|embed|link|meta)[\s\S]*?>/gi, '')
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s(href|src)\s*=\s*("javascript:[^"]*"|'javascript:[^']*')/gi, '')
+    .replace(/<\s*(\w+)((?:\s+[^>]*)?)>/g, (m, tag) => {
+      const allowed = /^(p|br|b|strong|i|em|u|s|mark|span|div|h1|h2|h3|h4|ul|ol|li|blockquote|hr|table|thead|tbody|tr|td|th|a|sup|sub|small|font)$/i;
+      if (!allowed.test(tag)) return '';
+      return m;
+    });
+}

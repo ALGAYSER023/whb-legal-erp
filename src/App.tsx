@@ -177,6 +177,7 @@ export default function App() {
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="/mobile" element={<NativeShell><MobileApp /></NativeShell>} />
         <Route path="/mobile/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
+        <Route path="/mobile/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
         <Route path="*" element={<Navigate to="/mobile" replace />} />
       </Routes>
     );

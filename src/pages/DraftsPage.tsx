@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, fmtDate, printUrl } from '../lib/api';
+import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
+import RichTextEditor, { type RichTextEditorHandle } from '../components/RichTextEditor';
+import { editorTemplates } from '../lib/draft-templates';
 
 /**
  * العرائض والمذكرات — محرّر بسيط ثم طباعة على A4 بترويسة المكتب.
@@ -37,6 +39,12 @@ const EMPTY: DraftForm = {
   body: '',
   library_refs: [],
 };
+
+const htmlEsc = (v: unknown) =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 
 function templateFor(kind: string, c: any) {
   const court = c?.court || '…………';
@@ -136,15 +144,22 @@ export default function DraftsPage() {
   const [lawyers, setLawyers] = useState<any[]>([]);
   const [delegateTo, setDelegateTo] = useState('');
   const [delegateUntil, setDelegateUntil] = useState('');
-  const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorRef = useRef<RichTextEditorHandle | null>(null);
+  const [office, setOffice] = useState<any>({});
+  const [libOpen, setLibOpen] = useState(false);
+  const [libQuery, setLibQuery] = useState('');
+  const [libResults, setLibResults] = useState<any[]>([]);
+  const [libBusy, setLibBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const [drafts, caseList] = await Promise.all([
+    const [drafts, caseList, settings] = await Promise.all([
       api.get('/drafts'),
       api.get('/cases?limit=500').catch(() => ({ items: [] })),
+      api.get('/settings').catch(() => ({})),
     ]);
     setItems(drafts.items || []);
     setCases(caseList.items || []);
+    setOffice(settings || {});
     if (!canApprove) return;
     const [box, staff] = await Promise.all([
       api.get('/drafts/approval-inbox').catch(() => null),
@@ -192,6 +207,25 @@ export default function DraftsPage() {
     [cases, form.case_id]
   );
 
+  const sheetOffice = useMemo(
+    () => ({
+      name: office.office_name,
+      nameEn: office.name_en,
+      specialties: office.specialties,
+      manager: office.manager_name,
+      license: office.license_no,
+      address: office.address,
+      phone: office.phone,
+      whatsapp: office.whatsapp,
+      email: office.email,
+      website: office.website,
+      template: office.template,
+      mark: office.mark,
+      logo: office.logo_key ? fileUrl(office.logo_key) : '',
+    }),
+    [office]
+  );
+
   /* مراجع المكتبة المرتبطة بالقضية — تُقترح عند اختيار القضية */
   useEffect(() => {
     let alive = true;
@@ -210,49 +244,62 @@ export default function DraftsPage() {
     };
   }, [form.case_id]);
 
+  useEffect(() => {
+    if (!libOpen || libQuery.trim().length < 2) {
+      setLibResults([]);
+      return;
+    }
+    let alive = true;
+    const timer = setTimeout(async () => {
+      setLibBusy(true);
+      try {
+        const res = await api.get(`/lib/search?q=${encodeURIComponent(libQuery.trim())}&limit=8`);
+        if (alive) setLibResults(res.results || []);
+      } catch {
+        if (alive) setLibResults([]);
+      } finally {
+        if (alive) setLibBusy(false);
+      }
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [libOpen, libQuery]);
+
+  const insertFromLibrary = async (row: any) => {
+    try {
+      const res = await api.get(`/lib/articles/${row.id}`);
+      const item = res.item || res.article || res;
+      const text = String(item.body || row.snippet || '').replace(/<[^>]+>/g, ' ').trim().slice(0, 700);
+      editorRef.current?.insertHtml(
+        `<blockquote><strong>${htmlEsc(row.citation || row.number || '')}</strong><br>«${htmlEsc(text)}»</blockquote>`
+      );
+      setLibOpen(false);
+      setLibQuery('');
+      setLibResults([]);
+    } catch (e: any) {
+      setError(e.message || 'تعذّر إدراج النص');
+    }
+  };
+
   const insertReference = (ref: any) => {
     const quote = String(ref.quote || '').trim();
-    const citation = `قال ${ref.reference}${ref.law ? ` (${ref.law})` : ''}: «${quote}».`;
-    const textarea = bodyRef.current;
-    const start = textarea?.selectionStart ?? form.body.length;
-    const end = textarea?.selectionEnd ?? form.body.length;
-    const before = form.body.slice(0, start);
-    const after = form.body.slice(end);
-    const prefix = before && !before.endsWith('\n') ? '\n\n' : '';
-    const suffix = after ? '\n\n' : '';
-    const insertion = `${prefix}${citation}${suffix}`;
-    const cursor = start + prefix.length + citation.length;
+    const citation = `<blockquote>قال ${htmlEsc(ref.reference)}${ref.law ? ` (${htmlEsc(ref.law)})` : ''}: «${htmlEsc(quote)}».</blockquote>`;
+    editorRef.current?.insertHtml(citation);
     setForm((f) => ({
       ...f,
-      body: `${before}${insertion}${after}`,
       library_refs: f.library_refs.some((r) => r.id === ref.id)
         ? f.library_refs
         : [...f.library_refs, { id: ref.id, reference: ref.reference, law: ref.law || '', quote }],
     }));
-    requestAnimationFrame(() => {
-      bodyRef.current?.focus();
-      bodyRef.current?.setSelectionRange(cursor, cursor);
-    });
   };
 
-  /* إدراج سند قانوني من المكتبة في موضع المؤشر دون المساس بالمراجع المحفوظة */
+  /* إدراج سند قانوني من المكتبة في موضع المؤشر داخل المحرر */
   const insertAtCursor = (raw: string) => {
     const text = String(raw || '').trim();
     if (!text) return;
-    const textarea = bodyRef.current;
-    const start = textarea?.selectionStart ?? form.body.length;
-    const end = textarea?.selectionEnd ?? form.body.length;
-    const before = form.body.slice(0, start);
-    const after = form.body.slice(end);
-    const prefix = before && !before.endsWith('\n') ? '\n\n' : '';
-    const suffix = after ? '\n\n' : '';
-    const insertion = `${prefix}${text}${suffix}`;
-    const cursor = start + prefix.length + text.length;
-    setForm((f) => ({ ...f, body: `${before}${insertion}${after}` }));
-    requestAnimationFrame(() => {
-      bodyRef.current?.focus();
-      bodyRef.current?.setSelectionRange(cursor, cursor);
-    });
+    editorRef.current?.insertHtml(`<p>${htmlEsc(text)}</p>`);
   };
 
   const removeReference = (id: string) =>
@@ -567,20 +614,28 @@ export default function DraftsPage() {
             />
           </label>
           <div className="span-2 draft-editor">
-            <label className="draft-editor-text">
-              المتن
-              <textarea
-                ref={bodyRef}
-                disabled={locked}
-                className="draft-body"
-                rows={16}
+            <div className="draft-editor-text">
+              <RichTextEditor
+                ref={editorRef}
                 value={form.body}
-                onChange={(e) => setForm({ ...form, body: e.target.value })}
-                placeholder="اكتب هنا، واترك سطرًا فارغًا بين الفقرات…"
+                onChange={(html) => setForm((f) => ({ ...f, body: html }))}
+                disabled={locked}
+                office={sheetOffice}
+                font={office.font}
+                onOpenLibrary={locked ? undefined : () => setLibOpen(true)}
+                templates={editorTemplates({
+                  court: selectedCase?.court,
+                  caseNumber: selectedCase?.case_number,
+                  subject: selectedCase?.case_subject || selectedCase?.subject,
+                  clientName: selectedCase?.client_name,
+                  opponentName: selectedCase?.opponent_name,
+                  lawyerName: office.manager_name || (user as any)?.name || user?.username,
+                  officeName: office.office_name,
+                })}
               />
-            </label>
+            </div>
             <LegalAssistantPanel
-              context={`${form.title} ${form.kind} ${form.body.slice(-1200)}`}
+              context={`${form.title} ${form.kind} ${form.body.replace(/<[^>]+>/g, ' ').slice(-1200)}`}
               onInsert={insertAtCursor}
             />
           </div>
@@ -656,8 +711,21 @@ export default function DraftsPage() {
             type="button"
             className="btn ghost"
             disabled={locked}
-            onClick={() => setForm({ ...form, body: templateFor(form.kind, selectedCase) })}
-            title="يُدرج هيكلًا جاهزًا مع بيانات القضية"
+            onClick={() => {
+              const list = editorTemplates({
+                court: selectedCase?.court,
+                caseNumber: selectedCase?.case_number,
+                subject: selectedCase?.case_subject || selectedCase?.subject,
+                clientName: selectedCase?.client_name,
+                opponentName: selectedCase?.opponent_name,
+                lawyerName: office.manager_name || (user as any)?.name || user?.username,
+                officeName: office.office_name,
+              });
+              const pick =
+                form.kind === 'مذكرة دفاع' ? list[1] : form.kind === 'طلب/التماس' ? list[2] : list[0];
+              editorRef.current?.insertHtml(pick.html);
+            }}
+            title="يُدرج الهيكل القضائي اليمني مع بيانات القضية في موضع المؤشر"
           >
             إدراج قالب {form.kind}
           </button>
@@ -681,19 +749,40 @@ export default function DraftsPage() {
             className="btn"
             disabled={!form.id}
             onClick={() => form.id && window.open(printUrl(`/drafts/${form.id}/print`), '_blank', 'noopener')}
-            title={form.id ? (locked ? 'طباعة ملف PDF الأصلي المحفوظ عند الاعتماد' : 'طباعة بترويسة المكتب') : 'احفظ المستند أولًا'}
+            title={form.id ? 'معاينة الورقة والأكليشة ثم الطباعة المباشرة' : 'احفظ المستند أولًا'}
           >
-            {locked ? 'طباعة الأصل' : 'معاينة وطباعة'}
+            طباعة مباشرة
           </button>
           {form.id && (
-            <a
-              className="btn"
-              href={printUrl(`/drafts/${form.id}/export`)}
-              download
-              title={locked ? 'تنزيل ملف PDF الأصلي المحفوظ عند الاعتماد' : 'تنزيل نسخة HTML كاملة بترويسة المكتب'}
-            >
-              {locked ? 'تصدير PDF' : 'تصدير'}
-            </a>
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => window.open(printUrl(`/drafts/${form.id}/print?auto=1`), '_blank', 'noopener')}
+                title="يفتح معاينة الطباعة ويحفظ PDF من نافذة الطباعة — حروف عربية متصلة"
+              >
+                تصدير PDF رسمي
+              </button>
+              <a className="btn" href={printUrl(`/drafts/${form.id}/docx`)} title="ملف Word قابل للتحرير مع الترويسة والتذييل">
+                تصدير Word (.docx)
+              </a>
+              {typeof window !== 'undefined' && (window as any).whbDesktop?.exportPdf && (
+                <button
+                  type="button"
+                  className="btn"
+                  title="تصدير PDF عبر Chromium داخل التطبيق المكتبي — بلا إنترنت"
+                  onClick={async () => {
+                    const res = await (window as any).whbDesktop.exportPdf(
+                      printUrl(`/drafts/${form.id}/print`),
+                      `WHB-${(form.title || 'document').slice(0, 50)}.pdf`
+                    );
+                    if (res && !res.ok && !res.canceled) setError(res.error || 'تعذّر تصدير PDF');
+                  }}
+                >
+                  تصدير PDF (سطح المكتب)
+                </button>
+              )}
+            </>
           )}
         </footer>
         {!locked && form.id && !canApprove && (
@@ -768,6 +857,39 @@ export default function DraftsPage() {
           </div>
         )}
       </div>
+
+      {libOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="إدراج مادة من المكتبة">
+          <div className="modal-card lib-insert">
+            <header className="module-head">
+              <h3>إدراج نص مادة قانونية أو قاعدة قضائية</h3>
+              <button type="button" className="btn ghost small" onClick={() => setLibOpen(false)}>
+                إغلاق
+              </button>
+            </header>
+            <input
+              autoFocus
+              value={libQuery}
+              onChange={(e) => setLibQuery(e.target.value)}
+              placeholder="ابحث في المكتبة: مادة، مبدأ، قانون…"
+            />
+            {libBusy && <p className="muted small">جارٍ البحث…</p>}
+            {!libBusy && libQuery.trim().length >= 2 && libResults.length === 0 && (
+              <p className="muted small">لا نتائج مطابقة.</p>
+            )}
+            <ul className="lib-insert-results">
+              {libResults.map((row) => (
+                <li key={row.id}>
+                  <button type="button" onClick={() => insertFromLibrary(row)}>
+                    <strong>{row.citation || row.number}</strong>
+                    <span className="muted small">{String(row.snippet || '').replace(/<[^>]+>/g, ' ').slice(0, 160)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
