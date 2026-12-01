@@ -37,6 +37,7 @@ import { handleDraftRoutes } from './drafts-extra.js';
 import { handleCaseLibraryRoutes } from './cases-library-extra.js';
 import { handleCaseExtraRoutes, nextCaseNumber, nextPoaNumber, nextClientCode } from './cases-extra.js';
 import { handleClientAgencyRoutes } from './client-agencies.js';
+import { handleSmartRoutes } from './smart-upload.js';
 import {
   COURT_DIRECTORY,
   GOVERNORATES,
@@ -3455,6 +3456,7 @@ async function handleApi(request, env, url) {
         kind === 'cases'
           ? await env.DB.prepare(
               `SELECT d.id, d.title, d.description, d.category, d.file_key, d.file_name, d.mime, d.size, d.created_at,
+                      d.party, d.doc_seq, d.session_date, d.ocr_status,
                       a.archive_no, a.barcode, a.case_file_order
                  FROM case_documents d
                  LEFT JOIN archive_documents a ON a.file_key = d.file_key
@@ -4156,6 +4158,18 @@ async function handleApi(request, env, url) {
   }
 
   /* ---- ملف الموكل الموحّد ---- */
+  const smartResponse = await handleSmartRoutes({
+    request,
+    env,
+    url,
+    method,
+    seg,
+    user,
+    perms,
+    sameOrigin,
+  });
+  if (smartResponse) return smartResponse;
+
   const clientAgencyResponse = await handleClientAgencyRoutes({
     request,
     env,

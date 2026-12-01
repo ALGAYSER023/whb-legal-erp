@@ -7,6 +7,7 @@ import FilePreview from '../components/FilePreview';
 import MobileHearingBag from '../components/MobileHearingBag';
 import MobileArbitration from '../components/MobileArbitration';
 import MobileArchive from '../components/MobileArchive';
+import MobileSmartUpload from '../components/MobileSmartUpload';
 import BrandLogo from '../components/BrandLogo';
 import { BRAND } from '../../shared/brand.js';
 import { ROLE_LABELS } from '../../shared/modules.js';
@@ -186,7 +187,11 @@ export default function MobileApp() {
 
           {perms?.modules?.includes('archive') && <MobileArchive cases={data.cases} flash={flash} />}
 
-          <CaptureCard cases={data.cases} onRefresh={load} flash={flash} defaultCategory={isTraineeView ? 'محضر' : 'صورة'} />
+          <MobileSmartUpload
+            onRefresh={load}
+            flash={flash}
+            defaultCategory={isTraineeView ? 'محضر' : 'صورة'}
+          />
 
           <SessionPackageCard hearings={data.hearings} flash={flash} />
 

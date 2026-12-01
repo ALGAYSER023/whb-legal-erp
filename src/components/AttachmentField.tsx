@@ -231,6 +231,12 @@ export function AttachmentsDialog({
               {rows.map((r) => (
                 <li key={r.id}>
                   <span className="attach-name">{r.title || r.file_name}</span>
+                  {r.party && (
+                    <span className="pill" title="جهة تقديم المستند">
+                      {r.party === 'client' ? 'موكل' : 'خصم'}
+                      {r.doc_seq ? ` رقم ${r.doc_seq}` : ''}
+                    </span>
+                  )}
                   {r.description && <span className="muted small attach-desc">{r.description}</span>}
                   {r.archive_no && (
                     <span className="pill" title="أُرشف تلقائيًا في ملف القضية">

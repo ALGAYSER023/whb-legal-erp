@@ -149,6 +149,11 @@ export default function DraftsPage() {
   const [libQuery, setLibQuery] = useState('');
   const [libResults, setLibResults] = useState<any[]>([]);
   const [libBusy, setLibBusy] = useState(false);
+  // البحث الذكي للموكل/القضية وتعبئة الديباجة
+  const [smartQuery, setSmartQuery] = useState('');
+  const [smartResults, setSmartResults] = useState<any[]>([]);
+  const [smartBusy, setSmartBusy] = useState(false);
+  const [smartContext, setSmartContext] = useState<any>(null);
 
   const load = useCallback(async () => {
     const [drafts, caseList, settings] = await Promise.all([
@@ -241,6 +246,53 @@ export default function DraftsPage() {
       alive = false;
     };
   }, [form.case_id]);
+
+  useEffect(() => {
+    const q = smartQuery.trim();
+    if (q.length < 2) {
+      setSmartResults([]);
+      return;
+    }
+    let alive = true;
+    const timer = setTimeout(async () => {
+      setSmartBusy(true);
+      try {
+        const res = await api.get(`/smart/context?q=${encodeURIComponent(q)}`);
+        if (alive) setSmartResults(res.items || []);
+      } catch {
+        if (alive) setSmartResults([]);
+      } finally {
+        if (alive) setSmartBusy(false);
+      }
+    }, 220);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [smartQuery]);
+
+  const contextPreamble = (row: any) => {
+    const court = row.court_line || row.venue_entity || row.court || '…………';
+    const cap = (v: any) => (v ? ` (${htmlEsc(v)})` : '');
+    const date = row.opened_at ? String(row.opened_at).slice(0, 10) : '';
+    return `<div style="text-align:center"><strong>${htmlEsc(court)}</strong></div>
+<p><strong>الموكل:</strong> ${htmlEsc(row.client_name || '…………')}${cap(row.client_capacity)}</p>
+<p><strong>الخصم:</strong> ${htmlEsc(row.opponent_name || '…………')}${cap(row.opponent_capacity)}</p>
+<p><strong>القضية رقم:</strong> ${htmlEsc(row.case_number || '…………')}${date ? ` — <strong>تاريخها:</strong> ${htmlEsc(date)}` : ''}</p>
+<hr/>`;
+  };
+
+  const pickSmartContext = (row: any) => {
+    setSmartContext(row);
+    setSmartQuery(`${row.client_name} — ${row.case_number}`);
+    setSmartResults([]);
+    setForm((f) => ({
+      ...f,
+      case_id: row.case_id,
+      title: f.title || `${f.kind} — ${row.client_name || row.case_number || ''}`,
+    }));
+    editorRef.current?.insertHtml(contextPreamble(row));
+  };
 
   useEffect(() => {
     if (!libOpen || libQuery.trim().length < 2) {
@@ -570,6 +622,41 @@ export default function DraftsPage() {
             {form.returned_by_name ? ` — ${form.returned_by_name}` : ''}
           </div>
         )}
+
+        <div className="smart-client-search">
+          <label>
+            ابحث بالاسم الأول للموكل (أو رمز الموكل / رقم القضية)
+            <input
+              value={smartQuery}
+              onChange={(e) => setSmartQuery(e.target.value)}
+              placeholder="مثال: أحمد — أو CLT-0001 — أو WHB-2026-0001"
+              autoComplete="off"
+            />
+          </label>
+          {smartBusy && <span className="muted small">جارٍ البحث…</span>}
+          {smartResults.length > 0 && (
+            <ul className="smart-results">
+              {smartResults.map((row) => (
+                <li key={row.case_id}>
+                  <button type="button" onClick={() => pickSmartContext(row)}>
+                    <strong>{row.client_name}</strong>
+                    <span className="muted small" dir="ltr"> {row.client_code} </span>
+                    <span className="muted small">
+                      {' '}· {row.case_number} · {row.court_line || '—'}
+                      {row.client_capacity ? ` · ${row.client_capacity}` : ''}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {smartContext && (
+            <p className="ok small">
+              عُبّئت الديباجة: {smartContext.client_name} ({smartContext.client_capacity || '—'}) ضد{' '}
+              {smartContext.opponent_name || '—'} ({smartContext.opponent_capacity || '—'}) — {smartContext.court_line || '—'}
+            </p>
+          )}
+        </div>
 
         <div className="form-grid">
           <label>

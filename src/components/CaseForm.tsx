@@ -253,6 +253,15 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
             </select>
           </label>
           <label>
+            مركز الموكل في القضية
+            <select value={values.client_capacity || ''} onChange={(e) => set('client_capacity', e.target.value)}>
+              <option value="">—</option>
+              {['مدعي', 'مدعى عليه', 'مستأنف', 'مستأنف ضده', 'طاعن', 'مطعون ضده'].map((x) => (
+                <option key={x} value={x}>{x}</option>
+              ))}
+            </select>
+          </label>
+          <label>
             اسم الخصم
             <input value={values.opponent_name || ''} onChange={(e) => set('opponent_name', e.target.value)} />
           </label>

@@ -699,7 +699,11 @@ export async function syncCaseToArchive(env, user, caseId) {
       .first();
     if (!row) return { error: 'القضية غير موجودة', status: 404 };
     const year = Number(String(row.opened_at || row.created_at || '').slice(0, 4)) || new Date().getFullYear();
-    if (row.assigned_lawyer_id && user.role !== 'admin' && row.assigned_lawyer_id !== user.id) {
+    if (
+      row.assigned_lawyer_id &&
+      (user.role === 'lawyer' || user.role === 'trainee') &&
+      row.assigned_lawyer_id !== user.id
+    ) {
       return { error: 'القضية غير مسندة إليك', status: 403 };
     }
     let arc = await env.DB.prepare('SELECT * FROM arc_cases WHERE source_case_id = ?').bind(caseId).first();
@@ -1794,7 +1798,7 @@ const EST_CATEGORY = {
 };
 
 /** إضافة مستند: بصمة من البايتات الفعلية + فهرسة صفحات النص */
-async function addDocument(env, user, arcId, body) {
+export async function addDocument(env, user, arcId, body) {
   const fileKey = text(body.file_key, 300);
   if (!fileKey) return null;
   const arc = await env.DB.prepare('SELECT * FROM arc_cases WHERE id = ?').bind(arcId).first();
@@ -1839,4 +1843,85 @@ async function addDocument(env, user, arcId, body) {
   }
   await auditArc(env, user, arcId, `أرشفة مستند (${kind})`, id);
   return { id, sha256, size: bytes.length, doc_kind: kind };
+}
+
+/**
+ * قراءة ضوئية خلفية لمستند مؤرشف (Tesseract.js عربي) ثم فهرسته في arc_fts.
+ * تُستدعى بعد الرفع الذكي دون انتظار، فلا يتوقف الحفظ على زمن القراءة.
+ * تحدّث نص OCR في الأرشيف الذكي ومستند القضية وسجل الأرشيف معًا.
+ */
+export async function runArcOcr(env, docId) {
+  // مفتاح تعطيل للاختبارات الآلية فقط (لا يؤثر على النسخة التشغيلية)
+  if (env.WHB_OCR_DISABLE === '1') return { skipped: true };
+  const doc = await env.DB.prepare('SELECT * FROM arc_documents WHERE id = ?').bind(docId).first();
+  if (!doc) return { error: 'المستند غير موجود', status: 404 };
+  const isPdf = isPdfDoc(doc.mime, doc.file_name);
+  if (!isImageDoc(doc.mime) && !isPdf) {
+    await env.DB.prepare("UPDATE arc_documents SET ocr_status = 'skipped', updated_at = ? WHERE id = ?")
+      .bind(stamp(), docId)
+      .run()
+      .catch(() => {});
+    return { error: 'القراءة الضوئية متاحة للصور وملفات PDF فقط', status: 422 };
+  }
+  try {
+    const bytes = await fileBytes(env, doc.file_key);
+    if (!bytes) return { error: 'الملف غير موجود في المخزن', status: 404 };
+    let pdf = null;
+    if (isPdf) {
+      pdf = await pdfPagesToImages(bytes, {
+        maxPages: Math.max(1, num(process.env.WHB_OCR_PDF_MAX_PAGES, 100)),
+        dpi: Math.max(96, Math.min(400, num(process.env.WHB_OCR_PDF_DPI, 200))),
+      });
+      if (!pdf.images.length) throw new Error('PDF بلا صفحات قابلة للقراءة');
+    }
+    const tesseract = await loadTesseract();
+    const worker = await tesseract.createWorker('ara', 1, {
+      langPath: process.env.WHB_OCR_LANG_PATH || undefined,
+      cachePath: process.env.WHB_OCR_CACHE || undefined,
+      gzip: false,
+    });
+    const parts = [];
+    try {
+      for (const input of pdf ? pdf.images : [bytes]) {
+        try {
+          const prepared = pdf ? input : await preprocessScan(input);
+          const result = await worker.recognize(Buffer.from(prepared));
+          parts.push(String(result?.data?.text || '').trim());
+        } catch {
+          parts.push('');
+        }
+      }
+    } finally {
+      await worker.terminate().catch(() => {});
+    }
+    const ocrText = parts.join('\n\f\n').trim();
+    const pageCount = await indexDocument(env, doc.arc_id, doc.id, ocrText, pdf ? pdf.rendered : 0);
+    await env.DB.prepare(
+      "UPDATE arc_documents SET ocr_text = ?, ocr_status = 'ocr', pages = ?, ocr_engine = 'tesseract-ara', updated_at = ? WHERE id = ?"
+    )
+      .bind(ocrText, pageCount, stamp(), docId)
+      .run();
+    if (doc.file_key) {
+      await env.DB.prepare('UPDATE case_documents SET ocr_text = ?, ocr_status = ? WHERE file_key = ?')
+        .bind(ocrText, ocrText ? 'ocr' : 'empty', doc.file_key)
+        .run()
+        .catch(() => {});
+      await env.DB.prepare('UPDATE archive_documents SET ocr_text = ? WHERE file_key = ?')
+        .bind(ocrText, doc.file_key)
+        .run()
+        .catch(() => {});
+    }
+    return { ok: true, pages: pageCount, chars: ocrText.length, text: ocrText };
+  } catch (error) {
+    const message = String(error?.message || error).slice(0, 200);
+    await env.DB.prepare("UPDATE arc_documents SET ocr_status = 'failed', updated_at = ? WHERE id = ?")
+      .bind(stamp(), docId)
+      .run()
+      .catch(() => {});
+    await env.DB.prepare("UPDATE case_documents SET ocr_status = 'failed' WHERE file_key = ?")
+      .bind(doc.file_key)
+      .run()
+      .catch(() => {});
+    return { error: `تعذّرت القراءة الضوئية: ${message}`, status: 422 };
+  }
 }

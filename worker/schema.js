@@ -719,6 +719,7 @@ export const ADDITIVE_COLUMNS = [
   // إشعارات شخصية داخل المركز نفسه (NULL = إشعار عام)
   ['notifications', 'user_id', 'TEXT'],
   // بنية «إضافة قضية» وفق الواقع الإجرائي اليمني (إضافة فقط)
+  ['cases', 'client_capacity', 'TEXT'],
   ['cases', 'prior_actions', 'TEXT'],
   ['cases', 'venue_type', 'TEXT'],
   ['cases', 'venue_governorate', 'TEXT'],
@@ -753,6 +754,12 @@ export const ADDITIVE_COLUMNS = [
   ['clients', 'follower_poa_file_name', 'TEXT'],
   ['clients', 'follower_poa_file_mime', 'TEXT'],
   ['clients', 'follower_poa_file_size', 'INTEGER'],
+  // الرفع الذكي: جهة تقديم المستند وترتيبه داخل تبويب الطرف وجلسة التسليم
+  ['case_documents', 'party', 'TEXT'],
+  ['case_documents', 'doc_seq', 'INTEGER'],
+  ['case_documents', 'session_date', 'TEXT'],
+  ['case_documents', 'ocr_text', "TEXT NOT NULL DEFAULT ''"],
+  ['case_documents', 'ocr_status', "TEXT NOT NULL DEFAULT 'pending'"],
 ];
 
 export const ADDITIVE_INDEXES = [
@@ -783,4 +790,5 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_court_directory_kind ON court_directory(governorate, kind)',
   'CREATE INDEX IF NOT EXISTS idx_client_poas_client ON client_poas(client_id, issued_at)',
   'CREATE INDEX IF NOT EXISTS idx_case_prior_actions_case ON case_prior_actions(case_id, action_date)',
+  'CREATE INDEX IF NOT EXISTS idx_case_documents_party ON case_documents(case_id, party, doc_seq)',
 ];

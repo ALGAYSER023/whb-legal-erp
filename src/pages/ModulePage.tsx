@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import ModulePanel from '../components/ModulePanel';
+import SmartUploadPanel from '../components/SmartUploadPanel';
 import { MODULES } from '../../shared/modules.js';
 
 export default function ModulePage({ moduleKey }: { moduleKey: string }) {
@@ -11,6 +12,7 @@ export default function ModulePage({ moduleKey }: { moduleKey: string }) {
         <h2>{def.label}</h2>
         <p className="muted">إدارة {def.label} مع البحث والإضافة والتعديل{''}.</p>
       </section>
+      {moduleKey === 'documents' && <SmartUploadPanel />}
       <ModulePanel
         moduleKey={moduleKey}
         onOpen={moduleKey === 'clients' ? (row) => navigate(`/clients/${row.id}`) : undefined}
