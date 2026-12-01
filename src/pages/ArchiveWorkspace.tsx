@@ -255,6 +255,7 @@ export default function ArchiveWorkspace() {
     try {
       const res = await api.post(`/arc/docs/${docId}/ocr`);
       flash(`تمت القراءة الضوئية: ${res.chars} حرفًا في ${res.pages} صفحة.`);
+      reload();
       if (form.id) openCase(form.id);
     } catch (e) {
       warn(e);
@@ -267,6 +268,7 @@ export default function ArchiveWorkspace() {
     try {
       await api.del(`/arc/docs/${docId}`);
       flash('حُذف المستند بقرار من مدير المكتب.');
+      reload();
       if (form.id) openCase(form.id);
     } catch (e) {
       warn(e);
@@ -277,6 +279,7 @@ export default function ArchiveWorkspace() {
     try {
       await api.patch(`/arc/docs/${docId}`, { ocr_text: ocrText, tags });
       flash('حُفظ النص المدقق وفُهرس للبحث.');
+      reload();
       if (form.id) openCase(form.id);
     } catch (e) {
       warn(e);
