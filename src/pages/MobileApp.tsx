@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api, fmtDate, isNetworkError } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -50,6 +51,7 @@ type MobileData = {
 
 export default function MobileApp() {
   const { user, perms } = useAuth();
+  const navigate = useNavigate();
   const [data, setData] = useState<MobileData | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -122,6 +124,18 @@ export default function MobileApp() {
       )}
 
       <InstallCard />
+
+      {perms?.modules?.includes('library') && (
+        <section className="card lib-mobile-link">
+          <div>
+            <h3>المكتبة القانونية الذكية</h3>
+            <p className="muted small">تشريعات وقواعد قضائية ونماذج مفهرسة، وبحث عربي فوري يعمل بلا إنترنت.</p>
+          </div>
+          <button className="btn primary small" onClick={() => navigate('/mobile/library')}>
+            فتح المكتبة
+          </button>
+        </section>
+      )}
 
       {error && <div className="alert">{error}</div>}
       {message && <div className="ok">{message}</div>}

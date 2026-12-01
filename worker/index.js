@@ -30,6 +30,7 @@ import {
   ensureLegacyArbArcFolder,
   backfillArchive,
 } from './arc-engine.js';
+import { handleLibraryRoutes, ensureLibSchema } from './library-engine.js';
 import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
 import { handleDraftRoutes } from './drafts-extra.js';
@@ -267,6 +268,7 @@ export async function ensureSchema(env) {
     await ensureArbSchema(env);
     await ensureEstSchema(env);
     await ensureArcSchema(env);
+    await ensureLibSchema(env);
     await ensureLibraryFts(env);
     // مجلد أرشفة تلقائي لكل ملف قائم (قضايا، قسمة وتركات، تحكيم) — مرة واحدة لكل قاعدة
     await backfillArchive(env).catch(() => {});
@@ -4028,6 +4030,10 @@ async function handleApi(request, env, url) {
   /* ---- الأرشيف الذكي والبحث النصي الفائق والربط بالسوابق ---- */
   const arcEngineResponse = await handleArcRoutes({ request, env, method, seg, user, perms, sameOrigin });
   if (arcEngineResponse) return arcEngineResponse;
+
+  /* ---- المكتبة القانونية الذكية وبوابة الخدمات القضائية ---- */
+  const libraryResponse = await handleLibraryRoutes({ request, env, method, seg, user, perms, sameOrigin });
+  if (libraryResponse) return libraryResponse;
 
   /* ---- منظومة القسمة والتركات المستقلة: ملفات/هيئة/ورثة/أصول/مسح/جلسات/حوافظ/فروز ---- */
   const estEngineResponse = await handleEstRoutes({ request, env, method, seg, user, perms, sameOrigin });

@@ -1074,3 +1074,64 @@ tr.clickable:hover { background: #f7f3e7; }
   .arc-doc-body { grid-template-columns: 1fr; }
   .global-search { display: none; }
 }
+
+/* ==================== المكتبة القانونية الذكية ==================== */
+.lib-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.lib-searchbar { display: flex; flex-direction: column; gap: 10px; }
+.lib-search-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.lib-search-row input { flex: 1 1 320px; }
+.lib-quick { display: flex; gap: 6px; flex-wrap: wrap; }
+.lib-quick .chip { cursor: pointer; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 10px; font-size: 12.5px; }
+.lib-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+@media (max-width: 1150px) { .lib-grid { grid-template-columns: 280px minmax(0, 1fr); } .lib-side { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; } }
+@media (max-width: 820px) { .lib-grid { grid-template-columns: 1fr; } }
+.lib-col { display: flex; flex-direction: column; gap: 12px; }
+.lib-tree h3, .lib-side h3 { margin: 0 0 6px; }
+.lib-cat { border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; background: #fff; }
+.lib-cat summary { cursor: pointer; font-weight: 600; font-size: 13px; display: flex; gap: 6px; align-items: center; }
+.lib-cat summary span.muted { margin-inline-start: auto; }
+.lib-doc { display: flex; justify-content: space-between; gap: 8px; width: 100%; border: 0; background: transparent; text-align: start; padding: 6px 8px; border-radius: 8px; font-size: 12.5px; cursor: pointer; color: var(--brand); }
+.lib-doc:hover { background: #f3f6fc; }
+.lib-doc.active { background: #e8eefb; font-weight: 700; }
+.lib-upload, .lib-sync { border-top: 1px dashed var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.lib-upload input[type='file'] { font-size: 12px; }
+.lib-source { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding: 6px 0; }
+.lib-source div { display: flex; flex-direction: column; }
+.lib-sync-result { white-space: pre-wrap; font-size: 11.5px; background: #f7f9fd; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 0; }
+.lib-empty { min-height: 240px; display: flex; flex-direction: column; gap: 8px; justify-content: center; }
+.lib-results { display: flex; flex-direction: column; gap: 8px; }
+.lib-result { text-align: start; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
+.lib-result:hover { border-color: var(--brand-2); }
+.lib-result-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.lib-snippet { font-size: 13px; line-height: 1.9; color: #2a3442; }
+.lib-snippet mark, .legal-assistant-snippet mark { background: #fff2b8; padding: 0 2px; }
+.lib-citation { display: flex; flex-direction: column; gap: 4px; border-inline-start: 3px solid var(--brand-2); padding-inline-start: 10px; margin-bottom: 12px; }
+.lib-body { font-size: 15.5px; line-height: 2.1; white-space: pre-wrap; text-align: justify; }
+.lib-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.lib-disclaimer { margin-top: 12px; }
+.lib-side .card { padding: 12px; }
+.lib-related { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: start; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 6px 0; cursor: pointer; color: var(--brand); font-size: 13px; }
+.lib-related:last-child { border-bottom: 0; }
+.lib-deadline { display: flex; flex-direction: column; gap: 8px; }
+.lib-deadline-result { display: flex; flex-direction: column; gap: 2px; background: #f2f7ff; border: 1px solid #d6e3fb; border-radius: 10px; padding: 8px; }
+.lib-deadline-result strong { font-size: 20px; color: var(--brand); letter-spacing: 0.5px; }
+.lib-check { display: flex; gap: 6px; align-items: center; font-size: 12.5px; }
+.lib-cat-grid { display: flex; gap: 6px; flex-wrap: wrap; }
+.lib-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.lib-service { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: #fff; color: var(--brand); }
+.lib-service:hover { border-color: var(--brand-2); }
+.lib-fav-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.lib-fav { display: flex; flex-direction: column; gap: 4px; text-align: start; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: #fff; cursor: pointer; }
+.lib-mobile-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* المساعد القانوني داخل المحرر */
+.draft-editor { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; align-items: start; }
+@media (max-width: 1000px) { .draft-editor { grid-template-columns: 1fr; } }
+.draft-editor-text { display: flex; flex-direction: column; gap: 6px; }
+.legal-assistant { border: 1px solid var(--line); border-radius: 12px; background: #fbfcff; padding: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 640px; overflow: auto; }
+.legal-assistant header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.legal-assistant-item { display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 8px; font-size: 12.5px; }
+.legal-assistant-title { font-weight: 600; color: var(--brand); }
+.legal-assistant-snippet { color: #3b4658; line-height: 1.8; max-height: 88px; overflow: hidden; }
+.legal-assistant-actions { display: flex; gap: 6px; }
+.legal-assistant-deadlines { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }

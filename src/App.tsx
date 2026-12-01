@@ -29,6 +29,7 @@ import Activate from './pages/Activate';
 import Connect from './pages/Connect';
 import ClientPage from './pages/ClientPage';
 import DraftsPage from './pages/DraftsPage';
+import LegalLibraryPage from './pages/LegalLibraryPage';
 import { getServerUrl, isNativeApp } from './lib/connection';
 
 const PERM_OF: Record<string, string> = {
@@ -175,6 +176,7 @@ export default function App() {
         <Route path="/field" element={<FieldPortal />} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="/mobile" element={<NativeShell><MobileApp /></NativeShell>} />
+        <Route path="/mobile/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
         <Route path="*" element={<Navigate to="/mobile" replace />} />
       </Routes>
     );
@@ -197,7 +199,7 @@ export default function App() {
         <Route path="/clients" element={<ModulePage moduleKey="clients" />} />
         <Route path="/clients/:id" element={<ClientPage />} />
         <Route path="/archive" element={<ArchiveWorkspace />} />
-        <Route path="/library" element={<ModulePage moduleKey="library" />} />
+        <Route path="/library" element={<LegalLibraryPage />} />
         <Route path="/finance" element={<FinancePage />} />
         <Route path="/arbitration" element={<ArbitrationWorkspace />} />
         <Route path="/arbitration/legacy" element={<ArbitrationPage />} />

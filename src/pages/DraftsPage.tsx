@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import LegalAssistantPanel from '../components/LegalAssistantPanel';
 
 /**
  * العرائض والمذكرات — محرّر بسيط ثم طباعة على A4 بترويسة المكتب.
@@ -228,6 +229,26 @@ export default function DraftsPage() {
         ? f.library_refs
         : [...f.library_refs, { id: ref.id, reference: ref.reference, law: ref.law || '', quote }],
     }));
+    requestAnimationFrame(() => {
+      bodyRef.current?.focus();
+      bodyRef.current?.setSelectionRange(cursor, cursor);
+    });
+  };
+
+  /* إدراج سند قانوني من المكتبة في موضع المؤشر دون المساس بالمراجع المحفوظة */
+  const insertAtCursor = (raw: string) => {
+    const text = String(raw || '').trim();
+    if (!text) return;
+    const textarea = bodyRef.current;
+    const start = textarea?.selectionStart ?? form.body.length;
+    const end = textarea?.selectionEnd ?? form.body.length;
+    const before = form.body.slice(0, start);
+    const after = form.body.slice(end);
+    const prefix = before && !before.endsWith('\n') ? '\n\n' : '';
+    const suffix = after ? '\n\n' : '';
+    const insertion = `${prefix}${text}${suffix}`;
+    const cursor = start + prefix.length + text.length;
+    setForm((f) => ({ ...f, body: `${before}${insertion}${after}` }));
     requestAnimationFrame(() => {
       bodyRef.current?.focus();
       bodyRef.current?.setSelectionRange(cursor, cursor);
@@ -545,18 +566,24 @@ export default function DraftsPage() {
               placeholder="مثال: مذكرة دفاع في الدعوى رقم …"
             />
           </label>
-          <label className="span-2">
-            المتن
-            <textarea
-              ref={bodyRef}
-              disabled={locked}
-              className="draft-body"
-              rows={16}
-              value={form.body}
-              onChange={(e) => setForm({ ...form, body: e.target.value })}
-              placeholder="اكتب هنا، واترك سطرًا فارغًا بين الفقرات…"
+          <div className="span-2 draft-editor">
+            <label className="draft-editor-text">
+              المتن
+              <textarea
+                ref={bodyRef}
+                disabled={locked}
+                className="draft-body"
+                rows={16}
+                value={form.body}
+                onChange={(e) => setForm({ ...form, body: e.target.value })}
+                placeholder="اكتب هنا، واترك سطرًا فارغًا بين الفقرات…"
+              />
+            </label>
+            <LegalAssistantPanel
+              context={`${form.title} ${form.kind} ${form.body.slice(-1200)}`}
+              onInsert={insertAtCursor}
             />
-          </label>
+          </div>
           {form.library_refs.length > 0 && (
             <div className="span-2 used-refs">
               <span className="muted small">المراجع المستخدمة (تُحفظ مع المستند وتُطبع):</span>
