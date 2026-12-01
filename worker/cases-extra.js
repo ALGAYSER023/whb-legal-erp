@@ -54,8 +54,16 @@ export async function nextPoaNumber(env, year = new Date().getFullYear()) {
   const candidates = await Promise.all([
     maxSuffix(env, 'cases', 'poa_number', prefix),
     maxSuffix(env, 'archive_documents', 'case_ref', prefix),
+    maxSuffix(env, 'client_poas', 'poa_number', prefix),
   ]);
   const next = Math.max(0, ...candidates) + 1;
+  return `${prefix}${String(next).padStart(4, '0')}`;
+}
+
+/** رمز الموكل التسلسلي المستمر CLT-0001 — من أعلى رمز مسجّل في جدول الموكلين */
+export async function nextClientCode(env) {
+  const prefix = 'CLT-';
+  const next = (await maxSuffix(env, 'clients', 'code', prefix)) + 1;
   return `${prefix}${String(next).padStart(4, '0')}`;
 }
 
@@ -147,6 +155,53 @@ export async function handleCaseExtraRoutes({ request, env, method, seg, user, p
   const caseRow = await loadCase(env, id);
   if (!caseRow) return fail('القضية غير موجودة', 404);
   if (!(await caseInScope(env, id, user))) return fail('القضية خارج نطاق صلاحيتك', 404);
+
+  /* ---- الأوليات والإجراءات السابقة المتعددة مع مرفقاتها ---- */
+  if (seg[3] === 'prior-actions') {
+    if (method === 'GET') {
+      const rows = await env.DB.prepare(
+        'SELECT * FROM case_prior_actions WHERE case_id = ? ORDER BY action_date ASC, created_at ASC LIMIT 300'
+      )
+        .bind(id)
+        .all();
+      return ok({ items: rows.results || [] });
+    }
+    if (method === 'POST') {
+      if (!perms.canWrite('cases')) return fail('لا تملك صلاحية تعديل القضية', 403);
+      const body = await request.json().catch(() => ({}));
+      const entity = text(body.entity, 160);
+      if (!entity) return fail('جهة الأولية مطلوبة', 400);
+      const rowId = uuid();
+      const at = nowIso();
+      await env.DB.prepare(
+        `INSERT INTO case_prior_actions
+           (id, case_id, entity, action_date, summary, file_key, file_name, file_mime, file_size, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          rowId,
+          id,
+          entity,
+          text(body.action_date, 10) || null,
+          text(body.summary, 4000) || null,
+          text(body.file_key, 500) || null,
+          text(body.file_name, 300) || null,
+          text(body.file_mime, 120) || null,
+          Math.max(0, num(body.file_size)),
+          user.id,
+          at
+        )
+        .run();
+      const row = await env.DB.prepare('SELECT * FROM case_prior_actions WHERE id = ?').bind(rowId).first();
+      return ok({ item: row }, 201);
+    }
+    if (method === 'DELETE' && seg[4]) {
+      if (!perms.canWrite('cases')) return fail('لا تملك صلاحية تعديل القضية', 403);
+      await env.DB.prepare('DELETE FROM case_prior_actions WHERE id = ? AND case_id = ?').bind(seg[4], id).run();
+      return ok({ ok: true });
+    }
+    return fail('طريقة الطلب غير مدعومة', 405);
+  }
 
   /* ---- قراءة خطة الأتعاب: أقساط + أتعاب جلسات + جلسات القضية ---- */
   if (seg[3] === 'fees' && method === 'GET') {

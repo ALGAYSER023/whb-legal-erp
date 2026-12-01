@@ -35,7 +35,8 @@ import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
 import { handleDraftRoutes } from './drafts-extra.js';
 import { handleCaseLibraryRoutes } from './cases-library-extra.js';
-import { handleCaseExtraRoutes, nextCaseNumber, nextPoaNumber } from './cases-extra.js';
+import { handleCaseExtraRoutes, nextCaseNumber, nextPoaNumber, nextClientCode } from './cases-extra.js';
+import { handleClientAgencyRoutes } from './client-agencies.js';
 import {
   COURT_DIRECTORY,
   GOVERNORATES,
@@ -919,7 +920,8 @@ async function autofill(env, module, values, staff) {
   const year = new Date().getFullYear();
   switch (module) {
     case 'clients':
-      if (!values.code) values.code = `CL-${year}-${rand(4)}`;
+      // رمز تسلسلي مستمر CLT-0001 يربط الموكل بقضاياه ووكالاته في بطاقته
+      if (!values.code) values.code = await nextClientCode(env);
       // من أنشأ الموكّل يراه حتى قبل فتح قضية باسمه (مع بقاء عزل بقية الموكلين)
       if (staff?.id) values.created_by = staff.id;
       break;
@@ -2541,6 +2543,18 @@ async function handleApi(request, env, url) {
       drafts = rows.results || [];
     }
 
+    // الموكلون في نطاق الجوال: الرمز وعدد القضايا والوكالات المرتبطة
+    const mobileClients = await env.DB.prepare(
+      `SELECT cl.id, cl.code, cl.name, cl.phone, cl.status,
+              (SELECT COUNT(*) FROM cases c WHERE c.client_id = cl.id) AS cases_count,
+              (SELECT COUNT(*) FROM client_poas p WHERE p.client_id = cl.id) AS poas_count
+         FROM clients cl
+        ${elevatedRole ? '' : 'WHERE cl.id IN (SELECT client_id FROM cases WHERE assigned_lawyer_id = ?)'}
+        ORDER BY cl.created_at DESC LIMIT 50`
+    )
+      .bind(...(elevatedRole ? [] : [user.id]))
+      .all();
+
     const taskList = tasks.results || [];
     const bagFor = (h) => ({
       ...h,
@@ -2558,6 +2572,7 @@ async function handleApi(request, env, url) {
       hearings: todayHearings.map(bagFor),
       upcoming: (upcomingRows.results || []).map(bagFor),
       cases: cases.results || [],
+      clients: mobileClients.results || [],
       tasks: tasks.results || [],
       drafts,
       stats: {
@@ -3439,7 +3454,7 @@ async function handleApi(request, env, url) {
       const rows =
         kind === 'cases'
           ? await env.DB.prepare(
-              `SELECT d.id, d.title, d.category, d.file_key, d.file_name, d.mime, d.size, d.created_at,
+              `SELECT d.id, d.title, d.description, d.category, d.file_key, d.file_name, d.mime, d.size, d.created_at,
                       a.archive_no, a.barcode, a.case_file_order
                  FROM case_documents d
                  LEFT JOIN archive_documents a ON a.file_key = d.file_key
@@ -3486,6 +3501,7 @@ async function handleApi(request, env, url) {
         const mime = String(f.mime || 'application/octet-stream').slice(0, 120);
         const size = Number(f.size) || 0;
         const title = String(f.title || name.replace(/\.[^.]+$/, '')).slice(0, 160);
+        const description = String(f.description || '').slice(0, 2000) || null;
         const category = String(f.category || fallbackCategory).slice(0, 40);
         const id = uuid();
         let archived = null;
@@ -3493,8 +3509,8 @@ async function handleApi(request, env, url) {
         if (kind === 'cases') {
           await env.DB.prepare(
             `INSERT INTO case_documents
-               (id, case_id, client_id, category, title, file_key, file_name, mime, size, uploaded_by, created_at, review_status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+               (id, case_id, client_id, category, title, description, file_key, file_name, mime, size, uploaded_by, created_at, review_status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
             .bind(
               id,
@@ -3502,6 +3518,7 @@ async function handleApi(request, env, url) {
               owner.client_id,
               category,
               title,
+              description,
               key,
               name,
               mime,
@@ -3557,6 +3574,7 @@ async function handleApi(request, env, url) {
         saved.push({
           id,
           title,
+          description,
           category,
           file_key: key,
           file_name: name,
@@ -4138,6 +4156,17 @@ async function handleApi(request, env, url) {
   }
 
   /* ---- ملف الموكل الموحّد ---- */
+  const clientAgencyResponse = await handleClientAgencyRoutes({
+    request,
+    env,
+    method,
+    seg,
+    user,
+    perms,
+    sameOrigin,
+  });
+  if (clientAgencyResponse) return clientAgencyResponse;
+
   const clientResponse = await handleClientRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (clientResponse) return clientResponse;
 

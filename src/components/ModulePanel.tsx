@@ -6,6 +6,7 @@ import FilePreview, { previewKind } from './FilePreview';
 import { AttachmentField, AttachmentsDialog, type PickedFile } from './AttachmentField';
 import CaseForm from './CaseForm';
 import CaseFeesDialog from './CaseFeesDialog';
+import ClientForm from './ClientForm';
 
 type Props = {
   moduleKey: string;
@@ -368,7 +369,21 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
         />
       )}
 
-      {editing && moduleKey !== 'cases' && (
+      {editing && moduleKey === 'clients' && (
+        <ClientForm
+          initial={editing}
+          fields={Object.fromEntries(visibleFields) as any}
+          busy={busy}
+          onCancel={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            load();
+            onChanged?.();
+          }}
+        />
+      )}
+
+      {editing && moduleKey !== 'cases' && moduleKey !== 'clients' && (
         <FormDialog
           moduleKey={moduleKey}
           def={def}

@@ -44,6 +44,7 @@ type MobileData = {
   hearings: any[];
   upcoming?: any[];
   cases: any[];
+  clients?: any[];
   tasks: any[];
   drafts: any[];
   stats: { hearings_today: number; open_cases: number; tasks: number; drafts: number };
@@ -218,6 +219,25 @@ export default function MobileApp() {
                     )}
                   </div>
                   <span className="pill">{c.status || '—'}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="card">
+            <h3>الموكلون والوكالات</h3>
+            {(data.clients || []).length === 0 && <p className="muted">لا موكلون في نطاق صلاحيتك.</p>}
+            <ul className="list">
+              {(data.clients || []).map((cl) => (
+                <li key={cl.id}>
+                  <div>
+                    <strong>{cl.name}</strong>
+                    <span className="muted small" dir="ltr"> {cl.code} </span>
+                    <span className="muted small">
+                      {' '}· {cl.cases_count || 0} قضية · {cl.poas_count || 0} وكالة
+                    </span>
+                  </div>
+                  <span className="pill">{cl.status || '—'}</span>
                 </li>
               ))}
             </ul>

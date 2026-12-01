@@ -2,7 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, fileUrl, fmtDate } from '../lib/api';
 import FilePreview, { previewKind } from './FilePreview';
 
-export type PickedFile = { key: string; name: string; mime: string; size: number; category: string };
+export type PickedFile = {
+  key: string;
+  name: string;
+  mime: string;
+  size: number;
+  category: string;
+  title?: string;
+  description?: string;
+};
 
 const MAX_MB = 25;
 
@@ -19,12 +27,15 @@ export function AttachmentField({
   categories,
   files,
   onChange,
+  withMeta = false,
 }: {
   label: string;
   hint?: string;
   categories: string[];
   files: PickedFile[];
   onChange: (next: PickedFile[]) => void;
+  /** حقول عنوان ووصف لكل مستند — تُستخدم في مستندات القضية */
+  withMeta?: boolean;
 }) {
   const [category, setCategory] = useState(categories[0] || 'أخرى');
   const [uploading, setUploading] = useState(0);
@@ -106,8 +117,8 @@ export function AttachmentField({
       {error && <div className="alert">{error}</div>}
       {files.length > 0 && (
         <ul className="attach-list">
-          {files.map((f) => (
-            <li key={f.key}>
+          {files.map((f, i) => (
+            <li key={f.key} className={withMeta ? 'attach-meta-item' : undefined}>
               <span className="attach-name">{f.name}</span>
               <span className="chip">{f.category}</span>
               <span className="muted small">{sizeText(f.size)}</span>
@@ -121,6 +132,26 @@ export function AttachmentField({
               >
                 إزالة
               </button>
+              {withMeta && (
+                <span className="attach-meta">
+                  <input
+                    aria-label="عنوان المستند"
+                    placeholder="عنوان المستند"
+                    value={f.title || ''}
+                    onChange={(e) =>
+                      onChange(files.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))
+                    }
+                  />
+                  <input
+                    aria-label="وصف المستند"
+                    placeholder="وصف مختصر (اختياري)"
+                    value={f.description || ''}
+                    onChange={(e) =>
+                      onChange(files.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))
+                    }
+                  />
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -200,6 +231,7 @@ export function AttachmentsDialog({
               {rows.map((r) => (
                 <li key={r.id}>
                   <span className="attach-name">{r.title || r.file_name}</span>
+                  {r.description && <span className="muted small attach-desc">{r.description}</span>}
                   {r.archive_no && (
                     <span className="pill" title="أُرشف تلقائيًا في ملف القضية">
                       {r.archive_no}

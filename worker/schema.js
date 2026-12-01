@@ -610,6 +610,36 @@ CREATE TABLE IF NOT EXISTS client_documents (
   uploaded_by TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS client_poas (
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  poa_number TEXT NOT NULL,
+  court_reg_no TEXT,
+  court_name TEXT,
+  issued_at TEXT,
+  clients_names TEXT,
+  file_key TEXT,
+  file_name TEXT,
+  file_mime TEXT,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS case_prior_actions (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  entity TEXT NOT NULL,
+  action_date TEXT,
+  summary TEXT,
+  file_key TEXT,
+  file_name TEXT,
+  file_mime TEXT,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS case_drafts (
   id TEXT PRIMARY KEY,
   case_id TEXT REFERENCES cases(id) ON DELETE SET NULL,
@@ -714,6 +744,15 @@ export const ADDITIVE_COLUMNS = [
   ['cases', 'fee_stage', 'TEXT'],
   ['cases', 'fee_currency', "TEXT NOT NULL DEFAULT 'YER'"],
   ['cases', 'session_fee', 'REAL NOT NULL DEFAULT 0'],
+  // الشخص المتابع للمكتب من طرف الموكل (بديل حقول ولي الأمر)
+  ['clients', 'follower_name', 'TEXT'],
+  ['clients', 'follower_relation', 'TEXT'],
+  ['clients', 'follower_phone', 'TEXT'],
+  ['clients', 'follower_is_agent', 'INTEGER NOT NULL DEFAULT 0'],
+  ['clients', 'follower_poa_file_key', 'TEXT'],
+  ['clients', 'follower_poa_file_name', 'TEXT'],
+  ['clients', 'follower_poa_file_mime', 'TEXT'],
+  ['clients', 'follower_poa_file_size', 'INTEGER'],
 ];
 
 export const ADDITIVE_INDEXES = [
@@ -742,4 +781,6 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_case_installments_case ON case_installments(case_id, seq)',
   'CREATE INDEX IF NOT EXISTS idx_case_session_fees_case ON case_session_fees(case_id, session_date)',
   'CREATE INDEX IF NOT EXISTS idx_court_directory_kind ON court_directory(governorate, kind)',
+  'CREATE INDEX IF NOT EXISTS idx_client_poas_client ON client_poas(client_id, issued_at)',
+  'CREATE INDEX IF NOT EXISTS idx_case_prior_actions_case ON case_prior_actions(case_id, action_date)',
 ];

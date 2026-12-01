@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, fileUrl, fmtDate, fmtMoney } from '../lib/api';
 import { CURRENCIES } from '../../shared/modules.js';
+import ClientPoas from '../components/ClientPoas';
 
 const currencyName = (code: string) => CURRENCIES.find(([c]) => c === code)?.[1] || code;
 
@@ -90,8 +91,24 @@ export default function ClientPage() {
               <p dir="ltr">{client.email || '—'}</p>
             </div>
             <div>
-              <span className="muted small">الولي</span>
-              <p>{client.guardian_name ? `${client.guardian_name} (${client.guardian_relation || '—'})` : '—'}</p>
+              <span className="muted small">الشخص المتابع من طرف الموكل</span>
+              <p>
+                {client.follower_name
+                  ? `${client.follower_name} (${client.follower_relation || '—'})${client.follower_phone ? ` — ${client.follower_phone}` : ''}`
+                  : '—'}
+              </p>
+              {Number(client.follower_is_agent) === 1 && (
+                <p className="small">
+                  وكيل عن الموكل —{' '}
+                  {client.follower_poa_file_key ? (
+                    <a className="link small" href={fileUrl(client.follower_poa_file_key)} target="_blank" rel="noreferrer">
+                      وكالة المتابع
+                    </a>
+                  ) : (
+                    'لم تُرفع صورة الوكالة بعد'
+                  )}
+                </p>
+              )}
             </div>
             <div>
               <span className="muted small">تاريخ التسجيل</span>
@@ -134,6 +151,8 @@ export default function ClientPage() {
           </div>
         </div>
       </section>
+
+      <ClientPoas clientId={client.id} onChanged={() => api.get(`/clients/${client.id}/full`).then(setData).catch(() => {})} />
 
       <section className="card">
         <header className="module-head">

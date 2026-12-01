@@ -1200,4 +1200,14 @@ tr.clickable:hover { background: #f7f3e7; }
 .case-fees { width: min(900px, 96vw); max-height: 88vh; overflow: auto; }
 .stats-row { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 14px; font-size: 12.5px; color: var(--muted); }
 .stats-row b { color: var(--navy); }
+
+/* الأوليات المتعددة والوكالات ومرفقات المستندات */
+.prior-row { display: grid; grid-template-columns: 1.1fr .8fr 1.6fr .9fr auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+.prior-row input { min-width: 0; }
+.prior-file { display: flex; flex-direction: column; gap: 2px; font-size: 11px; }
+.attach-meta-item { flex-wrap: wrap; }
+.attach-meta { display: grid; grid-template-columns: 1fr 1.4fr; gap: 6px; flex-basis: 100%; }
+.attach-desc { flex-basis: 100%; }
+.poa-form { border: 1px dashed #c9d4e8; border-radius: 10px; padding: 10px; margin-bottom: 12px; background: #fbfcff; }
+@media (max-width: 900px) { .prior-row { grid-template-columns: 1fr 1fr; } .attach-meta { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { .installment-row { grid-template-columns: 1fr 1fr; } }

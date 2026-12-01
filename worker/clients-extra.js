@@ -24,7 +24,7 @@ export async function handleClientRoutes(ctx) {
   const caseScope = scoped ? ' AND assigned_lawyer_id = ?' : '';
   const caseParams = scoped ? [clientId, user.id] : [clientId];
 
-  const [cases, documents, trust, transactions, hearings] = await Promise.all([
+  const [cases, documents, trust, transactions, hearings, poas] = await Promise.all([
     env.DB.prepare(`SELECT * FROM cases WHERE client_id = ?${caseScope} ORDER BY opened_at DESC`).bind(...caseParams).all(),
     env.DB.prepare('SELECT * FROM client_documents WHERE client_id = ? ORDER BY created_at DESC').bind(clientId).all(),
     env.DB.prepare(
@@ -37,6 +37,9 @@ export async function handleClientRoutes(ctx) {
         WHERE c.client_id = ?${scoped ? ' AND c.assigned_lawyer_id = ?' : ''}
         ORDER BY h.date DESC LIMIT 50`
     ).bind(...caseParams).all(),
+    env.DB.prepare('SELECT * FROM client_poas WHERE client_id = ? ORDER BY issued_at ASC, created_at ASC')
+      .bind(clientId)
+      .all(),
   ]);
 
   const caseRows = cases.results || [];
@@ -54,6 +57,7 @@ export async function handleClientRoutes(ctx) {
     cases: caseRows,
     documents: documents.results || [],
     hearings: hearings.results || [],
+    poas: poas.results || [],
     trust: {
       balances: Object.values(balances),
       transactions: transactions.results || [],
@@ -61,6 +65,7 @@ export async function handleClientRoutes(ctx) {
     summary: {
       open_cases: caseRows.filter((c) => !['منتهية', 'مؤرشفة', 'حكم قطعي'].includes(String(c.status))).length,
       total_cases: caseRows.length,
+      total_poas: (poas.results || []).length,
       trust_yer_balance: (balances.YER?.balance || 0),
     },
   });

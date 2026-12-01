@@ -65,6 +65,9 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
   const [staff, setStaff] = useState<any[]>([]);
   const [installments, setInstallments] = useState<any[]>([]);
   const [attachments, setAttachments] = useState<PickedFile[]>([]);
+  const [priors, setPriors] = useState<any[]>([]);
+  const [removedPriors, setRemovedPriors] = useState<string[]>([]);
+  const [priorBusy, setPriorBusy] = useState('');
   const [uploadingPoa, setUploadingPoa] = useState(false);
   const [busyLocal, setBusyLocal] = useState(false);
   const [error, setError] = useState('');
@@ -104,6 +107,15 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
       })
       .catch(() => {});
   }, [editing, initial.id, showFinance]);
+
+  // سجل الأوليات المحفوظ عند التعديل
+  useEffect(() => {
+    if (!editing) return;
+    api
+      .get(`/cases/${initial.id}/prior-actions`)
+      .then((r) => setPriors(r.items || []))
+      .catch(() => {});
+  }, [editing, initial.id]);
 
   useEffect(() => {
     const name = String(values.opponent_name || '').trim();
@@ -176,6 +188,15 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
         caseId = created?.item?.id;
       }
       if (caseId && attachments.length) await api.post(`/cases/${caseId}/attachments`, { files: attachments });
+      if (caseId) {
+        for (const priorId of removedPriors) {
+          await api.del(`/cases/${caseId}/prior-actions/${priorId}`);
+        }
+        for (const prior of priors.filter((p) => !p.id)) {
+          if (!String(prior.entity || '').trim()) continue;
+          await api.post(`/cases/${caseId}/prior-actions`, prior);
+        }
+      }
       if (caseId && showFinance) {
         await api.put(`/cases/${caseId}/fees`, {
           fee_mode: values.fee_mode,
@@ -290,6 +311,93 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
             />
           </label>
         </div>
+
+        <h4 className="form-section">سجل الأوليات والإجراءات السابقة المتعددة</h4>
+        <datalist id="prior-entities">
+          {['قسم شرطة', 'البحث الجنائي', 'نيابة', 'محكمة', 'لجنة عرفية', 'جهة أخرى'].map((x) => (
+            <option key={x} value={x} />
+          ))}
+        </datalist>
+        {priors.length === 0 && <p className="muted small">أضف كل إجراء سابق بأوليّته ومرفقه — محضر، تحقيق، حكم، إلخ.</p>}
+        {priors.map((prior, i) => (
+          <div className="prior-row" key={prior.id || `new-${i}`}>
+            <input
+              list="prior-entities"
+              aria-label="جهة الأولية"
+              placeholder="الجهة (قسم شرطة / نيابة / لجنة عرفية…)"
+              value={prior.entity || ''}
+              onChange={(e) => setPriors((rows) => rows.map((r, j) => (j === i ? { ...r, entity: e.target.value } : r)))}
+            />
+            <input
+              type="date"
+              aria-label="تاريخ الأولية"
+              value={prior.action_date || ''}
+              onChange={(e) => setPriors((rows) => rows.map((r, j) => (j === i ? { ...r, action_date: e.target.value } : r)))}
+            />
+            <input
+              aria-label="ملخص الأولية"
+              placeholder="المضمون / الملخص"
+              value={prior.summary || ''}
+              onChange={(e) => setPriors((rows) => rows.map((r, j) => (j === i ? { ...r, summary: e.target.value } : r)))}
+            />
+            <label className="prior-file">
+              {prior.file_key ? (
+                <a href={fileUrl(String(prior.file_key))} target="_blank" rel="noreferrer" className="link small">
+                  مرفق الأولية
+                </a>
+              ) : (
+                <span className="muted small">إرفاق سكانر / PDF</span>
+              )}
+              <input
+                type="file"
+                accept="application/pdf,image/*"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  setPriorBusy(String(i));
+                  try {
+                    const res = await api.upload(file);
+                    setPriors((rows) =>
+                      rows.map((r, j) =>
+                        j === i
+                          ? { ...r, file_key: res.key, file_name: file.name, file_mime: res.mime, file_size: res.size }
+                          : r
+                      )
+                    );
+                  } catch (err: any) {
+                    setError(err.message);
+                  } finally {
+                    setPriorBusy('');
+                  }
+                  e.target.value = '';
+                }}
+              />
+              {priorBusy === String(i) && <span className="muted small">جارٍ الرفع…</span>}
+            </label>
+            <button
+              type="button"
+              className="btn danger small"
+              onClick={() => {
+                if (prior.id) setRemovedPriors((ids) => [...ids, prior.id]);
+                setPriors((rows) => rows.filter((_, j) => j !== i));
+              }}
+            >
+              حذف
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="btn ghost small"
+          onClick={() =>
+            setPriors((rows) => [
+              ...rows,
+              { entity: 'قسم شرطة', action_date: '', summary: '', file_key: '', file_name: '', file_mime: '', file_size: 0 },
+            ])
+          }
+        >
+          + إضافة أولية
+        </button>
 
         <h4 className="form-section">الجهة المنظورة أمامها القضية</h4>
         <div className="form-grid">
@@ -592,6 +700,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
           categories={['أوليات', 'لائحة', 'مذكرة', 'عقد', 'حكم', 'محضر', 'وكالة', 'إثبات', 'صورة', 'مراسلة', 'أخرى']}
           files={attachments}
           onChange={setAttachments}
+          withMeta
         />
 
         <footer className="modal-foot">
