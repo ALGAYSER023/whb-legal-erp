@@ -4,7 +4,7 @@
  * ثم صفحة لكل وارث، مع سطر بصمة المحتوى والنسخة في كل صفحة لربط الملف
  * بسجل الأكليشة وإثبات أن النسخة الموقّعة لم تتغيّر بعد الطباعة.
  */
-import { PdfDoc, assemblePdf, loadFont, NAVY, GOLD, MUTED, LINE } from './pdf-draft.js';
+import { PdfDoc, assemblePdf, loadFont, NAVY, GOLD, MUTED, LINE, PAGE_W, PAGE_H, MARGIN } from './pdf-draft.js';
 import { caseCapacityText } from '../shared/signer-capacity.js';
 
 const KIND_TITLES = {
@@ -56,6 +56,8 @@ function heirAreaText(asset, pct) {
 }
 
 function header(doc, office, { kind, stamp }) {
+  doc.scales(PAGE_W / 2, PAGE_H - MARGIN - 4, 34);
+  doc.y -= 42;
   doc.rightLine(office.name, 16, NAVY);
   const lawyer = [office.manager, office.managerTitle].filter(Boolean).join(' — ');
   if (lawyer) doc.rightLine(lawyer, 10, NAVY);

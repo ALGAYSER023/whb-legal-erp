@@ -300,6 +300,28 @@ export class PdfDoc {
     );
   }
 
+  /** ميزان العدالة الذهبي وسط أعلى الصفحة (مطبوعات PDF النصية) */
+  scales(centerX, topY, size = 34) {
+    const gold = '0.76 0.64 0.31 RG';
+    const fill = '0.76 0.64 0.31 rg';
+    const h = size;
+    const w = size * 0.9;
+    const beamY = topY - h * 0.28;
+    const baseY = topY - h;
+    const c = this.content;
+    c.push(`${gold} 1.2 w ${centerX} ${topY} m ${centerX} ${baseY} l S`);
+    c.push(`${gold} 1.2 w ${(centerX - w / 2).toFixed(2)} ${beamY} m ${(centerX + w / 2).toFixed(2)} ${beamY} l S`);
+    for (const dir of [-1, 1]) {
+      const x = centerX + dir * (w / 2);
+      const bowlY = beamY - h * 0.26;
+      c.push(`${gold} 0.9 w ${x} ${beamY} m ${x} ${bowlY} l S`);
+      c.push(`${gold} 0.9 w ${x - w * 0.14} ${bowlY} m ${x + w * 0.14} ${bowlY} l S`);
+      c.push(`${gold} 0.9 w ${x - w * 0.14} ${bowlY} m ${x} ${bowlY - h * 0.14} l ${x + w * 0.14} ${bowlY} l S`);
+    }
+    c.push(`${fill} ${centerX - w * 0.22} ${(baseY + 2).toFixed(2)} ${w * 0.44} 2.4 re f`);
+    c.push(`${fill} ${centerX - 1.4} ${(topY - 1).toFixed(2)} 2.8 2.8 re f`);
+  }
+
   /** كلمة/سطر عربي يمين الصفحة */
   rightLine(text, size, rgb, gapBefore = 0) {
     if (gapBefore) this.y -= gapBefore;
@@ -403,7 +425,7 @@ export class PdfDoc {
 
 /* مولّد PDF النصي للمذكرات أُزيل: النسخة المعتمدة تُحفظ HTML مطبوعة،
    ويبقى هنا محرّك PDF المستخدم في مطبوعات التركات (pdf-estate.js). */
-export { loadFont, NAVY, GOLD, MUTED, LINE };
+export { loadFont, NAVY, GOLD, MUTED, LINE, PAGE_W, PAGE_H, MARGIN };
 
 /** يجمّع كائنات PDF: صفحات وخط مضمّن وToUnicode ومعلومات، ويعيد البايتات */
 export function assemblePdf(doc, { office, title }) {
