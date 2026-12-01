@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import worker, { ensureSchema } from '../worker/index.js';
 import { LocalD1 } from '../server/d1.js';
@@ -148,7 +149,8 @@ async function createCase(env, token, payload) {
 let syncLib;
 async function loadSyncLib() {
   const built = await build({
-    entryPoints: [new URL('../src/lib/whbsync.ts', import.meta.url).pathname],
+    // fileURLToPath لا .pathname: على ويندوز يعطي pathname مسارًا مثل /D:/a/... فيفشل esbuild
+    entryPoints: [fileURLToPath(new URL('../src/lib/whbsync.ts', import.meta.url))],
     bundle: true,
     format: 'esm',
     platform: 'neutral',
