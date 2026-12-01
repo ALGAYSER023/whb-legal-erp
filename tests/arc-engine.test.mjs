@@ -21,6 +21,9 @@ import {
   splitPages,
   syncEstateToArchive,
   syncArbToArchive,
+  syncLegacyEstateToArchive,
+  syncLegacyArbToArchive,
+  backfillArchive,
 } from '../worker/arc-engine.js';
 
 const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
@@ -407,4 +410,97 @@ test('الأرشيف الذكي: مجلد تلقائي لملف التحكيم �
 
   const arbSearch = await call('GET', '/api/arc/search?q=مقاولة');
   assert.ok(arbSearch.data.results.some((r) => r.arc_id === arb.arc_id));
+});
+
+test('الأرشيف الذكي: ملفات الواجهتين القديمتين (المواريث والتحكيم) والأرشفة الرجعية', async () => {
+  await ensureSchema(env);
+  const now = new Date().toISOString();
+
+  /* الواجهة القديمة: ملف ميراث ومستنداته */
+  await db
+    .prepare(
+      `INSERT INTO estate_cases (id, ref, deceased_name, death_date, court, status, estate_value, debts, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('est-old-1', 'EST-LEG-1', 'عبيد وهيب', '2024-05-01', 'محكمة غرب صنعاء', 'قيد الحصر', 1200000, 0, now, now)
+    .run();
+  await db
+    .prepare('INSERT INTO estate_heirs (id, estate_id, name, relation, sort_order) VALUES (?,?,?,?,?)')
+    .bind('eh-old-1', 'est-old-1', 'حمود وهيب', 'ابن', 0)
+    .run();
+  putFile('uploads/legacy/est-deed.pdf', '%PDF-1.4 legacy estate');
+  await db
+    .prepare(
+      `INSERT INTO estate_documents (id, estate_id, category, title, file_key, file_name, mime, size, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('ed-1', 'est-old-1', 'بصيرة', 'بصيرة ملكية قديمة', 'uploads/legacy/est-deed.pdf', 'est-deed.pdf', 'application/pdf', 24, now)
+    .run();
+  const legacyEst = await syncLegacyEstateToArchive(env, LAWYER, 'est-old-1');
+  assert.match(legacyEst.archive_no, /^CAS-2026-\d{3}$/);
+  assert.equal(legacyEst.linked, 1);
+  const legacyEstCase = await call('GET', `/api/arc/cases/${legacyEst.arc_id}`);
+  assert.equal(legacyEstCase.data.category, 'قسمة وتركات');
+  assert.ok(legacyEstCase.data.documents.some((d) => d.title === 'بصيرة ملكية قديمة'));
+
+  /* الواجهة القديمة: ملف تحكيم مع اتفاق ومستند وحكم */
+  putFile('uploads/legacy/arb-agreement.pdf', '%PDF-1.4 legacy agreement');
+  putFile('uploads/legacy/arb-doc.pdf', '%PDF-1.4 legacy doc');
+  putFile('uploads/legacy/arb-award.pdf', '%PDF-1.4 legacy award');
+  await db
+    .prepare(
+      `INSERT INTO arbitration_cases (id, ref, title, subject, status, opened_at, deadline_start, parties_json, agreement_json,
+        sessions_json, docs_json, award_json, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind(
+      'arb-old-1',
+      'ARB-LEG-1',
+      'تحكيم مقاولة قديم',
+      'نزاع على عقد مقاولة',
+      'قيد الإعداد',
+      '2024-06-01',
+      '2024-06-01',
+      JSON.stringify([{ name: 'مؤسسة النور', role: 'مدعي' }, { name: 'شركة البناء', role: 'مدعى عليه' }]),
+      JSON.stringify({ signed_key: 'uploads/legacy/arb-agreement.pdf', signed_name: 'اتفاق.pdf', title: 'اتفاقية تحكيم' }),
+      '[]',
+      JSON.stringify([{ category: 'مستند', title: 'عقد المقاولة', file_key: 'uploads/legacy/arb-doc.pdf', file_name: 'doc.pdf', mime: 'application/pdf', size: 20 }]),
+      JSON.stringify({ status: 'صادر', award_key: 'uploads/legacy/arb-award.pdf', award_name: 'حكم.pdf' }),
+      now,
+      now
+    )
+    .run();
+  const legacyArb = await syncLegacyArbToArchive(env, LAWYER, 'arb-old-1');
+  assert.match(legacyArb.archive_no, /^CAS-2024-\d{3}$/);
+  assert.equal(legacyArb.linked, 3);
+  const legacyArbCase = await call('GET', `/api/arc/cases/${legacyArb.arc_id}`);
+  assert.equal(legacyArbCase.data.category, 'تحكيم');
+  assert.ok(legacyArbCase.data.documents.some((d) => d.doc_kind === 'حكم قضائي نهائي'));
+  assert.equal(legacyArbCase.data.opponents[0].name, 'شركة البناء');
+
+  /* ملف تركة أُنشئ قبل تفعيل الربط: الأرشفة الرجعية تمنحه مجلدًا */
+  await db
+    .prepare(
+      `INSERT INTO est_cases (id, case_no, opened_at, subject, deceased_name, school, status, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind('est-2', 'EST-2026-002', '2026-05-01', 'قسمة تركة قديمة', 'عبيد وهيب', 'shafii', 'قيد الحصر', LAWYER.id, now, now)
+    .run();
+
+  /* الأرشفة الرجعية: كل ملف قائم يحصل على مجلد، والمكرر لا يُضاعف */
+  const backfill = await backfillArchive(env, { force: true, user: ADMIN });
+  assert.ok(backfill.scanned >= 6, JSON.stringify(backfill));
+  assert.ok(backfill.folders >= 1, JSON.stringify(backfill));
+  assert.equal(backfill.failed, 0, JSON.stringify(backfill));
+  const backfilled = await call('GET', '/api/arc/cases?q=عبيد');
+  assert.ok(backfilled.data.some((c) => /^CAS-2026-\d{3}$/.test(c.archive_no)), 'لم يُنشأ مجلد للملف القديم');
+  const again = await backfillArchive(env, { force: true, user: ADMIN });
+  assert.equal(again.folders, 0, JSON.stringify(again));
+  assert.equal(again.linked, 0, JSON.stringify(again));
+
+  /* المسار اليدوي للأرشفة الشاملة محصور بمدير المكتب */
+  const lawyerAll = await call('POST', '/api/arc/sync/all');
+  assert.equal(lawyerAll.status, 403);
+  const adminAll = await call('POST', '/api/arc/sync/all', null, { user: ADMIN });
+  assert.equal(adminAll.status, 200);
 });

@@ -1147,6 +1147,183 @@ export async function ensureArbArcFolder(env, user, caseId) {
   }
 }
 
+/* ---------- الواجهتان القديمتان: المواريث والتحكيم (جداول 2024) ---------- */
+
+const LEGACY_DOC_KIND = (category) => {
+  const c = String(category || '');
+  if (/محضر/.test(c)) return 'محضر جلسة';
+  if (/حصر|بصيرة/.test(c)) return 'بصيرة ملكية';
+  if (/خبير|تقرير/.test(c)) return 'تقرير خبير';
+  if (/حكم/.test(c)) return 'حكم قضائي نهائي';
+  if (/فرز|قسمة/.test(c)) return 'فصل فرز وقسمة';
+  if (/عريضة|دعوى/.test(c)) return 'عريضة دعوى';
+  return 'أخرى';
+};
+
+/** أرشفة ملف ميراث من الواجهة القديمة (/estates/legacy) مع مستنداته */
+export async function syncLegacyEstateToArchive(env, user, estateId) {
+  const row = await env.DB.prepare('SELECT * FROM estate_cases WHERE id = ?').bind(estateId).first();
+  if (!row) return { error: 'ملف الميراث غير موجود', status: 404 };
+  const [heirs, documents] = await Promise.all([
+    env.DB.prepare('SELECT name, relation FROM estate_heirs WHERE estate_id = ? ORDER BY sort_order ASC').bind(estateId).all(),
+    env.DB.prepare('SELECT category, title, file_key, file_name, mime, size FROM estate_documents WHERE estate_id = ? ORDER BY created_at ASC').bind(estateId).all(),
+  ]);
+  const docs = (documents.results || []).map((d) => ({
+    file_key: d.file_key,
+    file_name: d.file_name,
+    mime: d.mime,
+    size: d.size,
+    doc_kind: LEGACY_DOC_KIND(d.category),
+    title: d.title || d.category,
+    tags: d.category,
+  }));
+  const heirRows = heirs.results || [];
+  return syncModuleFolder(env, user, {
+    source: 'estate',
+    caseId: estateId,
+    court_case_no: row.ref,
+    opened_at: row.created_at,
+    title: `قسمة وتركة ${row.deceased_name}`.trim(),
+    subject: row.division_basis || row.notes || `تركة ${row.deceased_name}`,
+    category: 'قسمة وتركات',
+    client_name: `ورثة ${row.deceased_name}`.trim(),
+    client_role: 'وريث',
+    court: row.court || '',
+    stage: 'قسمة فرز شرعي',
+    status: row.status,
+    summary: `تركة ${row.deceased_name} — ${heirRows.length} وارثًا — ${row.authority_type || 'اختيار رضائي'} — الحالة: ${row.status || 'قيد الحصر'}`,
+    tags: ['قسمة', 'تركة', row.ref].filter(Boolean).join(' '),
+    opponents: heirRows.map((h) => ({ name: h.name, role: 'وريث' })),
+    docs,
+    audit_title: `فتح مجلد أرشيف تلقائي لملف الميراث ${row.ref || ''}`.trim(),
+  });
+}
+
+/** أرشفة ملف تحكيم من الواجهة القديمة (/arbitration/legacy) مع اتفاقه ومستنداته وحكمه */
+export async function syncLegacyArbToArchive(env, user, arbId) {
+  const row = await env.DB.prepare('SELECT * FROM arbitration_cases WHERE id = ?').bind(arbId).first();
+  if (!row) return { error: 'ملف التحكيم غير موجود', status: 404 };
+  const parties = parseJson(row.parties_json, []);
+  const docsJson = parseJson(row.docs_json, []);
+  const agreement = parseJson(row.agreement_json, {});
+  const award = parseJson(row.award_json, null) || {};
+  const docs = docsJson
+    .filter((d) => d && d.file_key)
+    .map((d) => ({
+      file_key: d.file_key,
+      file_name: d.file_name,
+      mime: d.mime,
+      size: d.size,
+      doc_kind: LEGACY_DOC_KIND(d.category),
+      title: d.title || d.category || 'مستند تحكيم',
+      tags: d.category || 'مستند تحكيم',
+    }));
+  if (agreement.signed_key) {
+    docs.push({ file_key: agreement.signed_key, file_name: agreement.signed_name, doc_kind: 'أخرى', title: agreement.title || 'اتفاقية تحكيم موقعة', tags: 'اتفاق تحكيم' });
+  }
+  if (award.award_key) {
+    docs.push({ file_key: award.award_key, file_name: award.award_name, doc_kind: 'حكم قضائي نهائي', title: `حكم التحكيم ${row.ref || ''}`.trim(), tags: 'حكم تحكيم' });
+  }
+  const list = Array.isArray(parties) ? parties : [];
+  const claimants = list.filter((p) => /مدعي|محتكم|طالب|المحتكم/.test(String(p?.role || p?.side || '')) && !/ضده|عليه/.test(String(p?.role || '')));
+  const respondents = list.filter((p) => /مدعى عليه|محتكم ضده|ضد/.test(String(p?.role || p?.side || '')));
+  return syncModuleFolder(env, user, {
+    source: 'arbx',
+    caseId: arbId,
+    court_case_no: row.ref,
+    opened_at: row.opened_at || row.created_at,
+    title: `تحكيم — ${row.title || row.subject}`.trim(),
+    subject: row.subject,
+    category: 'تحكيم',
+    client_name: (claimants.length ? claimants : list).map((p) => p?.name).filter(Boolean).join('، ') || 'المحتكم',
+    client_role: 'محكم له',
+    court: 'هيئة التحكيم',
+    stage: 'لجنة تحكيم',
+    status: row.status,
+    summary: `${row.subject || 'نزاع تحكيمي'} — ${row.tribunal_type || 'هيئة ثلاثية'} — الحالة: ${row.status || 'قيد الإعداد'}`,
+    tags: ['تحكيم', row.ref, row.tribunal_type, row.status].filter(Boolean).join(' '),
+    opponents: respondents.map((p) => ({ name: p?.name, role: 'محكم عليه' })),
+    docs,
+    audit_title: `فتح مجلد أرشيف تلقائي لملف التحكيم ${row.ref || ''}`.trim(),
+  });
+}
+
+export async function ensureLegacyEstateArcFolder(env, user, id) {
+  try {
+    return await syncLegacyEstateToArchive(env, user, id);
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureLegacyArbArcFolder(env, user, id) {
+  try {
+    return await syncLegacyArbToArchive(env, user, id);
+  } catch {
+    return null;
+  }
+}
+
+/* ---------- الأرشفة الرجعية: كل الملفات القائمة تُمنح مجلداتها ---------- */
+
+const SYSTEM_ACTOR = { id: 'system', name: 'الأرشفة التلقائية', username: 'system', role: 'admin' };
+const ARC_BACKFILL_VERSION = '2026-12-01-arc-auto-folders';
+
+/**
+ * يمسح كل ملفات المكتب القائمة (قضايا، قسمة/تركات، تحكيم، والواجهتين القديمتين)
+ * وينشئ لكل ملف مجلد أرشيف ويربط حوافظه ومحاضره ومستنداته. يعمل مرة واحدة لكل
+ * قاعدة بيانات، ويُعاد تشغيله يدويًا من /api/arc/sync/all.
+ */
+export async function backfillArchive(env, { force = false, user = SYSTEM_ACTOR } = {}) {
+  await readyArcSchema(env);
+  if (!force) {
+    const done = await env.DB.prepare('SELECT 1 AS done FROM schema_migrations WHERE version = ?')
+      .bind(ARC_BACKFILL_VERSION)
+      .first()
+      .catch(() => null);
+    if (done) return { skipped: true };
+  }
+  const totals = { folders: 0, updated: 0, linked: 0, failed: 0, scanned: 0 };
+  const sources = [
+    ['cases', syncCaseToArchive],
+    ['est_cases', syncEstateToArchive],
+    ['arb_cases', syncArbToArchive],
+    ['estate_cases', syncLegacyEstateToArchive],
+    ['arbitration_cases', syncLegacyArbToArchive],
+  ];
+  for (const [table, sync] of sources) {
+    let rows = [];
+    try {
+      rows = (await env.DB.prepare(`SELECT id FROM ${table}`).all()).results || [];
+    } catch {
+      continue;
+    }
+    for (const row of rows) {
+      totals.scanned += 1;
+      try {
+        const res = await sync(env, user, row.id);
+        if (!res || res.error) {
+          totals.failed += 1;
+          continue;
+        }
+        if (res.created) totals.folders += 1;
+        else totals.updated += 1;
+        totals.linked += Number(res.linked || 0);
+      } catch {
+        totals.failed += 1;
+      }
+    }
+  }
+  await env.DB.prepare(
+    `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)
+     ON CONFLICT(version) DO UPDATE SET applied_at = excluded.applied_at`
+  )
+    .bind(ARC_BACKFILL_VERSION, stamp())
+    .run()
+    .catch(() => {});
+  return totals;
+}
+
 /**
  * معالجة أولية للمسح الضوئي قبل القراءة الضوئية:
  * تدرّج رمادي، تحسين تباين، تقويم ميلان تقريبي باختيار الزاوية الأعلى تباينًا
@@ -1430,6 +1607,19 @@ export async function handleArcRoutes(ctx) {
     const result = seg[3] === 'est' ? await syncEstateToArchive(env, user, seg[4]) : await syncArbToArchive(env, user, seg[4]);
     if (result.error) return fail(result.error, result.status || 400);
     return ok(result);
+  }
+
+  /* ---- مزامنة ملفات الواجهتين القديمتين ---- */
+  if (seg[2] === 'sync' && (seg[3] === 'estate' || seg[3] === 'arbx') && seg[4] && method === 'POST') {
+    const result = seg[3] === 'estate' ? await syncLegacyEstateToArchive(env, user, seg[4]) : await syncLegacyArbToArchive(env, user, seg[4]);
+    if (result.error) return fail(result.error, result.status || 400);
+    return ok(result);
+  }
+
+  /* ---- أرشفة رجعية لكل الملفات القائمة (قضايا وقسمة وتركات وتحكيم) ---- */
+  if (seg[2] === 'sync' && seg[3] === 'all' && method === 'POST') {
+    if (user.role !== 'admin') return fail('الأرشفة الشاملة من صلاحية مدير المكتب', 403);
+    return ok(await backfillArchive(env, { force: true, user }));
   }
 
   /* ---- ملف واحد ---- */

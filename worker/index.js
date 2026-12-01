@@ -26,6 +26,9 @@ import {
   ensureArcFolder,
   ensureEstateArcFolder,
   ensureArbArcFolder,
+  ensureLegacyEstateArcFolder,
+  ensureLegacyArbArcFolder,
+  backfillArchive,
 } from './arc-engine.js';
 import { handleClientRoutes } from './clients-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
@@ -265,6 +268,8 @@ export async function ensureSchema(env) {
     await ensureEstSchema(env);
     await ensureArcSchema(env);
     await ensureLibraryFts(env);
+    // مجلد أرشفة تلقائي لكل ملف قائم (قضايا، قسمة وتركات، تحكيم) — مرة واحدة لكل قاعدة
+    await backfillArchive(env).catch(() => {});
     await env.DB.prepare(
       "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES ('2026-11-23-rebuild-v2', ?)"
     )
@@ -2084,7 +2089,13 @@ async function handleApi(request, env, url) {
   /* ---- البوابة الميدانية للعدول والمهندس المساحي: دخول مستقل بلا حساب مكتب ---- */
   if (seg[1] === 'est' && seg[2] === 'field') {
     const fieldResponse = await handleEstFieldRoutes({ request, env, method, seg, sameOrigin });
-    if (fieldResponse) return fieldResponse;
+    if (fieldResponse) {
+      // رفع الحوافظ أو أرشفة المحاضر ميدانيًا يُربط فورًا بمجلد الأرشيف
+      if (seg[3] === 'cases' && seg[4] && ['POST', 'PUT', 'PATCH'].includes(method) && fieldResponse.status < 300) {
+        await ensureEstateArcFolder(env, { id: 'field', name: 'بوابة الميدان', username: 'field', role: 'clerk' }, seg[4]);
+      }
+      return fieldResponse;
+    }
   }
 
   /* ---- كل ما يلي يتطلب جلسة ---- */
@@ -4009,7 +4020,10 @@ async function handleApi(request, env, url) {
 
   /* ---- ملف التركة الكامل: ورثة/فروض/مواضع/جلسات/محاضر/تراكيز/تدقيق ---- */
   const estateResponse = await handleEstateRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
-  if (estateResponse) return estateResponse;
+  if (estateResponse) {
+    await syncModuleArchive(estateResponse, seg, method, (id) => ensureLegacyEstateArcFolder(env, user, id), 2);
+    return estateResponse;
+  }
 
   /* ---- الأرشيف الذكي والبحث النصي الفائق والربط بالسوابق ---- */
   const arcEngineResponse = await handleArcRoutes({ request, env, method, seg, user, perms, sameOrigin });
@@ -4031,7 +4045,10 @@ async function handleApi(request, env, url) {
 
   /* ---- ملف التحكيم الكامل (الواجهة القديمة): أطراف/هيئة/جلسات/مستندات/مذكرة/اتفاقية/حكم ---- */
   const arbitrationResponse = await handleArbitrationRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
-  if (arbitrationResponse) return arbitrationResponse;
+  if (arbitrationResponse) {
+    await syncModuleArchive(arbitrationResponse, seg, method, (id) => ensureLegacyArbArcFolder(env, user, id), 2);
+    return arbitrationResponse;
+  }
 
   /* ---- ملف الموكل الموحّد ---- */
   const clientResponse = await handleClientRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
@@ -4331,6 +4348,8 @@ async function handleApi(request, env, url) {
       if (moduleKey === 'hearings') await syncNextHearing(env, payload.case_id);
       /* مجلد الأرشيف الذكي يُنشأ تلقائيًا مع أول حفظ للقضية أو أول مستند/محضر */
       if (moduleKey === 'cases') await ensureArcFolder(env, user, payload.id);
+      else if (moduleKey === 'estates') await ensureLegacyEstateArcFolder(env, user, payload.id);
+      else if (moduleKey === 'arbitration') await ensureLegacyArbArcFolder(env, user, payload.id);
       else if (payload.case_id) await ensureArcFolder(env, user, payload.case_id);
       const createdItem = moduleKey === 'cases' && !canViewFinance(user) ? stripCaseFinance(created) : created;
       return json({ ok: true, item: createdItem, warnings: leak }, 201);
@@ -4438,6 +4457,10 @@ async function handleApi(request, env, url) {
         await syncNextHearing(env, row?.case_id);
         if (existing.case_id && existing.case_id !== row?.case_id) await syncNextHearing(env, existing.case_id);
       }
+      // تعديل ملف قضية/تركة/تحكيم حدّث بياناته في مجلد الأرشيف المرتبط
+      if (moduleKey === 'cases') await ensureArcFolder(env, user, id);
+      else if (moduleKey === 'estates') await ensureLegacyEstateArcFolder(env, user, id);
+      else if (moduleKey === 'arbitration') await ensureLegacyArbArcFolder(env, user, id);
       const updatedItem = moduleKey === 'cases' && !canViewFinance(user) ? stripCaseFinance(row) : row;
       return json({ ok: true, item: updatedItem });
     }
@@ -4476,10 +4499,10 @@ async function handleApi(request, env, url) {
  * ويُربط ما أُضيف من حوافظ ومحاضر ومستندات. يقرأ معرّف الملف من المسار أو من
  * جسم الاستجابة عند الإنشاء، ولا يؤثر في الاستجابة الأصلية إن تعذّر.
  */
-async function syncModuleArchive(response, seg, method, ensureFolder) {
+async function syncModuleArchive(response, seg, method, ensureFolder, idIndex = null) {
   if (!response || response.status >= 300 || !['POST', 'PUT', 'PATCH'].includes(method)) return;
-  if (seg?.[2] !== 'cases') return;
-  let caseId = seg[3] || '';
+  if (idIndex == null && seg?.[2] !== 'cases') return;
+  let caseId = seg?.[idIndex ?? 3] || '';
   if (!caseId) {
     try {
       const data = await response.clone().json();
