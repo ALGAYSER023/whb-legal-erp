@@ -11,6 +11,19 @@
  * - المخرجات المطبوعة تأخذ اسم المكتب وشعاره وترويسته من إعدادات المكتب.
  */
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
+import {
+  ARCHIVE_KINDS,
+  ARCHIVE_KIND_LABELS,
+  CASE_CATEGORIES,
+  DOC_KINDS,
+  STAGES,
+  CASE_STATES,
+  CLIENT_ROLES,
+  isPdfDoc,
+  isImageDoc,
+} from '../shared/archive.js';
+
+export { ARCHIVE_KINDS, ARCHIVE_KIND_LABELS, CASE_CATEGORIES, DOC_KINDS, STAGES, CASE_STATES, CLIENT_ROLES };
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -28,41 +41,13 @@ const parseJson = (value, fallback) => {
   }
 };
 
-export const ARCHIVE_KINDS = ['تاريخي', 'ساري', 'مرجع'];
-export const ARCHIVE_KIND_LABELS = {
-  تاريخي: 'أرشيف تاريخي قديم (1990–2025)',
-  ساري: 'قضية سارية قيد الإجراءات',
-  مرجع: 'سابقة ومرجع قانوني للمكتبة الذكية',
-};
-export const CASE_CATEGORIES = [
-  'قسمة وتركات',
-  'مدني',
-  'تجاري',
-  'عقارات وأراضٍ',
-  'أحوال شخصية',
-  'جزائي',
-  'تحكيم',
-];
-export const DOC_KINDS = [
-  'ملف القضية الكلي',
-  'عريضة دعوى',
-  'إجابة ودفع',
-  'محضر جلسة',
-  'تقرير خبير',
-  'بصيرة ملكية',
-  'حكم قضائي نهائي',
-  'فصل فرز وقسمة',
-  'مذكرة ورد',
-  'أخرى',
-];
-export const STAGES = ['ابتدائية', 'استئناف', 'عليا', 'لجنة تحكيم', 'قسمة فرز شرعي'];
-export const CASE_STATES = [
-  'منتهية بحكم قطعي ومنفذة بالكامل',
-  'منتهية بحكم قضائي غير منفذة',
-  'سارية قيد النظر والمرافعة',
-  'منتهية بتصالح واتفاق رضائي',
-];
-export const CLIENT_ROLES = ['مدعي', 'مدعى عليه', 'طالب قسمة', 'وريث', 'محكم له', 'مستأنف', 'مستأنف عليه'];
+/* محركّات الوسائط الثقيلة تُحمّل عند الحاجة فقط وتُحفظ بعد أول تحميل */
+let sharpModule;
+let mupdfModule;
+let tesseractModule;
+const loadSharp = () => (sharpModule ??= import('sharp').then((m) => m.default));
+const loadMupdf = () => (mupdfModule ??= import('mupdf'));
+const loadTesseract = () => (tesseractModule ??= import('tesseract.js'));
 
 /* ==================== تطبيع النص العربي وتجريد الجذور ==================== */
 const DIACRITICS = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u06DD]/g;
@@ -416,17 +401,44 @@ function markSnippet(raw, tokens) {
 }
 
 /* ==================== البحث الفائق ==================== */
-/**
- * بحث موحّد داخل: أسماء الأطراف، أرقام القضايا والأرشيف، الوسوم، وملخص الحكم
- * ونص الصفحات المستخرج. يُرجع رقم الصفحة ومقتطفًا مُميّزًا، ويقيس الزمن فعليًا.
- */
-export async function searchArchive(env, rawQuery, { limit = 20, category = '', kind = '' } = {}) {
-  const started = Date.now();
-  const tokens = queryTokens(rawQuery);
-  const empty = { query: rawQuery, tokens: tokens.map((t) => t.stem), total: 0, ms: Date.now() - started, results: [] };
-  if (!tokens.length) return empty;
+/** جلب صفوف بمعرّفاتها دفعة واحدة بدل استعلام لكل نتيجة */
+async function rowsByIds(env, table, ids = []) {
+  if (!ids.length) return [];
+  try {
+    const rows = await env.DB.prepare(`SELECT * FROM ${table} WHERE id IN (${ids.map(() => '?').join(',')})`)
+      .bind(...ids)
+      .all();
+    return rows.results || [];
+  } catch {
+    return [];
+  }
+}
 
-  const hits = new Map(); // doc_id|page_no -> hit
+/** شكل النتيجة الواحد: تستخدمه ضربات الصفحات وضربات بيانات القضية */
+function hitResult(arc, tokens, { doc = null, hit = null, page = null, matchField = 'نص الصفحة' } = {}) {
+  const body = page?.body || doc?.ocr_text || arc.summary || arc.subject || arc.title;
+  return {
+    arc_id: arc.id,
+    archive_no: arc.archive_no,
+    title: arc.title,
+    category: arc.category,
+    archive_kind: arc.archive_kind,
+    open_year: arc.open_year,
+    client_name: arc.client_name,
+    opponents: parseJson(arc.opponents_json, []),
+    doc_id: doc?.id || '',
+    doc_kind: doc?.doc_kind || '',
+    doc_title: doc ? doc.title || doc.file_name : 'بيانات القضية',
+    page_no: Number(hit?.page_no) || 0,
+    match_field: matchField,
+    snippet: markSnippet(body, tokens),
+    score: Number(hit?.score ?? 1.5),
+  };
+}
+
+/** ضربات الصفحات: FTS5 أولًا ثم بحث ضبابي بالجذور يتجاوز أخطاء الـOCR */
+async function collectHits(env, tokens, limit) {
+  const hits = new Map();
   const ftsQuery = tokens.map((t) => `"${t.stem.replace(/"/g, '')}"*`).join(' OR ');
   try {
     const rows = await env.DB.prepare(
@@ -441,153 +453,92 @@ export async function searchArchive(env, rawQuery, { limit = 20, category = '', 
   } catch {
     /* بلا FTS5 نكمل بالبحث المرن أدناه */
   }
+  if (hits.size >= limit) return hits;
 
-  /* بحث ضبابي/جزئي داخل الصفحات (يتجاوز أخطاء OCR) */
-  if (hits.size < limit) {
-    for (const t of tokens.slice(0, 3)) {
-      const prefix = t.stem.slice(0, 2);
-      if (prefix.length < 2) continue;
-      let rows = { results: [] };
-      try {
-        rows = await env.DB.prepare(
-          `SELECT id AS page_id, doc_id, arc_id, page_no, norm FROM arc_pages
-            WHERE norm LIKE ? ORDER BY page_no ASC LIMIT 300`
-        )
-          .bind(`%${prefix}%`)
-          .all();
-      } catch {
-        rows = { results: [] };
-      }
-      for (const row of rows.results || []) {
-        const words = String(row.norm || '').split(' ');
-        const score = words.some((w) => similarity(w, t.stem) >= 0.62)
-          ? 0.5
-          : words.some((w) => w.startsWith(t.stem))
-            ? 0.8
-            : 0;
-        if (score) hits.set(`${row.doc_id}|${row.page_no}`, { ...row, score });
-      }
+  for (const t of tokens.slice(0, 3)) {
+    const prefix = t.stem.slice(0, 2);
+    if (prefix.length < 2) continue;
+    let rows = [];
+    try {
+      const res = await env.DB.prepare(
+        `SELECT id AS page_id, doc_id, arc_id, page_no, norm FROM arc_pages
+          WHERE norm LIKE ? ORDER BY page_no ASC LIMIT 300`
+      )
+        .bind(`%${prefix}%`)
+        .all();
+      rows = res.results || [];
+    } catch {
+      rows = [];
+    }
+    for (const row of rows) {
+      const words = String(row.norm || '').split(' ');
+      const score = words.some((w) => similarity(w, t.stem) >= 0.62) ? 0.5 : words.some((w) => w.startsWith(t.stem)) ? 0.8 : 0;
+      if (score) hits.set(`${row.doc_id}|${row.page_no}`, { ...row, score });
     }
   }
+  return hits;
+}
 
-  /* مطابقة بيانات القضية نفسها (الاسم/الرقم/الوسم/الملخص) */
-  const caseHits = new Map();
-  const like = `%${normalizeArabic(rawQuery)}%`;
+/** مطابقة بيانات القضية نفسها (الاسم/الرقم/الوسم/الملخص) */
+async function findCaseMatches(env, rawQuery, { category = '', kind = '' } = {}) {
+  const extra = [category ? 'AND category = ?' : '', kind ? 'AND archive_kind = ?' : ''].join(' ');
   try {
     const rows = await env.DB.prepare(
-      `SELECT * FROM arc_cases WHERE search_text LIKE ? ${category ? 'AND category = ?' : ''} ${
-        kind ? 'AND archive_kind = ?' : ''
-      } ORDER BY updated_at DESC LIMIT 25`
+      `SELECT * FROM arc_cases WHERE search_text LIKE ? ${extra} ORDER BY updated_at DESC LIMIT 25`
     )
-      .bind(like, ...[category, kind].filter(Boolean))
+      .bind(`%${normalizeArabic(rawQuery)}%`, ...[category, kind].filter(Boolean))
       .all();
-    for (const row of rows.results || []) caseHits.set(row.id, row);
+    return new Map((rows.results || []).map((row) => [row.id, row]));
   } catch {
-    /* تجاهل */
+    return new Map();
   }
+}
 
-  const docIds = [...new Set([...hits.values()].map((h) => h.doc_id))].slice(0, 60);
-  const docs = new Map();
-  if (docIds.length) {
-    try {
-      const rows = await env.DB.prepare(
-        `SELECT * FROM arc_documents WHERE id IN (${docIds.map(() => '?').join(',')})`
-      )
-        .bind(...docIds)
-        .all();
-      for (const d of rows.results || []) docs.set(d.id, d);
-    } catch {
-      /* تجاهل */
-    }
-  }
-  const arcIds = [...new Set([...[...hits.values()].map((h) => h.arc_id), ...caseHits.keys()])].slice(0, 60);
-  const cases = new Map();
-  if (arcIds.length) {
-    try {
-      const rows = await env.DB.prepare(`SELECT * FROM arc_cases WHERE id IN (${arcIds.map(() => '?').join(',')})`)
-        .bind(...arcIds)
-        .all();
-      for (const c of rows.results || []) cases.set(c.id, c);
-    } catch {
-      /* تجاهل */
-    }
-  }
+/**
+ * بحث موحّد داخل: أسماء الأطراف، أرقام القضايا والأرشيف، الوسوم، وملخص الحكم
+ * ونص الصفحات المستخرج. يُرجع رقم الصفحة ومقتطفًا مُميّزًا، ويقيس الزمن فعليًا.
+ */
+export async function searchArchive(env, rawQuery, { limit = 20, category = '', kind = '' } = {}) {
+  const started = Date.now();
+  const tokens = queryTokens(rawQuery);
+  const summaryTokens = tokens.map((t) => t.stem);
+  if (!tokens.length) return { query: rawQuery, tokens: summaryTokens, total: 0, ms: Date.now() - started, results: [] };
 
-  /* الصفحات النصية لبناء المقتطفات */
-  const pageRows = new Map();
-  const limited = [...hits.values()].slice(0, 40);
-  for (const hit of limited) {
-    try {
-      const page = await env.DB.prepare('SELECT id, body, norm FROM arc_pages WHERE id = ?').bind(hit.page_id).first();
-      if (page) pageRows.set(hit.page_id, page);
-    } catch {
-      /* تجاهل */
-    }
-  }
+  const hits = await collectHits(env, tokens, limit);
+  const caseHits = await findCaseMatches(env, rawQuery, { category, kind });
+  const pageHits = [...hits.values()].slice(0, 40);
+
+  const [docRows, arcRows, pageRows] = await Promise.all([
+    rowsByIds(env, 'arc_documents', [...new Set(pageHits.map((h) => h.doc_id))].slice(0, 60)),
+    rowsByIds(env, 'arc_cases', [...new Set([...pageHits.map((h) => h.arc_id), ...caseHits.keys()])].slice(0, 60)),
+    rowsByIds(env, 'arc_pages', [...new Set(pageHits.map((h) => h.page_id))]),
+  ]);
+  const docs = new Map(docRows.map((d) => [d.id, d]));
+  const cases = new Map(arcRows.map((c) => [c.id, c]));
+  const pages = new Map(pageRows.map((p) => [p.id, p]));
 
   const results = [];
-  for (const hit of limited) {
+  for (const hit of pageHits) {
     const doc = docs.get(hit.doc_id);
     const arc = cases.get(hit.arc_id);
     if (!doc || !arc) continue;
     if (category && arc.category !== category) continue;
     if (kind && arc.archive_kind !== kind) continue;
-    const page = pageRows.get(hit.page_id);
-    const tokensForSnippet = tokens;
-    results.push({
-      arc_id: arc.id,
-      archive_no: arc.archive_no,
-      title: arc.title,
-      category: arc.category,
-      archive_kind: arc.archive_kind,
-      open_year: arc.open_year,
-      client_name: arc.client_name,
-      opponents: parseJson(arc.opponents_json, []),
-      doc_id: doc.id,
-      doc_kind: doc.doc_kind,
-      doc_title: doc.title || doc.file_name,
-      page_no: Number(hit.page_no) || 1,
-      match_field: 'نص الصفحة',
-      snippet: markSnippet(page?.body || doc.ocr_text, tokensForSnippet),
-      score: Number(hit.score || 0),
-    });
+    results.push(hitResult(arc, tokens, { doc, hit, page: pages.get(hit.page_id) }));
   }
   for (const arc of caseHits.values()) {
     if (results.some((r) => r.arc_id === arc.id)) continue;
-    results.push({
-      arc_id: arc.id,
-      archive_no: arc.archive_no,
-      title: arc.title,
-      category: arc.category,
-      archive_kind: arc.archive_kind,
-      open_year: arc.open_year,
-      client_name: arc.client_name,
-      opponents: parseJson(arc.opponents_json, []),
-      doc_id: '',
-      doc_kind: '',
-      doc_title: 'بيانات القضية',
-      page_no: 0,
-      match_field: 'بيانات الأرشيف',
-      snippet: markSnippet(arc.summary || arc.subject || arc.title, tokens),
-      score: 1.5,
-    });
+    results.push(hitResult(arc, tokens, { matchField: 'بيانات الأرشيف' }));
   }
   results.sort((a, b) => b.score - a.score);
 
-  return {
-    query: rawQuery,
-    tokens: tokens.map((t) => t.stem),
-    total: results.length,
-    ms: Date.now() - started,
-    results: results.slice(0, limit),
-  };
+  return { query: rawQuery, tokens: summaryTokens, total: results.length, ms: Date.now() - started, results: results.slice(0, limit) };
 }
 
 /* ==================== الاقتراح الذكي للسوابق ==================== */
 export async function similarArchive(env, { query = '', arcId = '', limit = 6 } = {}) {
   let seed = query;
   let category = '';
-  let exclude = arcId;
   if (arcId) {
     const row = await env.DB.prepare('SELECT * FROM arc_cases WHERE id = ?').bind(arcId).first();
     if (row) {
@@ -596,30 +547,35 @@ export async function similarArchive(env, { query = '', arcId = '', limit = 6 } 
     }
   }
   if (!tokensOf(seed).length) return { items: [], ms: 0, seed };
+
   const found = await searchArchive(env, seed, { limit: limit * 5 });
-  const seen = new Set([exclude]);
+  const candidates = await rowsByIds(
+    env,
+    'arc_cases',
+    [...new Set(found.results.map((r) => r.arc_id).filter((id) => id && id !== arcId))].slice(0, limit * 5)
+  );
+  const byId = new Map(candidates.map((c) => [c.id, c]));
+  const seen = new Set([arcId]);
   const items = [];
   for (const r of found.results) {
-    if (!r.arc_id || seen.has(r.arc_id)) continue;
+    if (items.length >= limit) break;
+    if (seen.has(r.arc_id)) continue;
+    const arc = byId.get(r.arc_id);
+    if (!arc) continue;
+    if (category && arc.category !== category) continue;
     seen.add(r.arc_id);
-    if (category) {
-      const row = await env.DB.prepare('SELECT category FROM arc_cases WHERE id = ?').bind(r.arc_id).first();
-      if (row && row.category !== category) continue;
-    }
-    const arc = await env.DB.prepare('SELECT * FROM arc_cases WHERE id = ?').bind(r.arc_id).first();
     items.push({
       ...r,
-      year: arc?.open_year || null,
-      status: arc?.status || '',
-      court: arc?.court || '',
-      citation: [arc?.archive_no, arc?.court, arc?.open_year].filter(Boolean).join(' — '),
+      year: arc.open_year || null,
+      status: arc.status || '',
+      court: arc.court || '',
+      citation: [arc.archive_no, arc.court, arc.open_year].filter(Boolean).join(' — '),
       insert_text:
-        (arc?.summary || '').trim() ||
-        `نقتبس من الأرشيف رقم ${arc?.archive_no} (${arc?.title}) ما قرّره ${arc?.court || 'القضاء'} بتاريخ ${
-          arc?.judgment_date || '...'
+        (arc.summary || '').trim() ||
+        `نقتبس من الأرشيف رقم ${arc.archive_no} (${arc.title}) ما قرّره ${arc.court || 'القضاء'} بتاريخ ${
+          arc.judgment_date || '...'
         }: ${String(r.snippet || '').replace(/<\/?mark>/g, '')}`,
     });
-    if (items.length >= limit) break;
   }
   return { items, ms: found.ms, seed };
 }
@@ -1333,7 +1289,7 @@ export async function backfillArchive(env, { force = false, user = SYSTEM_ACTOR 
 async function preprocessScan(bytes) {
   if (process.env.WHB_OCR_PREPROCESS === '0') return bytes;
   try {
-    const { default: sharp } = await import('sharp');
+    const sharp = await loadSharp();
     const base = sharp(Buffer.from(bytes)).rotate().grayscale().normalize();
     const probe = await base
       .clone()
@@ -1384,7 +1340,7 @@ async function preprocessScan(bytes) {
  * فلا حاجة إلى تحويل يدوي لملفات PDF الكبيرة.
  */
 export async function pdfPagesToImages(bytes, { maxPages = 100, dpi = 200 } = {}) {
-  const mupdf = await import('mupdf');
+  const mupdf = await loadMupdf();
   const doc = mupdf.Document.openDocument(Buffer.from(bytes), 'application/pdf');
   const total = doc.countPages();
   const limit = Math.min(total, Math.max(1, maxPages));
@@ -1719,11 +1675,8 @@ export async function handleArcRoutes(ctx) {
   if (seg[2] === 'docs' && seg[3] && seg[4] === 'ocr' && method === 'POST') {
     const doc = await env.DB.prepare('SELECT * FROM arc_documents WHERE id = ?').bind(seg[3]).first();
     if (!doc) return fail('المستند غير موجود', 404);
-    const mime = String(doc.mime || '').toLowerCase();
-    const name = String(doc.file_name || '');
-    const isImage = mime.startsWith('image/');
-    const isPdf = mime === 'application/pdf' || /\.pdf$/i.test(name);
-    if (!isImage && !isPdf) {
+    const isPdf = isPdfDoc(doc.mime, doc.file_name);
+    if (!isImageDoc(doc.mime) && !isPdf) {
       return fail('القراءة الضوئية متاحة للصور وملفات PDF الممسوحة فقط', 422);
     }
     const bytes = await fileBytes(env, doc.file_key);
@@ -1745,7 +1698,7 @@ export async function handleArcRoutes(ctx) {
     }
     let worker;
     try {
-      const tesseract = await import('tesseract.js');
+      const tesseract = await loadTesseract();
       worker = await tesseract.createWorker('ara', 1, {
         langPath: process.env.WHB_OCR_LANG_PATH || undefined,
         cachePath: process.env.WHB_OCR_CACHE || undefined,

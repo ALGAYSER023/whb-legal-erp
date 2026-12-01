@@ -2,6 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import {
+  ARCHIVE_KIND_LABELS,
+  CASE_CATEGORIES,
+  CASE_STATES,
+  CLIENT_ROLES,
+  DOC_KINDS,
+  STAGES,
+  isImageDoc,
+  isOcrDoc,
+  isPdfDoc,
+} from '../../shared/archive.js';
 
 /**
  * الأرشيف الذكي والبحث النصي الفائق والربط بالسوابق.
@@ -11,32 +22,10 @@ import { useAuth } from '../lib/auth';
 
 type AnyRow = Record<string, any>;
 
-const KINDS: [string, string][] = [
-  ['تاريخي', 'أرشيف تاريخي قديم 1990م–2025م'],
-  ['ساري', 'قضية سارية قيد الإجراءات'],
-  ['مرجع', 'سابقة ومرجع قانوني للمكتبة الذكية'],
-];
-const CATEGORIES = ['قسمة وتركات', 'مدني', 'تجاري', 'عقارات وأراضٍ', 'أحوال شخصية', 'جزائي', 'تحكيم'];
-const CLIENT_ROLES = ['مدعي', 'مدعى عليه', 'طالب قسمة', 'وريث', 'محكم له', 'مستأنف', 'مستأنف عليه'];
-const STAGES = ['ابتدائية', 'استئناف', 'عليا', 'لجنة تحكيم', 'قسمة فرز شرعي'];
-const STATES = [
-  'سارية قيد النظر والمرافعة',
-  'منتهية بحكم قطعي ومنفذة بالكامل',
-  'منتهية بحكم قضائي غير منفذة',
-  'منتهية بتصالح واتفاق رضائي',
-];
-const DOC_KINDS = [
-  'ملف القضية الكلي',
-  'عريضة دعوى',
-  'إجابة ودفع',
-  'محضر جلسة',
-  'تقرير خبير',
-  'بصيرة ملكية',
-  'حكم قضائي نهائي',
-  'فصل فرز وقسمة',
-  'مذكرة ورد',
-  'أخرى',
-];
+/* القوائم تأتي من ملف مشترك واحد مع المحرك — لا نسخة ثانية هنا */
+const KINDS: [string, string][] = Object.entries(ARCHIVE_KIND_LABELS) as [string, string][];
+const CATEGORIES = CASE_CATEGORIES;
+const STATES = CASE_STATES;
 
 const blank = (): AnyRow => ({
   id: '',
@@ -749,8 +738,8 @@ function DocumentRow({
 }) {
   const [text, setText] = useState(doc.ocr_text || '');
   const [tags, setTags] = useState((doc.tags || []).join('، '));
-  const isImage = String(doc.mime || '').startsWith('image/');
-  const isPdf = String(doc.mime || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(String(doc.file_name || ''));
+  const isImage = isImageDoc(doc.mime);
+  const isPdf = isPdfDoc(doc.mime, doc.file_name);
   return (
     <div className="arc-doc">
       <div className="arc-result-head">
@@ -785,7 +774,7 @@ function DocumentRow({
         <button className="btn primary small" onClick={() => onSave(text, tags)}>
           حفظ النص المدقق
         </button>
-        {(isImage || isPdf) && (
+        {isOcrDoc(doc.mime, doc.file_name) && (
           <button className="btn ghost small" disabled={busy === `ocr-${doc.id}`} onClick={onOcr}>
             {busy === `ocr-${doc.id}` ? 'جارٍ القراءة…' : isPdf ? 'تشغيل OCR على صفحات PDF' : 'تشغيل OCR المحلي'}
           </button>
