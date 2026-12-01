@@ -55,13 +55,25 @@ export async function readOffice(env) {
   const map = {};
   for (const row of rows.results || []) map[row.setting_key] = row.setting_value;
   const letter = parseJson(map.minute_letterhead);
+  // هوية النسخة المباعة: اسم المكتب من ملف الترخيص ما دامت الإعدادات لم تُخصّص بعد
+  const licensedOffice = env?.LICENSE?.office;
+  const licenseName =
+    typeof licensedOffice === 'string' ? licensedOffice : String(licensedOffice?.name || '').trim();
+  const defaultName = BRAND.full;
+  const name = String(letter.officeName || '').trim();
+  const resolvedName = name && name !== defaultName ? name : licenseName || name || defaultName;
+  const defaultFooter = `${BRAND.full} — ${BRAND.tagline}`;
+  const footer = String(letter.footer || '').trim();
   const office = {
-    name: String(letter.officeName || BRAND.full).trim() || BRAND.full,
+    name: resolvedName,
     department: String(letter.department || '').trim(),
     address: String(letter.address || '').trim(),
     phone: String(letter.phone || '').trim(),
     email: String(letter.email || '').trim(),
-    footer: String(letter.footer || `${BRAND.full} — ${BRAND.tagline}`).trim(),
+    footer:
+      footer && footer !== defaultFooter
+        ? footer
+        : [resolvedName, String(letter.department || '').trim()].filter(Boolean).join(' — ') || defaultFooter,
     nameEn: String(letter.officeNameEn || '').trim(),
     specialties: String(letter.specialties || letter.department || '').trim(),
     manager: String(letter.managerName || '').trim(),

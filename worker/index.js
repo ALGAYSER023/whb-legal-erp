@@ -1114,13 +1114,22 @@ async function readOfficeSettings(env) {
     letter = {};
   }
   const rem = parseReminderSettings(map);
+  // اسم المكتب من الترخيص ما لم تُخصّصه الإعدادات — لنسخة تُباع لأي مكتب
+  const licensedOffice = env?.LICENSE?.office;
+  const licenseName =
+    typeof licensedOffice === 'string' ? licensedOffice : String(licensedOffice?.name || '').trim();
+  const configuredName = String(letter.officeName || '').trim();
+  const resolvedName =
+    configuredName && configuredName !== BRAND.full ? configuredName : licenseName || configuredName || BRAND.full;
+  const defaultFooter = `${BRAND.full} — ${BRAND.tagline}`;
+  const configuredFooter = String(letter.footer || '').trim();
   const officeLinks = {};
   for (const field of OFFICE_LINK_FIELDS) {
     officeLinks[field.key] =
       field.kind === 'phone' ? normalizeWhatsAppNumber(letter[field.key]) : normalizeOfficeUrl(letter[field.key]);
   }
   return {
-    office_name: letter.officeName || BRAND.full,
+    office_name: resolvedName,
     name_en: letter.officeNameEn || '',
     specialties: letter.specialties || letter.department || '',
     manager_name: letter.managerName || '',
@@ -1132,7 +1141,10 @@ async function readOfficeSettings(env) {
     address: letter.address || '',
     phone: letter.phone || '',
     email: letter.email || '',
-    letterhead: letter.footer || `${BRAND.full} — ${BRAND.tagline}`,
+    letterhead:
+      configuredFooter && configuredFooter !== defaultFooter
+        ? configuredFooter
+        : [resolvedName, String(letter.department || '').trim()].filter(Boolean).join(' — ') || defaultFooter,
     logo_key: letter.logoKey || '',
     ...officeLinks,
     brand_name: BRAND.full,
