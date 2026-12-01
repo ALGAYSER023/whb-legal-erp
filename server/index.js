@@ -68,6 +68,30 @@ const env = {
   },
 };
 
+/**
+ * الاسم الذي يظهر في سجل التشغيل إنجليزي فقط: طرفية Windows قد لا تدعم العربية
+ * فيظهر الاسم مقطّعًا. يُستخدم الاسم الإنجليزي من إعدادات المكتب إن وُجد،
+ * وإلا يُحذف الاسم من السطر ولا يُطبع اسم الترخيص العربي في السجل.
+ */
+function latinOfficeName(value) {
+  const text = String(value || '').trim();
+  return text && /^[\x20-\x7e]+$/.test(text) ? text : '';
+}
+
+async function officeNameForLog() {
+  try {
+    const row = await db
+      .prepare("SELECT setting_value FROM office_settings WHERE setting_key = 'minute_letterhead'")
+      .first();
+    const letter = JSON.parse(row?.setting_value || '{}');
+    const english = latinOfficeName(letter?.officeNameEn);
+    if (english) return english;
+  } catch {
+    /* غياب الإعدادات لا يمنع تشغيل الخادم */
+  }
+  return latinOfficeName(license.getStatus().office);
+}
+
 const app = new Hono();
 
 /**
@@ -172,9 +196,13 @@ app.post('/api/license/activate', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   try {
     const status = license.activate(String(body.key || ''));
-    console.log(
-      `License activated for ${status.office} — ${status.perpetual ? 'perpetual license' : `valid until ${status.expires_at}`}`
-    );
+    const licenseLabel = [
+      await officeNameForLog(),
+      status.perpetual ? 'perpetual license' : `valid until ${status.expires_at}`,
+    ]
+      .filter(Boolean)
+      .join(' - ');
+    console.log(`License activated: ${licenseLabel}`);
     return c.json({ ok: true, license: status });
   } catch (e) {
     return c.json({ error: e.message || 'مفتاح التفعيل غير صالح' }, 400);
@@ -264,14 +292,18 @@ const reminderTimer = setInterval(reminderTick, 60 * 60 * 1000);
 reminderTimer.unref?.();
 
 const licenseStatus = license.getStatus(await activeUserCount());
+const licenseOfficeName = licenseStatus.licensed ? await officeNameForLog() : '';
 
 const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, (info) => {
   console.log(`\n${BRAND.nameEn} server running on port ${info.port}`);
   console.log(`  Hardware ID: ${licenseStatus.hardware_id}`);
   if (licenseStatus.licensed) {
-    console.log(
-      `  License verified: ${licenseStatus.office} — ${licenseStatus.perpetual ? 'perpetual' : `valid until ${licenseStatus.expires_at}`} — ${licenseStatus.max_users} user(s)`
-    );
+    const licenseParts = [
+      licenseOfficeName,
+      licenseStatus.perpetual ? 'perpetual' : `valid until ${licenseStatus.expires_at}`,
+      `${licenseStatus.max_users} user(s)`,
+    ].filter(Boolean);
+    console.log(`  License verified: ${licenseParts.join(' - ')}`);
   } else {
     console.log('  License not activated.');
     console.log('    Open the app and enter the activation key bound to the Hardware ID above.');
