@@ -1122,10 +1122,10 @@ async function readOfficeSettings(env) {
   const licenseName =
     typeof licensedOffice === 'string' ? licensedOffice : String(licensedOffice?.name || '').trim();
   const configuredName = String(letter.officeName || '').trim();
+  const proceduralName =
+    configuredName === BRAND.full || /WHB\s*Lex/i.test(configuredName) || /وَهْب\s*ليكس/.test(configuredName);
   const resolvedName =
-    configuredName && configuredName !== BRAND.full ? configuredName : licenseName || configuredName || BRAND.full;
-  const defaultFooter = `${BRAND.full} — ${BRAND.tagline}`;
-  const configuredFooter = String(letter.footer || '').trim();
+    configuredName && !proceduralName ? configuredName : licenseName || 'مكتب المحاماة';
   const officeLinks = {};
   for (const field of OFFICE_LINK_FIELDS) {
     officeLinks[field.key] =
@@ -1136,6 +1136,7 @@ async function readOfficeSettings(env) {
     name_en: letter.officeNameEn || '',
     specialties: letter.specialties || letter.department || '',
     manager_name: letter.managerName || '',
+    manager_title: letter.managerTitle || '',
     license_no: letter.licenseNo || '',
     template: ['royal', 'classic', 'modern'].includes(letter.template) ? letter.template : 'royal',
     mark: letter.mark === 'logo' || letter.mark === 'scales' ? letter.mark : 'both',
@@ -1143,11 +1144,10 @@ async function readOfficeSettings(env) {
     department: letter.department || '',
     address: letter.address || '',
     phone: letter.phone || '',
+    mobile: letter.mobile || '',
     email: letter.email || '',
     letterhead:
-      configuredFooter && configuredFooter !== defaultFooter
-        ? configuredFooter
-        : [resolvedName, String(letter.department || '').trim()].filter(Boolean).join(' — ') || defaultFooter,
+      [resolvedName, String(letter.department || '').trim()].filter(Boolean).join(' — ') || 'مكتب المحاماة',
     logo_key: letter.logoKey || '',
     ...officeLinks,
     brand_name: BRAND.full,
@@ -2215,6 +2215,7 @@ async function handleApi(request, env, url) {
       name_en: 'officeNameEn',
       specialties: 'specialties',
       manager_name: 'managerName',
+      manager_title: 'managerTitle',
       license_no: 'licenseNo',
       template: 'template',
       mark: 'mark',
@@ -2222,6 +2223,7 @@ async function handleApi(request, env, url) {
       department: 'department',
       address: 'address',
       phone: 'phone',
+      mobile: 'mobile',
       email: 'email',
       letterhead: 'footer',
       logo_key: 'logoKey',

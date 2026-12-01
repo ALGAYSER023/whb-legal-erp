@@ -79,9 +79,11 @@ export function normalizeOffice(office = {}) {
     nameEn: String(office.nameEn || office.name_en || '').trim(),
     specialties: String(office.specialties || office.department || '').trim(),
     manager: String(office.manager || office.manager_name || '').trim(),
+    managerTitle: String(office.managerTitle || office.manager_title || '').trim(),
     license: String(office.license || office.license_no || '').trim(),
     address: String(office.address || '').trim(),
     phone: String(office.phone || '').trim(),
+    mobile: String(office.mobile || office.mobile_phone || '').trim(),
     whatsapp: String(office.whatsapp || '').trim(),
     email: String(office.email || '').trim(),
     website: String(office.website || '').trim(),
@@ -104,21 +106,17 @@ export function templateFont(template, font) {
   return stacks[template] || stacks.royal;
 }
 
-/** رأس الترويسة: يمين عربي · وسط ميزان/شعار · يسار إنجليزي + ترخيص */
+/** رأس الترويسة: اسم المكتب والمحامي يمينًا · ميزان/شعار وسطًا · إنجليزي وترخيص يسارًا */
 export function letterheadHeaderHtml(officeInput, { font } = {}) {
   const o = normalizeOffice(officeInput);
   const p = paletteOf(o.template);
   const showLogo = o.logoSrc && o.mark !== 'scales';
   const showScales = o.mark !== 'logo';
-  const lic = [
-    o.license ? `ترخيص: ${ltr(o.license)}` : '',
-    o.manager ? `المسؤول: ${esc(o.manager)}` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const lawyer = [o.manager, o.managerTitle].filter(Boolean).join(' — ');
   return `<header class="lh lh-${o.template}" style="font-family:${templateFont(o.template, font)}">
     <div class="lh-side lh-right">
       <div class="lh-ar">${esc(o.name)}</div>
+      ${lawyer ? `<div class="lh-lawyer">${esc(lawyer)}</div>` : ''}
       ${o.specialties ? `<div class="lh-spec">${esc(o.specialties)}</div>` : ''}
     </div>
     <div class="lh-center">
@@ -127,7 +125,7 @@ export function letterheadHeaderHtml(officeInput, { font } = {}) {
     </div>
     <div class="lh-side lh-left">
       ${o.nameEn ? `<div class="lh-en">${esc(o.nameEn)}</div>` : ''}
-      ${lic ? `<div class="lh-lic">${lic}</div>` : ''}
+      ${o.license ? `<div class="lh-lic">ترخيص: ${ltr(o.license)}</div>` : ''}
     </div>
   </header>
   <div class="lh-rule"><span></span></div>`;
@@ -142,6 +140,7 @@ export function letterheadFooterHtml(officeInput, { pageLabel = true } = {}) {
   const line1 = [
     o.address,
     o.phone ? `هاتف: ${ltr(o.phone)}` : '',
+    o.mobile ? `جوال: ${ltr(o.mobile)}` : '',
     o.whatsapp ? `واتساب: ${ltr(o.whatsapp)}` : '',
   ]
     .filter(Boolean)
@@ -205,7 +204,8 @@ export function letterheadSheetCss({ template = 'royal', font = '', scope = '' }
   ${sel('.lh-side')} { display:flex; flex-direction:column; gap:1mm; }
   ${sel('.lh-right')} { text-align:right; }
   ${sel('.lh-left')} { text-align:left; }
-  ${sel('.lh-ar')} { font-size:16.5pt; font-weight:700; line-height:1.3; color:var(--lh-ink); }
+  ${sel('.lh-ar')} { font-size:17pt; font-weight:700; line-height:1.3; color:var(--lh-ink); letter-spacing:.2px; }
+  ${sel('.lh-lawyer')} { font-size:10pt; font-weight:700; color:var(--lh-ink2); line-height:1.5; }
   ${sel('.lh-spec')} { font-size:8.6pt; color:${specColor}; font-weight:600; }
   ${sel('.lh-en')} { font-size:10pt; font-weight:700; color:var(--lh-ink2); letter-spacing:.6px; text-transform:uppercase; }
   ${sel('.lh-lic')} { font-size:7.8pt; color:#6b7383; line-height:1.55; }

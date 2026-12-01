@@ -33,8 +33,29 @@ test('الأكليشة: الترويسة تحمل الاسمين والتخصص�
   assert.match(html, /Al Noor Law Firm/);
   assert.match(html, /للمحاماة والاستشارات القانونية والتحكيم/);
   assert.match(html, /ترخيص: <span[^>]*>12345<\/span>/);
+  assert.match(html, /أحمد النور/);
   assert.match(html, /lh-scales/);
   assert.match(html, /lh-royal/);
+  assert.doesNotMatch(html, /وَهْب|WHB\s*Lex/i);
+});
+
+test('الأكليشة: اسم المحامي وصفته تحت اسم المكتب والتذييل بلا اسم النظام', () => {
+  const html = letterheadHeaderHtml({
+    ...office,
+    managerTitle: 'المحامي والمستشار القانوني',
+  });
+  const nameIndex = html.indexOf('مكتب النور للمحاماة');
+  const lawyerIndex = html.indexOf('أحمد النور — المحامي والمستشار القانوني');
+  assert.ok(nameIndex > -1 && lawyerIndex > nameIndex, 'اسم المحامي يجب أن يلي اسم المكتب');
+  const footer = letterheadFooterHtml({ ...office, mobile: '733444555' });
+  assert.match(footer, /جوال: <span[^>]*>733444555<\/span>/);
+  assert.doesNotMatch(footer, /وَهْب|WHB\s*Lex/i);
+});
+
+test('الأكليشة: الموقع الإلكتروني يُخفى تلقائيًا عند تركه فارغًا', () => {
+  const footer = letterheadFooterHtml({ ...office, website: '' });
+  assert.match(footer, /الهاتف|هاتف:/);
+  assert.doesNotMatch(footer, /الموقع الإلكتروني/);
 });
 
 test('الأكليشة: سمة خط الترويسة كاملة ولا تُقطع بعلامات الاقتباس', () => {

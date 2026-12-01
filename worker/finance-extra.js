@@ -202,7 +202,7 @@ export async function handleFinanceRoutes(ctx) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} — ${esc(row.reference || row.id.slice(0, 8))}</title>
 <style>
-  ${sheetStyles({ page: 'A5 landscape' })}
+  ${sheetStyles({ page: 'A5 landscape', office })}
   .sheet { width:190mm; min-height:120mm; padding:12mm; border-top:6px solid var(--navy); }
   h2 { text-align:center; margin:14px 0 2px; font-size:21px; letter-spacing:1px; color:var(--navy); }
   .voucher-meta { display:flex; justify-content:space-between; gap:10px; font-size:11px; color:var(--muted); margin-top:8px; }

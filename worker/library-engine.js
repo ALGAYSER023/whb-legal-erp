@@ -652,7 +652,7 @@ const LIB_PRINT_CSS = `
 async function printArticle(env, arc) {
   const office = await readOffice(env);
   return `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${esc(`${arc.number} — ${arc.title || ''}`)}</title>
-  <style>${LIB_PRINT_CSS}${sheetStyles()}</style></head><body>
+  <style>${LIB_PRINT_CSS}${sheetStyles({ office })}</style></head><body>
   ${letterheadHeader(office)}
   <h1>${esc(citationOf(arc))}</h1>
   <div class="meta">${esc(arc.doc_title || '')}${arc.source ? ` · ${esc(arc.source)}` : ''}${arc.edition ? ` · ${esc(arc.edition)}` : ''}</div>

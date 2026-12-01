@@ -330,11 +330,8 @@ async function arbOffice(env) {
   if (licenseName && (!office.name || office.name === BRAND.full)) {
     office.name = String(licenseName).trim().slice(0, 200);
   }
-  // لا يظهر اسم المنتج في مطبوعات التحكيم: التذييل الافتراضي يصير بيانات المكتب
-  const defaultFooter = `${BRAND.full} — ${BRAND.tagline}`;
-  if (!office.footer || office.footer === defaultFooter) {
-    office.footer = [office.name, office.department].filter(Boolean).join(' — ');
-  }
+  // لا يظهر اسم المنتج في مطبوعات التحكيم: التذييل دائمًا بيانات المكتب
+  office.footer = [office.name, office.specialties || office.department].filter(Boolean).join(' — ');
   return office;
 }
 
@@ -346,7 +343,7 @@ function arbSheet({ office, kind, title, ref, date, bodyHtml, extraCss = '' }) {
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} — ${esc(office.name)}</title>
-<style>${sheetStyles({ page: 'A4 portrait' })}
+  <style>${sheetStyles({ page: 'A4 portrait', office })}
   .arb-band { display:flex; justify-content:space-between; gap:10px; font-size:11.5px; color:var(--muted); margin-top:10px; }
   .arb-section { margin: 14px 0; }
   .arb-section h3 { font-size: 13.5px; color: var(--navy); margin: 0 0 6px; border-bottom: 1px solid #e3e8f2; padding-bottom: 4px; }

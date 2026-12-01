@@ -57,7 +57,12 @@ function heirAreaText(asset, pct) {
 
 function header(doc, office, { kind, stamp }) {
   doc.rightLine(office.name, 16, NAVY);
-  const contact = [office.department, office.address, office.phone, office.email].filter(Boolean).join(' · ');
+  const lawyer = [office.manager, office.managerTitle].filter(Boolean).join(' — ');
+  if (lawyer) doc.rightLine(lawyer, 10, NAVY);
+  if (office.specialties) doc.rightLine(office.specialties, 8, GOLD);
+  const contact = [office.address, office.phone ? `هاتف: ${office.phone}` : '', office.mobile ? `جوال: ${office.mobile}` : '', office.email]
+    .filter(Boolean)
+    .join(' · ');
   if (contact) doc.rightLine(contact, 8, MUTED);
   doc.rule(GOLD, 1.6, 4);
   doc.rightLine(

@@ -160,6 +160,9 @@ function headerXml(office) {
     'w:hdr',
     [
       line(o.name, { bold: true, size: 34 }),
+      o.manager
+        ? line([o.manager, o.managerTitle].filter(Boolean).join(' — '), { bold: true, size: 20, color: '1C3F7D' })
+        : '',
       o.specialties ? line(o.specialties, { size: 18, color: '7D6631' }) : '',
       o.nameEn ? line(o.nameEn, { size: 20, color: '1C3F7D' }, border) : line(' ', {}, border),
     ].join('')
@@ -168,7 +171,12 @@ function headerXml(office) {
 
 function footerXml(office) {
   const o = normalizeOffice(office);
-  const l1 = [o.address, o.phone ? `هاتف: ${o.phone}` : '', o.whatsapp ? `واتساب: ${o.whatsapp}` : '']
+  const l1 = [
+    o.address,
+    o.phone ? `هاتف: ${o.phone}` : '',
+    o.mobile ? `جوال: ${o.mobile}` : '',
+    o.whatsapp ? `واتساب: ${o.whatsapp}` : '',
+  ]
     .filter(Boolean)
     .join(' | ');
   const l2 = [
@@ -185,7 +193,7 @@ function footerXml(office) {
       field('PAGE', '1') +
       `<w:r>${rPr({ size: 16 })}<w:t> من </w:t></w:r>` +
       field('NUMPAGES', '1'),
-    { align: 'center', style: '', spacing: false, border: 'top' }
+    { align: 'left', style: '', spacing: false, border: 'top' }
   );
   return part('w:ftr', [l1 ? line(l1, grey) : '', l2 ? line(l2, grey) : '', page].join(''));
 }

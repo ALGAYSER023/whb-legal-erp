@@ -49,7 +49,7 @@ test('الترويسة تستمد اسم المكتب من الترخيص عند
   assert.match(footer, /مكتب النور للمحاماة والاستشارات/);
 });
 
-test('إعدادات المكتب تتقدم على اسم الترخيص، وتُحترم الترويسة والتذييل المخصصان', async () => {
+test('إعدادات المكتب تتقدم على اسم الترخيص، والتذييل بيانات المكتب فقط', async () => {
   const { env } = await makeEnv('مكتب الترخيص');
   await saveLetterhead(env, {
     officeName: 'مكتب الرشاد للمحاماة',
@@ -62,19 +62,34 @@ test('إعدادات المكتب تتقدم على اسم الترخيص، وت
   const office = await readOffice(env);
   assert.equal(office.name, 'مكتب الرشاد للمحاماة');
   assert.equal(office.nameEn, 'Al-Rashad Law Office');
-  assert.equal(office.footer, 'ترويسة مخصصة — صنعاء');
+  assert.match(office.footer, /مكتب الرشاد للمحاماة/);
+  assert.ok(!office.footer.includes('وَهْب'));
   assert.equal(office.department, 'المحاماة والاستشارات القانونية');
 
   const header = letterheadHeaderHtml(office);
   assert.match(header, /مكتب الرشاد للمحاماة/);
+  assert.match(header, /الأستاذ محمد الرشاد/);
   assert.doesNotMatch(header, /مكتب الترخيص/);
-  assert.match(letterheadFooterHtml(office), /ترويسة مخصصة/);
+  assert.match(letterheadFooterHtml(office), /مكتب الرشاد للمحاماة/);
 });
 
-test('غياب الترخيص والإعدادات يعيد هوية المنتج الافتراضية بلا كسر', async () => {
+test('غياب الترخيص والإعدادات: اسم عام بديل ولا يظهر اسم النظام إطلاقًا', async () => {
   const { env } = await makeEnv(null);
   const office = await readOffice(env);
-  assert.ok(office.name.length > 0);
+  assert.equal(office.name, 'مكتب المحاماة');
   assert.ok(office.footer.length > 0);
-  assert.match(letterheadHeaderHtml(office), new RegExp(office.name.slice(0, 6)));
+  const header = letterheadHeaderHtml(office);
+  const footer = letterheadFooterHtml(office);
+  assert.match(header, /مكتب المحاماة/);
+  assert.doesNotMatch(header, /وَهْب|WHB\s*Lex/i);
+  assert.doesNotMatch(footer, /وَهْب|WHB\s*Lex/i);
+});
+
+test('اسم المكتب القديم المطابق لهوية النظام لا يُطبع ويُستبدل باسم الترخيص', async () => {
+  const { env } = await makeEnv('مكتب العدالة للمحاماة');
+  await saveLetterhead(env, { officeName: 'وَهْب ليكس | WHB Lex' });
+  const office = await readOffice(env);
+  assert.equal(office.name, 'مكتب العدالة للمحاماة');
+  assert.doesNotMatch(letterheadHeaderHtml(office), /وَهْب|WHB\s*Lex/i);
+  assert.doesNotMatch(letterheadFooterHtml(office), /وَهْب|WHB\s*Lex/i);
 });

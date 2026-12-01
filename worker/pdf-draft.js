@@ -373,15 +373,28 @@ export class PdfDoc {
     this.pages.forEach((content, index) => {
       const saved = this.content;
       this.content = content;
-      const footerText = `${office.footer || office.name} — صفحة ${index + 1} من ${total}`;
-      const glyphs = shapeWord(footerText);
+      const contact = [
+        office.address,
+        office.phone ? `هاتف: ${office.phone}` : '',
+        office.mobile ? `جوال: ${office.mobile}` : '',
+        office.whatsapp ? `واتساب: ${office.whatsapp}` : '',
+        office.email,
+        office.website ? office.website.replace(/^https?:\/\//, '') : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const glyphs = shapeWord(contact);
       const size = 7.5;
       const width = widthOf(glyphs, size);
+      const pageGlyphs = shapeWord(`صفحة ${index + 1} من ${total}`);
+      content.push(`${this.color(LINE)} ${MARGIN} 46 ${(PAGE_W - MARGIN * 2).toFixed(2)} 0.6 re f`);
+      if (glyphs.length) {
+        content.push(
+          `BT /F1 ${size} Tf ${this.color(MUTED)} 1 0 0 1 ${Math.max(MARGIN, (PAGE_W - width) / 2).toFixed(2)} 34 Tm <${this.hex(glyphs)}> Tj ET`
+        );
+      }
       content.push(
-        `${this.color(LINE)} ${MARGIN} 46 ${(PAGE_W - MARGIN * 2).toFixed(2)} 0.6 re f`
-      );
-      content.push(
-        `BT /F1 ${size} Tf ${this.color(MUTED)} 1 0 0 1 ${((PAGE_W - width) / 2).toFixed(2)} 34 Tm <${this.hex(glyphs)}> Tj ET`
+        `BT /F1 ${size} Tf ${this.color(MUTED)} 1 0 0 1 ${MARGIN.toFixed(2)} 24 Tm <${this.hex(pageGlyphs)}> Tj ET`
       );
       this.content = saved;
     });

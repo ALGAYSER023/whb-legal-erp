@@ -623,7 +623,7 @@ async function qrSvg(value) {
 
 const pageShell = (office, title, body) => `<!doctype html><html lang="ar" dir="rtl"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title><style>${PRINT_CSS}${sheetStyles()}</style></head>
+<title>${esc(title)}</title><style>${PRINT_CSS}${sheetStyles({ office })}</style></head>
 <body>${body}${letterheadFooter(office)}</body></html>`;
 
 async function printCover(env, arc) {

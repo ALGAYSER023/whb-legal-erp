@@ -59,24 +59,22 @@ export async function readOffice(env) {
   const licensedOffice = env?.LICENSE?.office;
   const licenseName =
     typeof licensedOffice === 'string' ? licensedOffice : String(licensedOffice?.name || '').trim();
-  const defaultName = BRAND.full;
   const name = String(letter.officeName || '').trim();
-  const resolvedName = name && name !== defaultName ? name : licenseName || name || defaultName;
-  const defaultFooter = `${BRAND.full} — ${BRAND.tagline}`;
-  const footer = String(letter.footer || '').trim();
+  /* اسم النظام القديم لا يظهر أبدًا على الورق: يُعامَل كأنه غير مضبوط */
+  const proceduralName = name === BRAND.full || /WHB\s*Lex/i.test(name) || /وَهْب\s*ليكس/.test(name);
+  const resolvedName = name && !proceduralName ? name : licenseName || 'مكتب المحاماة';
   const office = {
     name: resolvedName,
     department: String(letter.department || '').trim(),
     address: String(letter.address || '').trim(),
     phone: String(letter.phone || '').trim(),
+    mobile: String(letter.mobile || '').trim(),
     email: String(letter.email || '').trim(),
-    footer:
-      footer && footer !== defaultFooter
-        ? footer
-        : [resolvedName, String(letter.department || '').trim()].filter(Boolean).join(' — ') || defaultFooter,
+    footer: [resolvedName, String(letter.department || '').trim()].filter(Boolean).join(' — '),
     nameEn: String(letter.officeNameEn || '').trim(),
     specialties: String(letter.specialties || letter.department || '').trim(),
     manager: String(letter.managerName || '').trim(),
+    managerTitle: String(letter.managerTitle || '').trim(),
     license: String(letter.licenseNo || '').trim(),
     template: TEMPLATE_IDS.includes(letter.template) ? letter.template : 'royal',
     mark: letter.mark === 'logo' || letter.mark === 'scales' ? letter.mark : 'both',

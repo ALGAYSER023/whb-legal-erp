@@ -95,7 +95,7 @@ function arbPrintPage({ office, record, parties, arbitrators, kind, title, bodyH
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} — ${esc(office.name)}</title>
-<style>${sheetStyles({ page: 'A4 portrait' })}
+<style>${sheetStyles({ page: 'A4 portrait', office })}
   .arb-section { margin-bottom: 14px; }
   .arb-section h3 { font-size: 14px; color: var(--navy); margin: 0 0 4px; padding-bottom: 3px; border-bottom: 1px solid #e3e8f2; }
   .arb-section .body { margin-top: 6px; }

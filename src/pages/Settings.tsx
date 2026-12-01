@@ -461,9 +461,11 @@ export default function Settings() {
     nameEn: settings.name_en,
     specialties: settings.specialties,
     manager: settings.manager_name,
+    managerTitle: settings.manager_title,
     license: settings.license_no,
     address: settings.address,
     phone: settings.phone,
+    mobile: settings.mobile,
     whatsapp: settings.whatsapp,
     email: settings.email,
     website: settings.website,
@@ -523,6 +525,7 @@ export default function Settings() {
             {field('office_name', 'اسم المكتب')}
             {field('department', 'القسم')}
             {field('phone', 'الهاتف')}
+            {field('mobile', 'الجوال')}
             {field('email', 'البريد')}
             <div className="span-2 office-links-heading">
               <strong>الموقع ومنصات التواصل</strong>
@@ -597,6 +600,7 @@ export default function Settings() {
               {field('name_en', 'اسم المكتب بالإنجليزية')}
               {field('specialties', 'التخصصات (تحت الاسم العربي)')}
               {field('manager_name', 'اسم المحامي / المدير')}
+              {field('manager_title', 'الصفة (مثال: المحامي والمستشار القانوني)')}
               {field('license_no', 'رقم القيد / الترخيص')}
               <label>
                 قالب الأكليشة
