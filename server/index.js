@@ -172,7 +172,9 @@ app.post('/api/license/activate', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   try {
     const status = license.activate(String(body.key || ''));
-    console.log(`✔ تم تفعيل النظام لصالح ${status.office} حتى ${status.perpetual ? 'ترخيص دائم' : status.expires_at}`);
+    console.log(
+      `License activated for ${status.office} — ${status.perpetual ? 'perpetual license' : `valid until ${status.expires_at}`}`
+    );
     return c.json({ ok: true, license: status });
   } catch (e) {
     return c.json({ error: e.message || 'مفتاح التفعيل غير صالح' }, 400);
@@ -249,8 +251,8 @@ async function reminderTick() {
     const res = await runHearingReminders(env);
     if (res.created || res.client_sent || res.client_failed) {
       console.log(
-        `تنبيهات الجلسات: ${res.created} تنبيهًا داخليًا، ${res.client_sent} تذكير موكل` +
-          (res.client_failed ? `، تعذر ${res.client_failed}` : '')
+        `Hearing reminders: ${res.created} in-app alert(s), ${res.client_sent} client reminder(s) sent` +
+          (res.client_failed ? `, ${res.client_failed} failed` : '')
       );
     }
   } catch (e) {
@@ -264,24 +266,24 @@ reminderTimer.unref?.();
 const licenseStatus = license.getStatus(await activeUserCount());
 
 const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, (info) => {
-  console.log(`\n${BRAND.full} — الخادم المحلي يعمل على المنفذ ${info.port}`);
-  console.log(`  رقم الجهاز: ${licenseStatus.hardware_id}`);
+  console.log(`\n${BRAND.nameEn} server running on port ${info.port}`);
+  console.log(`  Hardware ID: ${licenseStatus.hardware_id}`);
   if (licenseStatus.licensed) {
     console.log(
-      `  الترخيص: ${licenseStatus.office} — ${licenseStatus.perpetual ? 'دائم' : `حتى ${licenseStatus.expires_at}`} — ${licenseStatus.max_users} مستخدمًا`
+      `  License verified: ${licenseStatus.office} — ${licenseStatus.perpetual ? 'perpetual' : `valid until ${licenseStatus.expires_at}`} — ${licenseStatus.max_users} user(s)`
     );
   } else {
-    console.log(`  ⚠ الترخيص غير مفعّل: ${licenseStatus.message}`);
-    console.log(`    افتح النظام وأدخل مفتاح التفعيل المرتبط برقم الجهاز أعلاه.`);
+    console.log('  License not activated.');
+    console.log('    Open the app and enter the activation key bound to the Hardware ID above.');
   }
-  console.log(`  تشفير الملفات: AES-256-GCM (بصمة المفتاح ${cryptoBox.fingerprint})`);
-  for (const url of lanUrls()) console.log(`  ${url}   (${url}/mobile للهواتف)`);
-  console.log(`  قاعدة البيانات: ${paths.db} (WAL)`);
-  console.log(`  الملفات: ${paths.storage} (مشفّرة)\n`);
+  console.log(`  File encryption: AES-256-GCM (key fingerprint ${cryptoBox.fingerprint})`);
+  for (const url of lanUrls()) console.log(`  ${url}   (mobile: ${url}/mobile)`);
+  console.log(`  Database: ${paths.db} (WAL)`);
+  console.log(`  Storage: ${paths.storage} (encrypted)\n`);
 });
 
 function shutdown() {
-  console.log('\nإيقاف الخادم…');
+  console.log('\nStopping server...');
   clearInterval(reminderTimer);
   stopRemoteAccess();
   try {
