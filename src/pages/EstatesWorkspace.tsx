@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, fileUrl, fmtDate, fmtMoney, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Field } from '../components/FormField';
+import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import { SIGNER_CAPACITIES } from '../../shared/signer-capacity.js';
 
 /* ==================================================================== */
@@ -683,16 +684,24 @@ function FileTab({ data, id, canEdit, run }: { data: any; id: string; canEdit: b
 
       <div className="card arb-card">
         <h3>محرر الصياغة — الكتل الإلزامية</h3>
-        {[
-          ['preamble', 'الديباجة وتأصيل المسألة الإرثية'],
-          ['facts', 'الوقائع وبيان المسح وتقييم التركة والمخططات الهندسية'],
-          ['concentration', 'تراكيز السهام'],
-          ['distribution', 'الفروز'],
-        ].map(([key, label]) => (
-          <Field key={key} label={label}>
-            <textarea rows={5} value={draft[key] || ''} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
-          </Field>
-        ))}
+        <div className="draft-editor">
+          <div className="draft-editor-text">
+            {[
+              ['preamble', 'الديباجة وتأصيل المسألة الإرثية'],
+              ['facts', 'الوقائع وبيان المسح وتقييم التركة والمخططات الهندسية'],
+              ['concentration', 'تراكيز السهام'],
+              ['distribution', 'الفروز'],
+            ].map(([key, label]) => (
+              <Field key={key} label={label}>
+                <textarea rows={5} value={draft[key] || ''} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+              </Field>
+            ))}
+          </div>
+          <LegalAssistantPanel
+            context={`${draft.preamble || ''} ${draft.facts || ''} ${data?.case?.deceased_name || ''}`}
+            onInsert={(t) => setDraft((d: AnyRow) => ({ ...d, preamble: d.preamble ? `${d.preamble}\n\n${t}` : t }))}
+          />
+        </div>
         <button
           className="btn primary"
           disabled={!canEdit}

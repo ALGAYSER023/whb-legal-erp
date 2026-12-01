@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import LegalAssistantPanel from '../components/LegalAssistantPanel';
 
 /* ==================================================================== */
 /* أدوات مساعدة                                                          */
@@ -1323,22 +1324,30 @@ function AwardTab({
 
       {award && (
         <div className="card arb-card">
-          <h3>أولاً: الأسباب والحيثيات</h3>
-          <textarea
-            rows={10}
-            value={reasons}
-            disabled={!canEdit || locked || award.status === 'signed'}
-            onChange={(e) => setReasons(e.target.value)}
-            placeholder="تفريغ أسباب الحكم وحيثياته…"
-          />
-          <h3 style={{ marginTop: 16 }}>ثانياً: منطوق الحكم</h3>
-          <textarea
-            rows={6}
-            value={operative}
-            disabled={!canEdit || locked || award.status === 'signed'}
-            onChange={(e) => setOperative(e.target.value)}
-            placeholder="منطوق الحكم النهائي…"
-          />
+          <div className="draft-editor">
+            <div className="draft-editor-text">
+              <h3>أولاً: الأسباب والحيثيات</h3>
+              <textarea
+                rows={10}
+                value={reasons}
+                disabled={!canEdit || locked || award.status === 'signed'}
+                onChange={(e) => setReasons(e.target.value)}
+                placeholder="تفريغ أسباب الحكم وحيثياته…"
+              />
+              <h3 style={{ marginTop: 16 }}>ثانياً: منطوق الحكم</h3>
+              <textarea
+                rows={6}
+                value={operative}
+                disabled={!canEdit || locked || award.status === 'signed'}
+                onChange={(e) => setOperative(e.target.value)}
+                placeholder="منطوق الحكم النهائي…"
+              />
+            </div>
+            <LegalAssistantPanel
+              context={`${reasons} ${operative}`}
+              onInsert={(t) => setReasons((r: string) => (r ? `${r}\n\n${t}` : t))}
+            />
+          </div>
           {canEdit && !locked && award.status !== 'signed' && (
             <div className="row-actions">
               <button
