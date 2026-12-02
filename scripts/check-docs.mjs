@@ -164,11 +164,11 @@ for (const file of docs) {
  *   status-manifest openRisks=16 tests=90 testFiles=13 high=3 mid=6 low=7 statusDate=2026-12-02
  * تُقارن بالحالة في STATUS.md، فأي تغيير في الوثيقة بلا إعادة توليد PDF يفشل الفحص.
  */
-function checkStatusPdf() {
-  const pdfPath = join(ROOT, 'public', 'AUDIT_REPORT.pdf');
+function checkStatusPdf(fileName) {
+  const pdfPath = join(ROOT, 'public', fileName);
   const statusPath = join(ROOT, 'STATUS.md');
   if (!existsSync(pdfPath)) {
-    problems.push('public/AUDIT_REPORT.pdf غير موجود — التقرير المُقدَّم للعملاء مفقود');
+    problems.push(`public/${fileName} غير موجود — التقرير المُقدَّم للعملاء مفقود`);
     return;
   }
   if (!existsSync(statusPath)) {
@@ -179,7 +179,7 @@ function checkStatusPdf() {
   const stamp = /status-manifest\s+([^)\r\n]+)/.exec(pdf);
   if (!stamp) {
     problems.push(
-      'public/AUDIT_REPORT.pdf — لا يحمل بصمة status-manifest، فلا يمكن التحقق أنه مبني من STATUS.md (أعد توليده)'
+      `public/${fileName} — لا يحمل بصمة status-manifest، فلا يمكن التحقق أنه مبني من STATUS.md (أعد توليده)`
     );
     return;
   }
@@ -224,7 +224,7 @@ function checkStatusPdf() {
     if (want === null || want === undefined) continue;
     if (Number(manifest[key]) !== want) {
       problems.push(
-        `public/AUDIT_REPORT.pdf — ${label} فيه ${manifest[key] ?? 'غائب'} وSTATUS.md يقول ${want} (أعد توليد التقرير)`
+        `public/${fileName} — ${label} فيه ${manifest[key] ?? 'غائب'} وSTATUS.md يقول ${want} (أعد توليد التقرير)`
       );
     }
   }
@@ -238,7 +238,8 @@ function checkStatusPdf() {
   }
 }
 
-checkStatusPdf();
+checkStatusPdf('AUDIT_REPORT.pdf');
+checkStatusPdf('FULL_SYSTEM_REPORT.pdf');
 
 if (!existsSync(join(ROOT, 'README.md'))) {
   problems.push('README.md غير موجود — هل يعمل الفحص من جذر المشروع؟');
@@ -252,6 +253,6 @@ if (problems.length) {
 }
 
 console.log(
-  `✔ فحص التوثيق: ${docs.length} ملفًا، ${checkedLinks} رابطًا داخليًا، تقرير PDF مطابق لـSTATUS.md، لا معلومات متقادمة` +
+  `✔ فحص التوثيق: ${docs.length} ملفًا، ${checkedLinks} رابطًا داخليًا، تقريرا PDF مطابقان لـSTATUS.md، لا معلومات متقادمة` +
     (viteVersion ? ` (Vite ${viteVersion}، react-router ${routerVersion})` : '')
 );

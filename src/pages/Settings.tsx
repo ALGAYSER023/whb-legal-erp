@@ -1351,9 +1351,9 @@ export default function Settings() {
             <span className="pill">PDF</span>
           </header>
           <p className="muted">
-            تقرير الفحص الشامل للنظام: البنية والتقنيات، الوحدات والميزات، الأمان وسجل الرقابة، العمل المحلي والشبكة
-            الداخلية، التراخيص والحماية التجارية، وجاهزية نسخة سطح المكتب — مع الأدلة وأسماء الملفات والنواقص
-            المتبقية.
+            تقريران محدّثان من التوثيق الحالي: التقرير الشامل (البنية والتقنيات، الوحدات والميزات، الأمان، الاختبارات،
+            المخاطر والقرارات) وتقرير الحالة (ما يعمل الآن، والمخاطر المفتوحة، وما ينتظر تحققًا). يحمل كل منهما
+            بصمة أرقام يقارنها CI بحالة المشروع، فلا يبقى تقرير قديم معروضًا.
           </p>
           <p className="muted small">
             AUDIT_REPORT.pdf صار تقرير حالة محدّثًا من STATUS.md: ما يعمل الآن، والمخاطر المفتوحة مرتّبة بالشدّة،
@@ -1366,7 +1366,7 @@ export default function Settings() {
               download="FULL_SYSTEM_REPORT.pdf"
               rel="noreferrer"
             >
-              تنزيل FULL_SYSTEM_REPORT.pdf
+              FULL_SYSTEM_REPORT.pdf (التقرير الشامل)
             </a>
             <a className="btn ghost small" href="/AUDIT_REPORT.pdf" download="AUDIT_REPORT.pdf" rel="noreferrer">
               AUDIT_REPORT.pdf (مؤرشف — الحالة في STATUS.md)
