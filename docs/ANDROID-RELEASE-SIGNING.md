@@ -11,6 +11,9 @@
 
 ## 0) الطريق السريع: من الصفر إلى APK موقّع
 
+> **أوامر هذا القسم هي المرجع الوحيد.** الأقسام 2 و4 و5 تشرح القرارات والاحتياطات فقط
+> وتحيل إلى الخطوات هنا بدل تكرار الأوامر، حتى لا تتباعد نسخها لاحقًا.
+
 الـworkflow يتحقق من ثلاثة أشياء فقط: أن `ANDROID_KEYSTORE_BASE64` يُنتج ملفًا غير فارغ، وأن
 `keytool -list -alias` يفتحه بكلمة سر المخزن، وأن بصمة `apksigner` للـAPK تساوي
 `ANDROID_CERT_SHA256` بعد تجاهل النقطتين وحالة الأحرف. الخطوات التالية مبنية على هذه الشروط حرفيًا.
@@ -44,22 +47,22 @@ keytool -list -v -keystore whb-release.jks -alias whb-upload | grep -i "SHA256:"
 
 ```bash
 # Linux
-base64 -w0 whb-release.jks > whb-release.b64
+base64 -w0 whb-release.jks > whb-release.jks.b64
 
 # macOS
-base64 -i whb-release.jks | tr -d '\n' > whb-release.b64
+base64 -i whb-release.jks | tr -d '\n' > whb-release.jks.b64
 ```
 
 PowerShell:
 
 ```powershell
-[IO.File]::WriteAllText("whb-release.b64", [Convert]::ToBase64String([IO.File]::ReadAllBytes("whb-release.jks")))
+[IO.File]::WriteAllText("whb-release.jks.b64", [Convert]::ToBase64String([IO.File]::ReadAllBytes("whb-release.jks")))
 ```
 
 **تحقّق قبل الرفع** — أكثر سبب لفشل الخطوة 12:
 
 ```bash
-base64 -d whb-release.b64 | cmp - whb-release.jks && echo "التطابق سليم"
+base64 -d whb-release.jks.b64 | cmp - whb-release.jks && echo "التطابق سليم"
 ```
 
 ### 4. إضافة الأسرار الخمسة
@@ -69,7 +72,7 @@ GitHub → المستودع → **Settings → Secrets and variables → Actions
 
 | الاسم | القيمة |
 |---|---|
-| `ANDROID_KEYSTORE_BASE64` | محتوى `whb-release.b64` كاملًا كسطر واحد |
+| `ANDROID_KEYSTORE_BASE64` | محتوى `whb-release.jks.b64` كاملًا كسطر واحد |
 | `ANDROID_KEYSTORE_PASSWORD` | كلمة سر المخزن |
 | `ANDROID_KEY_ALIAS` | `whb-upload` |
 | `ANDROID_KEY_PASSWORD` | كلمة سر المفتاح (نفس السابقة) |
@@ -78,7 +81,7 @@ GitHub → المستودع → **Settings → Secrets and variables → Actions
 أو بالـCLI من مجلد فيه الملفات:
 
 ```bash
-gh secret set ANDROID_KEYSTORE_BASE64 < whb-release.b64
+gh secret set ANDROID_KEYSTORE_BASE64 < whb-release.jks.b64
 gh secret set ANDROID_KEYSTORE_PASSWORD --body "كلمة السر"
 gh secret set ANDROID_KEY_ALIAS --body "whb-upload"
 gh secret set ANDROID_KEY_PASSWORD --body "كلمة السر"
@@ -138,33 +141,16 @@ gh run watch
 
 ## 2) إنشاء الـkeystore مرة واحدة
 
-على جهاز موثوق (ليس على الخادم) وبعد تثبيت JDK:
-
-```bash
-keytool -genkeypair \
-  -keystore whb-release.jks \
-  -alias whb-upload \
-  -keyalg RSA -keysize 4096 -sigalg SHA256withRSA \
-  -validity 10000 \
-  -storetype JKS \
-  -dname "CN=WHB Lex, OU=Mobile, O=WHB Legal, L=Sanaa, C=YE"
-```
+الأمر نفسه في **القسم 0 ← الخطوة 1**، ويُنفّذ على جهاز موثوق (وليس على الخادم) بعد تثبيت JDK.
+هذه ملاحظات القرار التي لا تظهر في الأمر المختصر:
 
 - `-alias whb-upload` هو الاسم الذي ستضعه في السر `ANDROID_KEY_ALIAS` (يمكن تغييره، لكن ثبّته).
 - `-validity 10000` ≈ 27 سنة. **لا تجعل الصلاحية قصيرة**: لا يمكن تجديد شهادة تطبيق منشور.
-- سيسألك keytool عن كلمة سر المخزن (`storepass`) وكلمة سر المفتاح (`keypass`).
-  استخدم كلمتين قويتين ومختلفتين، واحفظهما في مدير كلمات مرور.
-- `-storetype JKS` مقبول لـAPK؛ إن استخدمت PKCS12 (الافتراضي في JDK الحديث) فالأمر نفسه
-  يعمل، وتصبح كلمة سر المفتاح هي نفس كلمة سر المخزن — عندها اجعل السرّين متطابقين.
-
-### التحقق من البصمة
-
-```bash
-keytool -list -v -keystore whb-release.jks -alias whb-upload
-```
-
-خذ سطر `SHA256:` (بصيغة `AA:BB:...`) — هذه هي قيمة السر `ANDROID_CERT_SHA256`.
-الـworkflow يزيل النقط والمسافات ويقارنها ببصمة الـAPK الناتج، ويفشل إن اختلفت.
+- نستخدم `-storetype PKCS12` (افتراضي JDK الحديث) بكلمة سر واحدة للمخزن والمفتاح، لأن
+  الخطوة 12 في الـworkflow تفتح المخزن بـ`ANDROID_KEYSTORE_PASSWORD` وحدها. نسخة `JKS`
+  بكلمتين مختلفتين تعمل أيضًا، لكنها تعني سرّين يجب حفظهما بدل واحد.
+- البصمة تُستخرج بـ**القسم 0 ← الخطوة 2**. الـworkflow يزيل النقط والمسافات ويقارن البصمة
+  ببصمة شهادة الـAPK الناتج، ويفشل إن اختلفت.
 
 ---
 
@@ -185,42 +171,20 @@ keytool -list -v -keystore whb-release.jks -alias whb-upload
 
 ## 4) تحويل الـkeystore إلى base64
 
-السر `ANDROID_KEYSTORE_BASE64` يجب أن يحتوي الملف كاملًا بترميز base64 **بلا فواصل أسطر**.
+الأوامر في **القسم 0 ← الخطوة 3** (Linux وmacOS وPowerShell).
 
-Linux:
+القاعدة الوحيدة التي يجب تذكّرها: السر `ANDROID_KEYSTORE_BASE64` يجب أن يحتوي الملف كاملًا
+بترميز base64 **بلا فواصل أسطر**. ولهذا يوجد في الخطوة 3 تحقق إلزامي بـ`cmp` قبل الرفع،
+لأن الترميز بفواصل أسطر يجعل الملف المستخرج فارغًا أو تالفًا عند فكّه في الـworkflow.
 
-```bash
-base64 -w0 whb-release.jks > whb-release.jks.b64
-```
-
-macOS:
-
-```bash
-base64 -i whb-release.jks | tr -d '\n' > whb-release.jks.b64
-```
-
-PowerShell (ويندوز):
-
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("whb-release.jks")) | Set-Clipboard
-```
-
-انسخ المحتوى إلى السر مباشرة. لا تحفظ نسخة `.b64` داخل المشروع، واحذفها بعد الرفع.
+لا تحفظ نسخة `.b64` داخل المشروع، واحذفها بعد الرفع.
 
 ---
 
 ## 5) إضافة الأسرار إلى المستودع
 
-GitHub → المستودع → **Settings → Secrets and variables → Actions → New repository secret**.
-أضف الخمسة كلها بنفس الأسماء:
-
-| السر | القيمة |
-|---|---|
-| `ANDROID_KEYSTORE_BASE64` | محتوى الملف بعد ترميز base64 (سطر واحد) |
-| `ANDROID_KEYSTORE_PASSWORD` | كلمة سر المخزن |
-| `ANDROID_KEY_ALIAS` | `whb-upload` (أو الاسم الذي اخترته) |
-| `ANDROID_KEY_PASSWORD` | كلمة سر المفتاح |
-| `ANDROID_CERT_SHA256` | بصمة SHA-256 للشهادة من `keytool -list -v` |
+المسار: GitHub → المستودع → **Settings → Secrets and variables → Actions → New repository secret**.
+الأسماء الخمسة وقيمة كل واحد في جدول **القسم 0 ← الخطوة 4**، ومعها أوامر `gh secret set`.
 
 بعد الحفظ لا يمكن قراءة قيم الأسرار مرة أخرى — يمكن استبدالها فقط. لذلك احفظ الأصل في خزنتك.
 قيم الأسرار لا تظهر في سجلات الـworkflow، والملف المستخرج يُحذف في نهاية كل بناء
