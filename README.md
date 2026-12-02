@@ -33,8 +33,10 @@ npm run dev        # http://localhost:5173
 
 **سطح المكتب:** `npm run electron` للتشغيل التطويري، و`npm run dist:win` لبناء مثبّت NSIS في `release/`.
 
-> `npm run electron` يحتاج تنزيل ثنائي Electron مرة واحدة: `node node_modules/electron/install.js`،
-> لأن `ignore-scripts=true` يمنع تنزيله أثناء `npm ci`. (`npm run dist:win` يتولّى التنزيل بنفسه.)
+> `npm ci` لا ينزّل ثنائي Electron لأن `ignore-scripts=true`، لكن لا يلزم أمر يدوي: حزمة `electron`
+> تنزّله تلقائيًا عند أول تشغيل (`npm run electron` يطبع `Downloading Electron binary...`)،
+> و`electron-builder` ينزّل نسخته المستقلة عند `npm run dist:win` (تحقّقنا: `label=electron progress=100%`).
+> بناء مثبّت Windows على لينكس يتوقّف في خطوة `wine` النهائية، لذا استخدم Windows أو الـworkflow.
 
 **أندرويد:** `npm run android:apk` (debug)، و`npm run android:release` يتطلب أسرار التوقيع — راجع [docs/ANDROID-RELEASE-SIGNING.md](docs/ANDROID-RELEASE-SIGNING.md). البناءات الجاهزة تُنتَج في GitHub Actions (`.github/workflows/`) وتُنزَّل من قسم Artifacts.
 
