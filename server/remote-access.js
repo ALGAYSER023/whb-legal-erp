@@ -9,6 +9,8 @@
  *
  * كل المسارات هنا للمدير فقط، وتتحقق من نفس الأصل (CSRF)، وتُسجَّل في audit_trail.
  * لا يُشغَّل أي نفق تلقائيًا: التشغيل فعل صريح من شاشة الإعدادات.
+ * وكل نفق يُغلق تلقائيًا بعد مدة محدودة (WHB_TUNNEL_TTL_MIN أو ttl_minutes في الطلب)
+ * مع إشعار للمدير وسجل تدقيق؛ حتى لا يبقى منفذ مفتوح على الإنترنت بالسهو.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -18,8 +20,90 @@ import { currentUser } from '../worker/index.js';
 const ALLOWED_MODES = new Set(['cloudflared', 'tailscale']);
 const TUNNEL_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
 
-let active = null; // { mode, url, pid, startedAt, note, serveStarted }
+const DEFAULT_TTL_MINUTES = 120;
+const MIN_TTL_MINUTES = 5;
+const MAX_TTL_MINUTES = 1440;
+
+let active = null; // { mode, url, pid, startedAt, note, serveStarted, ttlMinutes, expiresAt }
 let starting = false;
+let autoStopCancel = null;
+
+/**
+ * مدة تشغيل النفق بالدقائق: قيمة الطلب (إن صحّت) تتقدّم على WHB_TUNNEL_TTL_MIN،
+ * ثم الافتراضي. تُقصّ دائمًا بين 5 دقائق و1440 دقيقة (يوم) فلا نفق أبدي.
+ */
+export function resolveTunnelTtlMinutes(requested, env = process.env) {
+  const fromEnv = Number(env?.WHB_TUNNEL_TTL_MIN);
+  const fromRequest = Number(requested);
+  const base =
+    Number.isFinite(fromRequest) && fromRequest > 0
+      ? fromRequest
+      : Number.isFinite(fromEnv) && fromEnv > 0
+        ? fromEnv
+        : DEFAULT_TTL_MINUTES;
+  return Math.min(Math.max(Math.round(base), MIN_TTL_MINUTES), MAX_TTL_MINUTES);
+}
+
+/**
+ * يجدول إغلاق النفق مرة واحدة بعد ttlMs، ويعيد دالة إلغاء آمنة التكرار.
+ * مفصولة عن حالة الوحدة لتُختبر مباشرة.
+ */
+export function scheduleTunnelAutoStop({ ttlMs, onExpire, timers = { setTimeout, clearTimeout } }) {
+  let fired = false;
+  const handle = timers.setTimeout(() => {
+    if (fired) return;
+    fired = true;
+    onExpire();
+  }, ttlMs);
+  handle?.unref?.();
+  return function cancel() {
+    if (fired) return;
+    fired = true;
+    timers.clearTimeout(handle);
+  };
+}
+
+function disarmAutoStop() {
+  if (!autoStopCancel) return;
+  autoStopCancel();
+  autoStopCancel = null;
+}
+
+async function notifyManagers(db, text, kind = 'remote-access') {
+  try {
+    await db
+      .prepare('INSERT INTO notifications (id, text, kind, at, unread) VALUES (?,?,?,?,1)')
+      .bind(uuid(), text, kind, new Date().toISOString())
+      .run();
+  } catch (e) {
+    console.error('remote access notification failed', e && e.message ? e.message : e);
+  }
+}
+
+/** يُسلّح مؤقت الإغلاق على النفق النشط ويعلن المدة للمدير في الواجهة */
+function armAutoStop(db, ttlMinutes) {
+  disarmAutoStop();
+  if (!active) return;
+  active.ttlMinutes = ttlMinutes;
+  active.expiresAt = new Date(Date.now() + ttlMinutes * 60000).toISOString();
+  autoStopCancel = scheduleTunnelAutoStop({
+    ttlMs: ttlMinutes * 60000,
+    onExpire: async () => {
+      autoStopCancel = null;
+      const previous = active ? { mode: active.mode, url: active.url } : null;
+      stopChild();
+      if (!previous) return;
+      const text = `أُغلق نفق الوصول عن بُعد تلقائيًا بعد ${ttlMinutes} دقيقة (${previous.mode}) — أعد تشغيله إن كنت ما زلت بحاجة إليه.`;
+      await logAudit(db, { id: null, name: 'النظام', role: 'system' }, 'auto-stop', {
+        ...previous,
+        ttl_minutes: ttlMinutes,
+        reason: 'expired',
+      });
+      await notifyManagers(db, text);
+      console.warn('remote access tunnel auto-closed after', ttlMinutes, 'minutes');
+    },
+  });
+}
 
 function uuid() {
   return crypto.randomUUID();
@@ -129,6 +213,7 @@ function startCloudflared(port) {
 }
 
 function stopChild() {
+  disarmAutoStop();
   if (!active) return;
   if (active.mode === 'cloudflared' && active.pid) {
     try {
@@ -161,6 +246,8 @@ async function statusPayload(qr = true) {
           started_at: active.startedAt,
           pid: active.pid,
           note: active.note,
+          ttl_minutes: active.ttlMinutes ?? null,
+          expires_at: active.expiresAt ?? null,
         }
       : null,
     starting,
@@ -250,7 +337,7 @@ export function registerRemoteAccessRoutes(app, { db, env, port, serverInfo = nu
           child,
         };
         child.on('exit', () => {
-          if (active && active.pid === child.pid) active = null;
+          if (active && active.pid === child.pid) stopChild();
         });
       } else {
         const ts = tailscaleInfo();
@@ -292,7 +379,12 @@ export function registerRemoteAccessRoutes(app, { db, env, port, serverInfo = nu
         };
       }
 
-      await logAudit(db, user, 'start', { mode, url: active?.url || null });
+      armAutoStop(db, resolveTunnelTtlMinutes(body.ttl_minutes, env));
+      await logAudit(db, user, 'start', {
+        mode,
+        url: active?.url || null,
+        ttl_minutes: active?.ttlMinutes ?? null,
+      });
       return c.json({ ok: true, ...(await statusPayload()) });
     } catch (e) {
       return c.json({ error: e.message || 'تعذّر تشغيل النفق' }, 500);
