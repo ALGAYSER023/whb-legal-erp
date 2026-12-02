@@ -9,6 +9,111 @@
 
 ---
 
+## 0) الطريق السريع: من الصفر إلى APK موقّع
+
+الـworkflow يتحقق من ثلاثة أشياء فقط: أن `ANDROID_KEYSTORE_BASE64` يُنتج ملفًا غير فارغ، وأن
+`keytool -list -alias` يفتحه بكلمة سر المخزن، وأن بصمة `apksigner` للـAPK تساوي
+`ANDROID_CERT_SHA256` بعد تجاهل النقطتين وحالة الأحرف. الخطوات التالية مبنية على هذه الشروط حرفيًا.
+(التفاصيل الكاملة في الأقسام 1–9 أدناه.)
+
+### 1. توليد الـkeystore (مرة واحدة، على جهازك)
+
+```bash
+keytool -genkeypair -v \
+  -keystore whb-release.jks \
+  -alias whb-upload \
+  -keyalg RSA -keysize 4096 -validity 10000 \
+  -storetype PKCS12 \
+  -dname "CN=WHB Lex, O=WHB Lex, L=Tripoli, C=LY"
+```
+
+استخدم **كلمة سر واحدة قوية** للمخزن والمفتاح: `PKCS12` لا يحتفظ بكلمتين مختلفتين فعليًا،
+والخطوة 12 في الـworkflow تفتح المخزن بـ`ANDROID_KEYSTORE_PASSWORD` وحدها. إن غيّرت الاسم
+المستعار فليكن هو نفسه `ANDROID_KEY_ALIAS`.
+
+### 2. استخراج البصمة
+
+```bash
+keytool -list -v -keystore whb-release.jks -alias whb-upload | grep -i "SHA256:"
+```
+
+تخرج بصيغة `AA:BB:CC:…` (32 زوجًا) — انسخها كما هي، فهذه قيمة `ANDROID_CERT_SHA256`.
+(PowerShell: `| Select-String "SHA256"`.)
+
+### 3. تحويل الملف إلى base64 في سطر واحد
+
+```bash
+# Linux
+base64 -w0 whb-release.jks > whb-release.b64
+
+# macOS
+base64 -i whb-release.jks | tr -d '\n' > whb-release.b64
+```
+
+PowerShell:
+
+```powershell
+[IO.File]::WriteAllText("whb-release.b64", [Convert]::ToBase64String([IO.File]::ReadAllBytes("whb-release.jks")))
+```
+
+**تحقّق قبل الرفع** — أكثر سبب لفشل الخطوة 12:
+
+```bash
+base64 -d whb-release.b64 | cmp - whb-release.jks && echo "التطابق سليم"
+```
+
+### 4. إضافة الأسرار الخمسة
+
+GitHub → المستودع → **Settings → Secrets and variables → Actions → New repository secret**
+(وليس Environment secrets):
+
+| الاسم | القيمة |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | محتوى `whb-release.b64` كاملًا كسطر واحد |
+| `ANDROID_KEYSTORE_PASSWORD` | كلمة سر المخزن |
+| `ANDROID_KEY_ALIAS` | `whb-upload` |
+| `ANDROID_KEY_PASSWORD` | كلمة سر المفتاح (نفس السابقة) |
+| `ANDROID_CERT_SHA256` | بصمة الخطوة 2 |
+
+أو بالـCLI من مجلد فيه الملفات:
+
+```bash
+gh secret set ANDROID_KEYSTORE_BASE64 < whb-release.b64
+gh secret set ANDROID_KEYSTORE_PASSWORD --body "كلمة السر"
+gh secret set ANDROID_KEY_ALIAS --body "whb-upload"
+gh secret set ANDROID_KEY_PASSWORD --body "كلمة السر"
+gh secret set ANDROID_CERT_SHA256 --body "AA:BB:…"
+gh secret list
+```
+
+### 5. تشغيل الإصدار
+
+```bash
+gh workflow run build-apk.yml --ref main -f variant=release
+gh run watch
+```
+
+أو: Actions → «Build Android APK» → Run workflow → Branch `main` → variant `release`.
+
+النتيجة المتوقّعة في السجل:
+
+- الخطوة 12: `✔ الـkeystore صالح ويحتوي الاسم المستعار المطلوب`
+- الخطوة 14: `✔ التوقيع سليم وبصمة الشهادة مطابقة: <hex>`
+- الخطوة 17: الأثر `WHB-Lex-Mobile-1.0.0-release-<sha7>.apk`
+
+`versionCode` يأتي تلقائيًا من `GITHUB_RUN_NUMBER`، و`versionName` من `package.json`.
+
+### أخطاء شائعة وسببها
+
+| الرسالة | السبب |
+|---|---|
+| `الملف الناتج فارغ` | base64 بفواصل أسطر أو نسخ ناقص؛ أعد الخطوة 3 |
+| `تعذّر فتح الـkeystore بالاسم المستعار …` | كلمة سر مختلفة بين المخزن والمفتاح، أو alias خاطئ |
+| `بصمة الشهادة لا تطابق …` | السر من keystore آخر أو بصمة قديمة؛ أعد الخطوة 2 |
+| الخطوة 3 تفشل والسر مضاف | أُضيف كـEnvironment secret لا Repository secret |
+
+---
+
 ## 1) ما يحتاجه البناء
 
 | المتطلب | القيمة في المشروع |
