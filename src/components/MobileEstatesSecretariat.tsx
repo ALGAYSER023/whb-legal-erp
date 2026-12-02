@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
-import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
+import { api, fmtDate, printUrl } from '../lib/api';
+import MobileSessionTools from './MobileSessionTools';
 
 /**
  * أمانة سر جلسات التركات على الجوال: طباعة المحضر الورقي بعدد صفحات، رفع
@@ -17,7 +17,6 @@ export default function MobileEstatesSecretariat() {
   const [busy, setBusy] = useState(false);
   const [pages, setPages] = useState(3);
   const [form, setForm] = useState({ session_id: '', presented_by: 'الطرف الأول', heir_id: '', doc_type: 'بصيرة' });
-  const [files, setFiles] = useState<File[]>([]);
 
   const flash = (msg: string) => {
     setNotice(msg);
@@ -74,38 +73,6 @@ export default function MobileEstatesSecretariat() {
     }
   };
 
-  const addDocs = async () => {
-    if (!selected || !form.session_id || files.length === 0) return;
-    setBusy(true);
-    try {
-      const items = [];
-      for (const file of files) {
-        const up = await api.upload(file);
-        items.push({
-          title: file.name.replace(/\.[^.]+$/, '') || 'مستند',
-          file_key: up.key,
-          file_name: file.name,
-          mime: up.mime,
-          size: up.size,
-        });
-      }
-      await api.post(`/est/cases/${selected.id}/exhibits`, {
-        session_id: form.session_id,
-        heir_id: form.presented_by === 'أحد الورثة' ? form.heir_id : '',
-        presented_by: form.presented_by === 'أحد الورثة' ? '' : form.presented_by,
-        doc_type: form.doc_type,
-        items,
-      });
-      await reload(selected.id);
-      setFiles([]);
-      flash(items.length > 1 ? `أُرشف ${items.length} مستندات بالتسلسل في الجلسة.` : 'أُرشف المستند في الجلسة.');
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   if (!selected) {
     return (
       <section className="card arb-mobile">
@@ -152,116 +119,86 @@ export default function MobileEstatesSecretariat() {
       {!data && <p className="muted small">جارٍ التحميل…</p>}
 
       {data && (
-        <>
-          <div className="row-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-            <h5>المحاضر والجلسات ({sessions.length})</h5>
-            <label className="small">
-              صفحات المحضر{' '}
-              <select value={pages} onChange={(e) => setPages(Number(e.target.value))}>
-                {MINUTE_PAGE_OPTIONS.map((n: number) => (
-                  <option key={n} value={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {sessions.length === 0 && <p className="muted small">لا جلسات — تُنشأ من نسخة المكتب.</p>}
-          {sessions.map((s: any) => (
-            <div key={s.id} className="arb-mobile-session">
-              <div className="module-head">
-                <div>
-                  <b dir="ltr">{s.minute_no}</b>
-                  <div className="muted small">{fmtDate(s.session_date)} — {s.place || '—'}</div>
-                </div>
-                <span className={`pill ${s.status === 'archived_locked' ? 'ok' : 'warn'}`}>
-                  {s.status === 'archived_locked' ? 'مؤرشف' : 'بانتظار الرفع'}
-                </span>
-              </div>
-              <div className="row-actions">
-                <a
-                  className="btn ghost small"
-                  href={printUrl(`/est/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}`)}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  🖨 طباعة المحضر ({pages} صفحات)
-                </a>
-                {s.minutes_file_key && (
-                  <a className="btn ghost small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">
-                    عرض الموقّع
-                  </a>
-                )}
-              </div>
-              {s.status !== 'archived_locked' && (
-                <label className="btn ghost small arb-camera">
-                  📷 تصوير المحضر الموقّع وأرشفته
-                  <input
-                    type="file"
-                    accept="image/*,application/pdf"
-                    className="hidden-input"
-                    disabled={busy}
-                    onChange={(e) => archive(s, e.target.files?.[0])}
-                  />
-                </label>
-              )}
-            </div>
-          ))}
-
-          {openSessions.length > 0 && (
-            <div className="arb-mobile-form">
-              <h5>رفع مستندات مقدَّمة في الجلسة</h5>
-              <label>
-                الجلسة
-                <select value={form.session_id} onChange={(e) => setForm({ ...form, session_id: e.target.value })}>
-                  <option value="">— اختر —</option>
-                  {openSessions.map((s: any) => (
-                    <option key={s.id} value={s.id}>{s.minute_no}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                الطرف المقدِّم
-                <select value={form.presented_by} onChange={(e) => setForm({ ...form, presented_by: e.target.value })}>
-                  <option value="الطرف الأول">الطرف الأول</option>
-                  <option value="الطرف الثاني">الطرف الثاني</option>
-                  <option value="أحد الورثة">أحد الورثة</option>
-                </select>
-              </label>
-              {form.presented_by === 'أحد الورثة' && (
-                <label>
-                  الوارث
-                  <select value={form.heir_id} onChange={(e) => setForm({ ...form, heir_id: e.target.value })}>
-                    <option value="">— اختر —</option>
-                    {heirs.map((h: any) => (
-                      <option key={h.id} value={h.id}>H{h.heir_seq} — {h.name}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
+        <MobileSessionTools
+          sessions={sessions}
+          pages={pages}
+          onPagesChange={setPages}
+          printHref={(s) => printUrl(`/est/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}`)}
+          dateText={(s) => fmtDate(s.session_date)}
+          emptyText="لا جلسات — تُنشأ من نسخة المكتب."
+          signedLabel="عرض الموقّع"
+          renderSessionFooter={(s) =>
+            s.status !== 'archived_locked' ? (
               <label className="btn ghost small arb-camera">
-                📎 اختيار عدة ملفات (سكانر / PDF / صور)
+                📷 تصوير المحضر الموقّع وأرشفته
                 <input
                   type="file"
-                  accept="application/pdf,image/*"
-                  multiple
+                  accept="image/*,application/pdf"
                   className="hidden-input"
-                  onChange={(e) => setFiles(Array.from(e.target.files || []))}
+                  disabled={busy}
+                  onChange={(e) => archive(s, e.target.files?.[0])}
                 />
               </label>
-              {files.length > 0 && (
-                <ul className="small" style={{ margin: 0, paddingInlineStart: 18 }}>
-                  {files.map((f, i) => <li key={`${f.name}-${i}`}>{f.name}</li>)}
-                </ul>
-              )}
-              <button
-                className="btn primary small"
-                disabled={busy || !form.session_id || files.length === 0 || (form.presented_by === 'أحد الورثة' && !form.heir_id)}
-                onClick={addDocs}
-              >
-                {busy ? 'جارٍ الرفع…' : `أرشفة ${files.length || ''} مستند`}
-              </button>
-            </div>
-          )}
-        </>
+            ) : null
+          }
+          documents={
+            openSessions.length > 0
+              ? {
+                  title: 'رفع مستندات مقدَّمة في الجلسة',
+                  endpoint: `/est/cases/${selected.id}/exhibits`,
+                  submitLabel: (count) => `أرشفة ${count || ''} مستند`,
+                  canSubmit:
+                    Boolean(form.session_id) &&
+                    (form.presented_by !== 'أحد الورثة' || Boolean(form.heir_id)),
+                  fields: (
+                    <>
+                      <label>
+                        الجلسة
+                        <select value={form.session_id} onChange={(e) => setForm({ ...form, session_id: e.target.value })}>
+                          <option value="">— اختر —</option>
+                          {openSessions.map((s: any) => (
+                            <option key={s.id} value={s.id}>{s.minute_no}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        الطرف المقدِّم
+                        <select value={form.presented_by} onChange={(e) => setForm({ ...form, presented_by: e.target.value })}>
+                          <option value="الطرف الأول">الطرف الأول</option>
+                          <option value="الطرف الثاني">الطرف الثاني</option>
+                          <option value="أحد الورثة">أحد الورثة</option>
+                        </select>
+                      </label>
+                      {form.presented_by === 'أحد الورثة' && (
+                        <label>
+                          الوارث
+                          <select value={form.heir_id} onChange={(e) => setForm({ ...form, heir_id: e.target.value })}>
+                            <option value="">— اختر —</option>
+                            {heirs.map((h: any) => (
+                              <option key={h.id} value={h.id}>H{h.heir_seq} — {h.name}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </>
+                  ),
+                  buildBody: (items) => ({
+                    session_id: form.session_id,
+                    heir_id: form.presented_by === 'أحد الورثة' ? form.heir_id : '',
+                    presented_by: form.presented_by === 'أحد الورثة' ? '' : form.presented_by,
+                    doc_type: form.doc_type,
+                    items,
+                  }),
+                  onDone: async (count) => {
+                    await reload(selected.id);
+                    setForm({ session_id: '', heir_id: '', presented_by: 'الطرف الأول', doc_type: 'بصيرة' });
+                    flash(count > 1 ? `أُرشف ${count} مستندات بالتسلسل في الجلسة.` : 'أُرشف المستند في الجلسة.');
+                  },
+                  onError: setError,
+                }
+              : undefined
+          }
+        />
       )}
     </section>
   );

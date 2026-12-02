@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, fileUrl, printUrl } from '../lib/api';
-import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
+import MobileSessionTools from './MobileSessionTools';
 
 /**
  * التحكيم على الجوال: قائمة القضايا، عدّاد المهل، أرشفة المحضر الموقّع
@@ -36,6 +36,7 @@ export default function MobileArbitration() {
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const [pages, setPages] = useState(3);
+  const [exhibitForm, setExhibitForm] = useState({ side: 'CL', session_id: '', doc_type: 'مذكرة' });
 
   const flash = (m: string) => {
     setNotice(m);
@@ -71,6 +72,8 @@ export default function MobileArbitration() {
   }, [loadCases]);
 
   const remaining = useMemo(() => clock(data?.deadline?.due), [data?.deadline?.due, tick]);
+  const chosenSession =
+    exhibitForm.session_id || data?.sessions?.[data.sessions.length - 1]?.id || '';
   const open = async (c: any) => {
     setSelected(c);
     setData(null);
@@ -182,84 +185,119 @@ export default function MobileArbitration() {
                 </a>
               </div>
 
-              <div className="row-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                <h5>المحاضر والجلسات ({data.sessions.length})</h5>
-                <label className="small">
-                  صفحات المحضر{' '}
-                  <select value={pages} onChange={(e) => setPages(Number(e.target.value))}>
-                    {MINUTE_PAGE_OPTIONS.map((n: number) => (
-                      <option key={n} value={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {data.sessions.length === 0 && <p className="muted small">لا جلسات — تُنشأ من نسخة المكتب.</p>}
-              {data.sessions.map((s: any) => (
-                <div key={s.id} className="arb-mobile-session">
-                  <div className="module-head">
-                    <div>
-                      <b dir="ltr">{s.minute_no}</b>
-                      <div className="muted small">{s.session_date} — {s.place || '—'}</div>
-                    </div>
-                    <span className={`pill ${s.status === 'archived_locked' ? 'ok' : 'warn'}`}>
-                      {s.status === 'archived_locked' ? 'مؤرشف' : 'بانتظار الرفع'}
-                    </span>
-                  </div>
-                  <div className="row-actions">
-                    <a
-                      className="btn ghost small"
-                      href={printUrl(`/arb/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}`)}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      🖨 طباعة المحضر ({pages} صفحات)
-                    </a>
-                    {s.status === 'archived_locked' && s.minutes_file_key && (
-                      <a className="btn ghost small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">
-                        عرض المحضر الموقّع
-                      </a>
-                    )}
-                  </div>
-                  {s.status === 'archived_locked' ? null : (
+              <MobileSessionTools
+                sessions={data.sessions}
+                pages={pages}
+                onPagesChange={setPages}
+                printHref={(s) => printUrl(`/arb/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}`)}
+                dateText={(s) => String(s.session_date || '')}
+                emptyText="لا جلسات — تُنشأ من نسخة المكتب."
+                signedLabel="عرض المحضر الموقّع"
+                signedVisible={(s) => s.status === 'archived_locked'}
+                renderSessionFooter={(s) =>
+                  s.status === 'archived_locked' ? null : (
                     <div className="stack-sm">
-                      <UploadMinutes disabled={busy} onArchive={(file, decisions, tags) => archive(s, file, decisions, tags)} />
+                      <UploadMinutes
+                        disabled={busy}
+                        onArchive={(file, decisions, tags) => archive(s, file, decisions, tags)}
+                      />
                       <button className="btn danger small" disabled={busy} onClick={() => removeDraft(s)}>
                         🗑 حذف المسودة
                       </button>
                     </div>
-                  )}
-                </div>
-              ))}
-
-              <h5>حوافظ المستندات ({data.exhibits.length})</h5>
-              <ul className="arb-mobile-exhibits">
-                {data.exhibits.map((x: any) => (
-                  <li key={x.id}>
-                    <div>
-                      <b dir="ltr">{x.ref_code}</b>
-                      <span> {x.title}</span>
-                      <small className="muted"> {SIDE_LABEL[x.side]} — جلسة {x.session_seq}</small>
-                    </div>
-                    {x.file_key && (
-                      <a className="btn ghost small" href={fileUrl(x.file_key)} target="_blank" rel="noreferrer">
-                        عرض
-                      </a>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {data.sessions.length > 0 && (
-                <MobileExhibitForm
-                  data={data}
-                  caseId={selected.id}
-                  onDone={async (msg) => {
-                    await loadCase(selected.id);
-                    await loadCases();
-                    flash(msg);
-                  }}
-                  onError={setError}
-                />
-              )}
+                  )
+                }
+                beforeDocuments={
+                  <>
+                    <h5>حوافظ المستندات ({data.exhibits.length})</h5>
+                    <ul className="arb-mobile-exhibits">
+                      {data.exhibits.map((x: any) => (
+                        <li key={x.id}>
+                          <div>
+                            <b dir="ltr">{x.ref_code}</b>
+                            <span> {x.title}</span>
+                            <small className="muted"> {SIDE_LABEL[x.side]} — جلسة {x.session_seq}</small>
+                          </div>
+                          {x.file_key && (
+                            <a className="btn ghost small" href={fileUrl(x.file_key)} target="_blank" rel="noreferrer">
+                              عرض
+                            </a>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                }
+                documents={
+                  data.sessions.length > 0
+                    ? {
+                        endpoint: `/arb/cases/${selected.id}/exhibits`,
+                        collapsibleLabel: '＋ تسجيل مستند مقدم في الجلسة',
+                        cancelLabel: 'إلغاء',
+                        fileLabel: '📷 تصوير/اختيار المستندات (عدة ملفات)',
+                        submitLabel: () => 'حفظ المستند',
+                        emptyError: 'صوّر أو اختر مستندًا واحدًا على الأقل',
+                        disableOnEmpty: false,
+                        upload: pickAndUpload,
+                        canSubmit: Boolean(chosenSession),
+                        fields: (
+                          <div className="form-grid">
+                            <label>
+                              جهة التقديم
+                              <select
+                                value={exhibitForm.side}
+                                onChange={(e) => setExhibitForm({ ...exhibitForm, side: e.target.value })}
+                              >
+                                <option value="CL">الطرف الأول CL</option>
+                                <option value="RE">الطرف الثاني RE</option>
+                              </select>
+                            </label>
+                            <label>
+                              الجلسة
+                              <select
+                                value={chosenSession}
+                                onChange={(e) => setExhibitForm({ ...exhibitForm, session_id: e.target.value })}
+                              >
+                                {data.sessions.map((s: any) => (
+                                  <option key={s.id} value={s.id}>
+                                    جلسة {s.seq}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label>
+                              نوع المستند
+                              <select
+                                value={exhibitForm.doc_type}
+                                onChange={(e) => setExhibitForm({ ...exhibitForm, doc_type: e.target.value })}
+                              >
+                                {['مذكرة', 'سند رسمي', 'تقرير فني', 'أخرى'].map((t) => (
+                                  <option key={t}>{t}</option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                        ),
+                        buildBody: (items) => ({
+                          session_id: chosenSession,
+                          side: exhibitForm.side,
+                          doc_type: exhibitForm.doc_type,
+                          items,
+                        }),
+                        onDone: async (count) => {
+                          await loadCase(selected.id);
+                          await loadCases();
+                          flash(
+                            count > 1
+                              ? `أُرشف ${count} مستندات بالتسلسل في حافظة الطرف`
+                              : 'أُضيف المستند إلى حافظة الطرف'
+                          );
+                        },
+                        onError: setError,
+                      }
+                    : undefined
+                }
+              />
             </>
           )}
         </div>
@@ -306,116 +344,3 @@ function UploadMinutes({
   );
 }
 
-function MobileExhibitForm({
-  data,
-  caseId,
-  onDone,
-  onError,
-}: {
-  data: any;
-  caseId: string;
-  onDone: (msg: string) => void;
-  onError: (msg: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [side, setSide] = useState('CL');
-  const [sessionId, setSessionId] = useState(data.sessions[data.sessions.length - 1]?.id || '');
-  const [docType, setDocType] = useState('مذكرة');
-  const [files, setFiles] = useState<File[]>([]);
-  const [busy, setBusy] = useState(false);
-
-  if (!open)
-    return (
-      <button className="btn ghost wide" onClick={() => setOpen(true)}>
-        ＋ تسجيل مستند مقدم في الجلسة
-      </button>
-    );
-
-  const submit = async () => {
-    if (files.length === 0) return onError('صوّر أو اختر مستندًا واحدًا على الأقل');
-    setBusy(true);
-    try {
-      const items = [];
-      for (const file of files) {
-        const up = await pickAndUpload(file);
-        items.push({
-          title: file.name.replace(/\.[^.]+$/, '') || 'مستند',
-          file_key: up.key,
-          file_name: file.name,
-          mime: up.mime,
-          size: up.size,
-        });
-      }
-      await api.post(`/arb/cases/${caseId}/exhibits`, {
-        session_id: sessionId,
-        side,
-        doc_type: docType,
-        items,
-      });
-      setFiles([]);
-      setOpen(false);
-      onDone(items.length > 1 ? `أُرشف ${items.length} مستندات بالتسلسل في حافظة الطرف` : 'أُضيف المستند إلى حافظة الطرف');
-    } catch (e: any) {
-      onError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="arb-mobile-form">
-      <div className="form-grid">
-        <label>
-          جهة التقديم
-          <select value={side} onChange={(e) => setSide(e.target.value)}>
-            <option value="CL">الطرف الأول CL</option>
-            <option value="RE">الطرف الثاني RE</option>
-          </select>
-        </label>
-        <label>
-          الجلسة
-          <select value={sessionId} onChange={(e) => setSessionId(e.target.value)}>
-            {data.sessions.map((s: any) => (
-              <option key={s.id} value={s.id}>
-                جلسة {s.seq}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          نوع المستند
-          <select value={docType} onChange={(e) => setDocType(e.target.value)}>
-            {['مذكرة', 'سند رسمي', 'تقرير فني', 'أخرى'].map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <label className="btn ghost small arb-camera">
-        📷 تصوير/اختيار المستندات (عدة ملفات)
-        <input
-          type="file"
-          multiple
-          accept="image/*,application/pdf"
-          className="hidden-input"
-          onChange={(e) => setFiles(Array.from(e.target.files || []))}
-        />
-      </label>
-      {files.length > 0 && (
-        <ul className="small" style={{ margin: 0, paddingInlineStart: 18 }}>
-          {files.map((f, i) => (
-            <li key={`${f.name}-${i}`}>{f.name}</li>
-          ))}
-        </ul>
-      )}
-      <div className="row-actions">
-        <button className="btn primary small" disabled={busy} onClick={submit}>
-          {busy ? 'جارٍ الرفع…' : 'حفظ المستند'}
-        </button>
-        <button className="btn ghost small" onClick={() => setOpen(false)}>
-          إلغاء
-        </button>
-      </div>
-    </div>
-  );
-}
