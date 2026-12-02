@@ -4,6 +4,9 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": "^22.0.0"
+  },
   "description": "وَهْب ليكس | WHB Lex — المنظومة الذكية لإدارة مكاتب المحاماة والترافع الميداني",
   "scripts": {
     "dev": "vite",
