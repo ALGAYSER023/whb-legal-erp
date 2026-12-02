@@ -24,9 +24,9 @@
 
 | المعرف | البند | الشدّة | الدليل | المصدر |
 |---|---|---|---|---|
-| R-01 | لوحة التحكم تعيد 500 للمدير والمحاسب | عالية | `server/d1.js:82-97` — `first/all/run` أصبحت `async` فتعمل `.catch()` بلا استثناء متزامن | AUDIT F-01 · FULL 7.1(1) |
+| R-01 | لوحة التحكم تعيد 500 للمدير والمحاسب | عالية | `server/d1.js:86-96` — `first/all/run` أصبحت `async` فتعمل `.catch()` بلا استثناء متزامن | AUDIT F-01 · FULL 7.1(1) |
 | R-02 | فحص تعارض المصالح يعيد 500 دائمًا | عالية | السبب الجذري نفسه (R-01)؛ والمسار ما زال قائمًا في `worker/index.js` | AUDIT F-02 · FULL 7.1(2) |
-| R-03 | القوائم بلا `limit` تعيد صفًا واحدًا | متوسطة | `worker/index.js:4270-4277` — الافتراضي 50 والمدى 1..100 مع `Number.isFinite` | AUDIT F-03 · FULL 7.1(3) |
+| R-03 | القوائم بلا `limit` تعيد صفًا واحدًا | متوسطة | `worker/index.js:4270-4275` — الافتراضي 50 والمدى 1..100 مع `Number.isFinite` | AUDIT F-03 · FULL 7.1(3) |
 | R-04 | قضية بلا `type` تعيد 500 | متوسطة | `shared/modules.js:220` يعدّ `type` و`venue_type` مطلوبين، فيرجع `cleanBody` رسالة 400 عربية | AUDIT F-04 · FULL 7.1(4) |
 | R-05 | اختبارات الأمان تفشل بكاملها | عالية | 83/83 في CI على ubuntu وwindows، ومنها 14/14 في `tests/security-audit.test.js` (تشغيل 46927179715) | TECHNICAL 4.1 |
 | R-06 | CI يشغّل ملفَي اختبار فقط | عالية | `.github/workflows/ci.yml` → `node --test tests/*.test.mjs tests/*.test.js` | TECHNICAL 4.1 · FULL 7.1(5) |
@@ -45,8 +45,8 @@
 | R-14 | لا توقيع كود لمثبّت Windows | عالية | `electron-builder.yml` قسم `win` بلا شهادة توقيع؛ لا `CSC_LINK` في الـworkflows | TECHNICAL B3 · FINAL 5(2) · AUDIT 4.2 |
 | R-15 | واجهة Windows لم تُشغّل على جهاز حقيقي | متوسطة | لا دليل تشغيل: كل التحقق مصدري أو على Linux | FINAL 5(1) · FULL 7.1(6) |
 | R-16 | قاعدة البيانات غير مشفّرة على القرص | عالية | لا SQLCipher في الاعتماديات ولا في `server/d1.js`؛ الملف `data/whb-legal.db` عادي | TECHNICAL D1 · AUDIT 4.2 |
-| R-17 | مفتاح تشفير الملفات بجانب البيانات | متوسطة | `data/keys/encryption.key` داخل مجلد البيانات نفسه، ويُضمَّن في نسخ ZIP | AUDIT 4.2 |
-| R-18 | كوكي الجلسة بلا `Secure` على HTTP في LAN | متوسطة | `worker/index.js` يضيف `Secure` على HTTPS فقط؛ شبكة المكتب تعمل HTTP | AUDIT 4.2 · FULL 7.1(9) |
+| R-17 | مفتاح تشفير الملفات بجانب البيانات | متوسطة | `server/index.js:35,49` — `data/keys/encryption.key` داخل مجلد البيانات، ويُضمَّن في نسخ ZIP | AUDIT 4.2 |
+| R-18 | كوكي الجلسة بلا `Secure` على HTTP في LAN | متوسطة | `worker/index.js:362-364` يضيف `Secure` على HTTPS فقط؛ شبكة المكتب تعمل HTTP | AUDIT 4.2 · FULL 7.1(9) |
 | R-19 | سجل التدقيق قابل للتعديل | منخفضة | `audit_trail` في القاعدة نفسها بلا سلسلة توقيع | AUDIT 4.2 |
 | R-20 | لا تدوير لسجلات التدقيق والتشغيل | منخفضة | لا `DELETE`/سياسة احتفاظ على `audit_trail` أو `operation_log` | TECHNICAL D2 · FULL 7.1(10) |
 | R-21 | الترخيص بلا إلغاء أو نقل جهاز | متوسطة | `server/license.js` لا يحتوي مسار سحب/نقل؛ التجديد بمفتاح جديد | TECHNICAL D3 |
