@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  تطبيق المحامي الميداني يتصل بخادم المكتب على شبكة الواي فاي المحلية عبر HTTP
+  (مثل http://192.168.1.10:3000) أو عبر نفق HTTPS.
+  السماح بالنص الصريح هنا ضروري على Android 9+ حتى لا يرفض WebView طلبات fetch
+  إلى الخادم المحلي ويظهر التطبيق كأنه «لا يتصل».
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

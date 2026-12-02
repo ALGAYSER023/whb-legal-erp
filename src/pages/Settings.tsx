@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { api, fileUrl } from '../lib/api';
+import { api, apiCredentials, apiUrl, authHeaders, fileUrl } from '../lib/api';
 import { LETTERHEAD_TEMPLATES, LETTERHEAD_FONTS, letterheadDocumentHtml } from '../../shared/letterhead-theme.js';
 import { useAuth } from '../lib/auth';
 import ModulePanel from '../components/ModulePanel';
@@ -246,9 +246,12 @@ export default function Settings() {
     setZipBusy(true);
     setZipMsg('جارٍ تجهيز النسخة المشفّرة…');
     try {
-      const res = await fetch('/api/admin/backup/zip', {
-        credentials: 'same-origin',
-        headers: backupPassphrase ? { 'X-Backup-Passphrase': backupPassphrase } : undefined,
+      const res = await fetch(apiUrl('/admin/backup/zip'), {
+        credentials: apiCredentials(),
+        headers: {
+          ...authHeaders(),
+          ...(backupPassphrase ? { 'X-Backup-Passphrase': backupPassphrase } : {}),
+        },
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -282,11 +285,12 @@ export default function Settings() {
     setZipBusy(true);
     setZipMsg('جارٍ رفع النسخة وفحصها واستعادتها… قد يستغرق هذا دقائق.');
     try {
-      const res = await fetch('/api/admin/restore/zip?confirm=replace-local-data', {
+      const res = await fetch(apiUrl('/admin/restore/zip?confirm=replace-local-data'), {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: apiCredentials(),
         headers: {
           'Content-Type': 'application/zip',
+          ...authHeaders(),
           ...(backupPassphrase ? { 'X-Backup-Passphrase': backupPassphrase } : {}),
         },
         body: file,
@@ -373,7 +377,10 @@ export default function Settings() {
   const downloadBackup = async () => {
     setBackupMsg('جارٍ تجهيز النسخة الاحتياطية الكاملة…');
     try {
-      const res = await fetch('/api/admin/backup', { credentials: 'same-origin' });
+      const res = await fetch(apiUrl('/admin/backup'), {
+        credentials: apiCredentials(),
+        headers: authHeaders(),
+      });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data?.error || 'فشل إنشاء النسخة الاحتياطية');
@@ -416,8 +423,8 @@ export default function Settings() {
         setBackupMsg(`رفع الجزء ${i + 1} من ${parts}… (${Math.round(file.size / 1024 / 1024)} م.ب)`);
         const part = file.slice(i * PART_SIZE, Math.min(file.size, (i + 1) * PART_SIZE));
         const res = await fetch(
-          `/api/admin/restore/part?session=${encodeURIComponent(session)}&index=${i}`,
-          { method: 'PUT', credentials: 'same-origin', body: part }
+          apiUrl(`/admin/restore/part?session=${encodeURIComponent(session)}&index=${i}`),
+          { method: 'PUT', credentials: apiCredentials(), headers: authHeaders(), body: part }
         );
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
@@ -425,10 +432,10 @@ export default function Settings() {
         }
       }
       setBackupMsg('التحقق من النسخة، إنشاء نسخة الأمان، ثم الاستعادة…');
-      const res = await fetch('/api/admin/restore/commit', {
+      const res = await fetch(apiUrl('/admin/restore/commit'), {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: apiCredentials(),
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ session_id: session, parts }),
       });
       const data = await res.json().catch(() => ({}));
@@ -443,10 +450,10 @@ export default function Settings() {
       await refresh();
     } catch (e: any) {
       if (session) {
-        fetch('/api/admin/restore/cancel', {
+        fetch(apiUrl('/admin/restore/cancel'), {
           method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: apiCredentials(),
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({ session_id: session, parts }),
         }).catch(() => {});
       }

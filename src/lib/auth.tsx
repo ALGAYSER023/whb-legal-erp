@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, isNetworkError } from './api';
-import { clearDeviceToken } from './connection';
+import { clearDeviceToken, getServerUrl, isNativeApp } from './connection';
 
 export type Staff = {
   id: string;
@@ -103,6 +103,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
+    // داخل التطبيق وقبل ربط الخادم لا يوجد أصل خادم أصلًا: لا نُطلق طلبات إلى
+    // https://localhost/api ونترك شاشة الربط تُعرض فورًا بدل تعليق شاشة التحميل.
+    if (isNativeApp() && !getServerUrl()) {
+      setUser(null);
+      setPerms(null);
+      setLicense(null);
+      setNeedsSetup(false);
+      setLoading(false);
+      return;
+    }
     try {
       let lic: LicenseStatus | null = null;
       try {

@@ -105,7 +105,10 @@ app.use('/api/*', async (c, next) => {
   const origin = c.req.header('Origin') || '';
   if (APP_ORIGINS.has(origin)) {
     c.header('Access-Control-Allow-Origin', origin);
-    c.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    c.header(
+      'Access-Control-Allow-Headers',
+      'Authorization, Content-Type, X-Est-Token, X-Backup-Passphrase'
+    );
     c.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
     c.header('Access-Control-Max-Age', '600');
     c.header('Vary', 'Origin');
@@ -158,6 +161,9 @@ async function activeUserCount() {
 function sameOriginRequest(c) {
   const origin = c.req.header('Origin');
   if (!origin) return true;
+  // تطبيق أندرويد يعمل من https://localhost (أو capacitor://localhost) وهو أصل
+  // مختلف عن خادم المكتب، فكان تفعيل الترخيص من التطبيق يُرفض بـ403.
+  if (APP_ORIGINS.has(origin)) return true;
   try {
     return new URL(origin).host === new URL(c.req.url).host;
   } catch {

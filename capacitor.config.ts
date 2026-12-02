@@ -10,15 +10,23 @@ const config: CapacitorConfig = {
   appName: 'وَهْب ليكس | WHB Lex',
   webDir: 'dist',
   server: {
+    // أصل الويب داخل التطبيق https://localhost — شرط لعمل الكاميرا (getUserMedia)
+    // وcrypto.subtle وتخزين الجهاز.
     androidScheme: 'https',
     // خادم المكتب المحلي يعمل عبر HTTP على شبكة الواي فاي
     cleartext: true,
   },
   android: {
+    // طلبات fetch من https://localhost إلى http://192.168.x.x تُعدّ mixed content
     allowMixedContent: true,
     backgroundColor: '#0f3b33',
   },
   plugins: {
+    // CapacitorHttp يعترض window.fetch ويتجاوز CORS؛ نُبقيه معطّلًا ليمر كل طلب
+    // عبر WebView مع عنوان الخادم المحفوظ ورؤوس CORS التي يرسلها الخادم.
+    CapacitorHttp: {
+      enabled: false,
+    },
     Camera: {
       // الصور تُعالج محليًا لفك رمز QR، بلا حفظ في معرض الجهاز
       androidScaleToFit: false,

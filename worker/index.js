@@ -383,7 +383,10 @@ function withCors(request, res) {
   if (!origin) return res;
   const out = new Response(res.body, res);
   out.headers.set('Access-Control-Allow-Origin', origin);
-  out.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  out.headers.set(
+    'Access-Control-Allow-Headers',
+    'Authorization, Content-Type, X-Est-Token, X-Backup-Passphrase'
+  );
   out.headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
   out.headers.set('Access-Control-Max-Age', '600');
   out.headers.append('Vary', 'Origin');

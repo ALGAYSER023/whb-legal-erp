@@ -8,6 +8,19 @@ const apiBase = () => {
   return server ? `${server}/api` : '/api';
 };
 
+/** رابط مطلق لمسار API — يستخدمه أي fetch لا يمر عبر request() (تنزيل/استعادة) */
+export const apiUrl = (path: string) => apiBase() + (path.startsWith('/') ? path : `/${path}`);
+
+/** رأس الجلسة لطلبات fetch المباشرة داخل التطبيق (Bearer) */
+export const authHeaders = (): Record<string, string> => {
+  const token = getDeviceToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
+/** كوكي الجلسة على الويب فقط؛ داخل التطبيق الخادم أصل آخر فلا تُرسل كوكيز */
+export const apiCredentials = (): RequestCredentials =>
+  getServerUrl() && getDeviceToken() ? 'omit' : 'same-origin';
+
 /** مهلة الطلب — يمنع بقاء زر الدخول «جارٍ الدخول…» بلا نهاية عند تعذّر الوصول للخادم */
 const REQUEST_TIMEOUT_MS = 20000;
 
