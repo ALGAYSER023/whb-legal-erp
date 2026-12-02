@@ -13,7 +13,7 @@
 npm ci
 ```
 
-> ملف `.npmrc` يضبط `ignore-scripts=true` عمدًا: `tar@8` (مُثبَّت عبر `overrides` لإغلاق CVE-2026-140252) لم يعد يدعم استخراج البث الذي يستخدمه node-gyp. لا يحتاج المشروع أي سكربت تثبيت: `better-sqlite3` يشحن prebuilds Node-API، و`esbuild` يأتي كحزمة منصة، و`electron-builder` ينزّل Electron بنفسه. التفاصيل في تعليقات الملف نفسه.
+> ملف `.npmrc` يضبط `ignore-scripts=true` عمدًا: `tar@8.0.5` (مُثبَّت عبر `overrides` لإغلاق `GHSA-7c32-79xj-j3jp` و`GHSA-25mm-r35j-6hgm`) لم يعد يدعم استخراج البث الذي يستخدمه node-gyp. لا يحتاج المشروع أي سكربت تثبيت: `better-sqlite3` يشحن prebuilds Node-API، و`esbuild` يأتي كحزمة منصة، و`electron-builder` ينزّل Electron بنفسه. التفاصيل في تعليقات الملف نفسه.
 
 ## التشغيل
 
@@ -32,6 +32,9 @@ npm run dev        # http://localhost:5173
 ```
 
 **سطح المكتب:** `npm run electron` للتشغيل التطويري، و`npm run dist:win` لبناء مثبّت NSIS في `release/`.
+
+> `npm run electron` يحتاج تنزيل ثنائي Electron مرة واحدة: `node node_modules/electron/install.js`،
+> لأن `ignore-scripts=true` يمنع تنزيله أثناء `npm ci`. (`npm run dist:win` يتولّى التنزيل بنفسه.)
 
 **أندرويد:** `npm run android:apk` (debug)، و`npm run android:release` يتطلب أسرار التوقيع — راجع [docs/ANDROID-RELEASE-SIGNING.md](docs/ANDROID-RELEASE-SIGNING.md). البناءات الجاهزة تُنتَج في GitHub Actions (`.github/workflows/`) وتُنزَّل من قسم Artifacts.
 

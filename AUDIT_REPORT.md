@@ -71,7 +71,7 @@
 ### 2.1 كيف تُخزَّن البيانات
 
 - **المحرّك:** SQLite عبر `better-sqlite3` في الخادم المحلي، و**D1** (SQLite مُدار) عند النشر السحابي. نفس المخطط ونفس الاستعلامات في الحالتين، والفارق محصور في محوّل صغير: `server/d1.js`.
-- **المكان:** `data/whb.sqlite` تحت مسار البيانات؛ المسار قابل للتغيير بـ`WHB_DATA_DIR` (`server/index.js:22`).
+- **المكان:** `data/whb-legal.db` تحت مسار البيانات (هذا اسمه الفعلي في `server/index.js:31` وفي نسخ ZIP)؛ المسار قابل للتغيير بـ`WHB_DATA_DIR`.
 - **الوضع:** WAL (`journal_mode = WAL`) لتحمّل القراءة المتزامنة من عدة مستخدمين على الشبكة المحلية.
 - **المخطط:** 31 جدولًا في `worker/schema.js`، منها: `users`, `sessions`, `clients`, `cases`, `hearings`, `case_documents`, `case_deadlines`, `client_documents`, `archive_documents`, `finance_transactions`, `finance_agreements`, `finance_charges`, `client_trust_transactions`, `currency_rates`, `arbitration_cases`, `estate_cases`, `estate_heirs`, `estate_parcels`, `estate_sessions`, `estate_documents`, `estate_assignments`, `estate_audit_log`, `legal_sources`, `tasks`, `notifications`, `operation_log`, `audit_trail`, `login_failures`, `office_settings`, `schema_migrations`.
 - **الفهرس النصي:** جدول افتراضي `legal_sources_fts` (FTS5) مع triggers للمزامنة وإعادة البناء (`worker/index.js:164-197`).
