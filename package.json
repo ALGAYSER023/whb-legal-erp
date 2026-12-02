@@ -16,6 +16,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit false --emitDeclarationOnly false",
     "docs:check": "node scripts/check-docs.mjs",
+    "bundle:check": "node scripts/check-bundle.mjs",
     "test:farz": "node --test tests/farz.test.mjs",
     "preview": "vite preview",
     "brand:icons": "node scripts/build-brand-icons.mjs",

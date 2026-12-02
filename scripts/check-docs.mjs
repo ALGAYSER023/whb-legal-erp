@@ -15,9 +15,25 @@
  * الاستخدام: node scripts/check-docs.mjs   (يعمل على Linux وWindows)
  */
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join, normalize, relative } from 'node:path';
 
 const ROOT = process.cwd();
+
+/*
+ * حارس الحزمة أولًا: يبني الواجهة ويفشل إن تسلّلت علامات مولّد طباعة المحضر
+ * (shared/minutes-print.js) إلى dist. المولّد للسيرفر فقط، والواجهة تستورد
+ * shared/minute-pages.js وحده. هذا يمنع عودة الاستيراد الثقيل سهوًا.
+ */
+const bundleCheck = spawnSync(process.execPath, [join(ROOT, 'scripts', 'check-bundle.mjs')], {
+  cwd: ROOT,
+  stdio: 'inherit',
+});
+if (bundleCheck.error) {
+  console.error(`✖ تعذّر تشغيل فحص الحزمة: ${bundleCheck.error.message}`);
+  process.exit(1);
+}
+if (bundleCheck.status !== 0) process.exit(bundleCheck.status ?? 1);
 
 /** قواعد صارمة: أي ظهور يفشل الفحص، ولو كان في سياق تاريخي. */
 const HARD_RULES = [

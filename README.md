@@ -49,8 +49,13 @@ npm run dev        # http://localhost:5173
 ```bash
 node --test tests/*.test.mjs tests/*.test.js   # كل الاختبارات
 npm run build                                  # TypeScript + Vite
+npm run docs:check                             # بناء + حارس الحزمة + فحص التوثيق
 npm audit --audit-level=high
 ```
+
+`npm run docs:check` يبني الواجهة أولًا ويفشل إن ظهرت علامات مولّد طباعة المحضر
+(`shared/minutes-print.js`) داخل `dist`؛ المولّد للسيرفر فقط. لفحص `dist` الحالي
+بلا إعادة بناء: `node scripts/check-bundle.mjs --no-build`.
 
 ## مجلد البيانات
 
