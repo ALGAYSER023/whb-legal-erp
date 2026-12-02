@@ -1356,8 +1356,8 @@ export default function Settings() {
             المتبقية.
           </p>
           <p className="muted small">
-            تقرير الفحص التقني نسخة مؤرشفة: لم يعد يصف النظام الحالي. الحالة الراهنة والمخاطر المفتوحة في STATUS.md،
-            ونص التقرير الكامل في docs/archive/AUDIT_REPORT.md داخل المستودع.
+            AUDIT_REPORT.pdf صار تقرير حالة محدّثًا من STATUS.md: ما يعمل الآن، والمخاطر المفتوحة مرتّبة بالشدّة،
+            والقرارات وما ينتظر تحققًا. التقرير القديم محفوظ نصًا في docs/archive/AUDIT_REPORT.md للرجوع.
           </p>
           <footer className="modal-foot wrap">
             <a
