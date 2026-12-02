@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
+import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
 
 /**
  * أمانة سر جلسات التركات على الجوال: طباعة المحضر الورقي بعدد صفحات، رفع
@@ -157,7 +158,7 @@ export default function MobileEstatesSecretariat() {
             <label className="small">
               صفحات المحضر{' '}
               <select value={pages} onChange={(e) => setPages(Number(e.target.value))}>
-                {[2, 3, 4].map((n) => (
+                {MINUTE_PAGE_OPTIONS.map((n: number) => (
                   <option key={n} value={n}>{n}</option>
                 ))}
               </select>

@@ -15,7 +15,8 @@ import { computeFarz } from './farz.js';
 import { buildEstatePdf } from './pdf-estate.js';
 import { SIGNER_CAPACITIES, capacityGap, caseCapacityText, capacityBlockMessage } from '../shared/signer-capacity.js';
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
-import { minutesPrintHtml, normalizeMinutePages } from '../shared/minutes-print.js';
+import { minutesPrintHtml } from '../shared/minutes-print.js';
+import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { BRAND } from '../shared/brand.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
 
@@ -2483,7 +2484,9 @@ export async function handleEstRoutes(ctx) {
         .bind(sessionId)
         .first();
       let docSeq = Number(count?.n || 0);
-      const created = [];
+      /* التحقق من كل عناصر الدفعة (بما فيها الورثة والملفات) قبل أي إدراج */
+      const now = stamp();
+      const rowsToInsert = [];
       for (const item of source) {
         const title = text(item?.title, 300);
         if (!title) return fail('عنوان كل مستند مطلوب', 400);
@@ -2504,38 +2507,61 @@ export async function handleEstRoutes(ctx) {
               ? `الوارث: ${itemHeir.name}`
               : 'أحد الورثة'
             : itemPresentedRaw;
-        const refCode = formatExhibitCode(session.minute_no, itemHeir?.heir_seq || 1, docSeq);
-        await env.DB.prepare(
+        rowsToInsert.push({
+          refCode: formatExhibitCode(session.minute_no, itemHeir?.heir_seq || 1, docSeq),
+          heirId: itemHeir?.id || null,
+          heirSeq: itemHeir?.heir_seq || null,
+          docType: EXHIBIT_TYPES.includes(item?.doc_type ?? body.doc_type) ? (item.doc_type ?? body.doc_type) : 'بصيرة',
+          minutePage: text(item?.minute_page ?? body.minute_page, 40),
+          title,
+          description: text(item?.description ?? body.description, 3000),
+          fileKey: text(item?.file_key, 500),
+          fileName: text(item?.file_name, 300),
+          mime: text(item?.mime, 120) || 'application/pdf',
+          size: Math.min(num(item?.size, 0), 25 * 1024 * 1024),
+          submittedAt: text(item?.submitted_at ?? body.submitted_at, 10) || session.session_date || today(),
+          presentedBy: itemPresented || (itemHeir ? `الوارث: ${itemHeir.name}` : ''),
+        });
+      }
+      /* الإدراج في معاملة واحدة: إما تُحفظ الدفعة كاملة أو تتراجع كلها */
+      const statements = rowsToInsert.map((r) =>
+        env.DB.prepare(
           `INSERT INTO est_exhibits
             (id, case_id, session_id, session_seq, heir_id, heir_seq, ref_code, doc_type, minute_page, title,
              description, file_key, file_name, mime, size, locked, submitted_at, presented_by, created_by, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        ).bind(
+          uid(),
+          caseId,
+          sessionId,
+          session.seq,
+          r.heirId,
+          r.heirSeq,
+          r.refCode,
+          r.docType,
+          r.minutePage,
+          r.title,
+          r.description,
+          r.fileKey,
+          r.fileName,
+          r.mime,
+          r.size,
+          session.status === 'archived_locked' ? 1 : 0,
+          r.submittedAt,
+          r.presentedBy,
+          user.id,
+          now
         )
-          .bind(
-            uid(),
-            caseId,
-            sessionId,
-            session.seq,
-            itemHeir?.id || null,
-            itemHeir?.heir_seq || null,
-            refCode,
-            EXHIBIT_TYPES.includes(item?.doc_type ?? body.doc_type) ? (item.doc_type ?? body.doc_type) : 'بصيرة',
-            text(item?.minute_page ?? body.minute_page, 40),
-            title,
-            text(item?.description ?? body.description, 3000),
-            text(item?.file_key, 500),
-            text(item?.file_name, 300),
-            text(item?.mime, 120) || 'application/pdf',
-            Math.min(num(item?.size, 0), 25 * 1024 * 1024),
-            session.status === 'archived_locked' ? 1 : 0,
-            text(item?.submitted_at ?? body.submitted_at, 10) || session.session_date || today(),
-            itemPresented || (itemHeir ? `الوارث: ${itemHeir.name}` : ''),
-            user.id,
-            stamp()
-          )
-          .run();
-        await auditEst(env, user, caseId, 'إضافة مستند جلسة', `${refCode} — ${title}`, 'est_exhibits');
-        created.push(refCode);
+      );
+      try {
+        if (typeof env.DB.batch === 'function') await env.DB.batch(statements);
+        else for (const stmt of statements) await stmt.run();
+      } catch (e) {
+        return fail(`تعذّر إدراج الدفعة كاملة — لم يُحفظ أي مستند: ${e?.message || e}`, 500);
+      }
+      const created = rowsToInsert.map((r) => r.refCode);
+      for (const r of rowsToInsert) {
+        await auditEst(env, user, caseId, 'إضافة مستند جلسة', `${r.refCode} — ${r.title}`, 'est_exhibits');
       }
       const data = await loadEstCase(env, caseId);
       return ok({ ...data, created: created.length === 1 ? created[0] : created, created_codes: created }, 201);
@@ -2923,42 +2949,71 @@ export async function handleEstFieldRoutes(ctx) {
       const heir = await env.DB.prepare('SELECT * FROM est_heirs WHERE id = ? AND case_id = ?')
         .bind(text(body.heir_id, 80), caseId)
         .first();
-      const problem = await fileStoredProblem(env, body.file_key, true);
-      if (problem) return fail(problem, 400);
+      const source = Array.isArray(body.items) && body.items.length ? body.items.slice(0, 30) : [body];
       const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM est_exhibits WHERE session_id = ?')
         .bind(session.id)
         .first();
-      const refCode = formatExhibitCode(session.minute_no, heir?.heir_seq || 1, Number(count?.n || 0) + 1);
-      await env.DB.prepare(
-        `INSERT INTO est_exhibits
-          (id, case_id, session_id, session_seq, heir_id, heir_seq, ref_code, doc_type, minute_page, title,
-           description, file_key, file_name, mime, size, locked, submitted_at, presented_by, created_by, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-      )
-        .bind(
+      let docSeq = Number(count?.n || 0);
+      const presentedBy =
+        text(body.presented_by, 200) || `${text(expert.role, 80) || 'الميدان'}: ${text(expert.name, 200)}`;
+      const now = stamp();
+      const rowsToInsert = [];
+      /* التحقق من كل عناصر الدفعة قبل الإدراج */
+      for (const item of source) {
+        const problem = await fileStoredProblem(env, item?.file_key, true);
+        if (problem) return fail(`${text(item?.title, 300) || 'مستند'}: ${problem}`, 400);
+        docSeq += 1;
+        rowsToInsert.push({
+          refCode: formatExhibitCode(session.minute_no, heir?.heir_seq || 1, docSeq),
+          docType: EXHIBIT_TYPES.includes(item?.doc_type ?? body.doc_type) ? (item.doc_type ?? body.doc_type) : 'أخرى',
+          minutePage: text(item?.minute_page ?? body.minute_page, 40),
+          title: text(item?.title, 300) || 'مستند ميداني',
+          description: text(item?.description ?? body.description, 3000),
+          fileKey: text(item?.file_key, 500),
+          fileName: text(item?.file_name, 300),
+          mime: text(item?.mime, 120) || 'application/pdf',
+          size: Math.min(num(item?.size, 0), 25 * 1024 * 1024),
+        });
+      }
+      /* معاملة واحدة: تُحفظ الدفعة كاملة أو تتراجع كلها */
+      const statements = rowsToInsert.map((r) =>
+        env.DB.prepare(
+          `INSERT INTO est_exhibits
+            (id, case_id, session_id, session_seq, heir_id, heir_seq, ref_code, doc_type, minute_page, title,
+             description, file_key, file_name, mime, size, locked, submitted_at, presented_by, created_by, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        ).bind(
           uid(),
           caseId,
           session.id,
           session.seq,
           heir?.id || null,
           heir?.heir_seq || null,
-          refCode,
-          EXHIBIT_TYPES.includes(body.doc_type) ? body.doc_type : 'أخرى',
-          text(body.minute_page, 40),
-          text(body.title, 300) || 'مستند ميداني',
-          text(body.description, 3000),
-          text(body.file_key, 500),
-          text(body.file_name, 300),
-          text(body.mime, 120) || 'application/pdf',
-          Math.min(num(body.size, 0), 25 * 1024 * 1024),
+          r.refCode,
+          r.docType,
+          r.minutePage,
+          r.title,
+          r.description,
+          r.fileKey,
+          r.fileName,
+          r.mime,
+          r.size,
           0,
           today(),
-          text(body.presented_by, 200) || `${text(expert.role, 80) || 'الميدان'}: ${text(expert.name, 200)}`,
+          presentedBy,
           expert.id,
-          stamp()
+          now
         )
-        .run();
-      await auditEst(env, { id: expert.id, name: expert.name, role: expert.role }, caseId, 'رفع مستند ميداني', refCode);
+      );
+      try {
+        if (typeof env.DB.batch === 'function') await env.DB.batch(statements);
+        else for (const stmt of statements) await stmt.run();
+      } catch (e) {
+        return fail(`تعذّر إدراج الدفعة كاملة — لم يُحفظ أي مستند: ${e?.message || e}`, 500);
+      }
+      for (const r of rowsToInsert) {
+        await auditEst(env, { id: expert.id, name: expert.name, role: expert.role }, caseId, 'رفع مستند ميداني', r.refCode);
+      }
       return ok(await fieldCaseBundle(env, expert), 201);
     }
 

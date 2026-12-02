@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, fileUrl, printUrl } from '../lib/api';
+import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
 
 /**
  * التحكيم على الجوال: قائمة القضايا، عدّاد المهل، أرشفة المحضر الموقّع
@@ -186,7 +187,7 @@ export default function MobileArbitration() {
                 <label className="small">
                   صفحات المحضر{' '}
                   <select value={pages} onChange={(e) => setPages(Number(e.target.value))}>
-                    {[2, 3, 4].map((n) => (
+                    {MINUTE_PAGE_OPTIONS.map((n: number) => (
                       <option key={n} value={n}>{n}</option>
                     ))}
                   </select>

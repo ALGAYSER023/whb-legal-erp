@@ -19,6 +19,7 @@ import {
   addMonths,
   annulmentDeadline,
 } from '../worker/arb-engine.js';
+import { minutesPrintHtml } from '../shared/minutes-print.js';
 
 const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
 const ADMIN = { id: 'u-admin', name: 'مدير المكتب', username: 'admin', role: 'admin' };
@@ -147,6 +148,37 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
     file_key: 'uploads/2026/02/site.pdf',
   });
   assert.equal(second.data.created, 'ARB-2026-001-MIN1-CL-02');
+
+  /* --- دفعة فيها عنصر ناقص: لا يُحفظ أي مستند (تحقق قبل الإدراج) --- */
+  const badBatch = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
+    session_id: session1.id,
+    side: 'RE',
+    items: [
+      { title: 'مذكرة صحيحة', file_key: 'uploads/2026/02/ok.pdf' },
+      { title: 'بدون ملف' },
+    ],
+  });
+  assert.equal(badBatch.status, 400);
+  const afterBad = await call('GET', `/api/arb/cases/${caseId}/exhibits`);
+  assert.equal(afterBad.data.exhibits.filter((x) => x.side === 'RE').length, 0);
+
+  /* --- فشل المعاملة: لا يبقى أي صف من الدفعة --- */
+  const realBatch = env.DB.batch;
+  env.DB.batch = async () => {
+    throw new Error('معاملة تجريبية فاشلة');
+  };
+  const failedBatch = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
+    session_id: session1.id,
+    side: 'RE',
+    items: [
+      { title: 'مستند أول', file_key: 'uploads/2026/02/f1.pdf' },
+      { title: 'مستند ثان', file_key: 'uploads/2026/02/f2.pdf' },
+    ],
+  });
+  env.DB.batch = realBatch;
+  assert.equal(failedBatch.status, 500);
+  const afterFail = await call('GET', `/api/arb/cases/${caseId}/exhibits`);
+  assert.equal(afterFail.data.exhibits.filter((x) => x.side === 'RE').length, 0);
 
   /* --- رفع دفعة مستندات للطرف الثاني برقم واحد متسلسل --- */
   const batch = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
@@ -289,6 +321,26 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.match(minutePrint.data, /الأطراف الحاضرون/);
   assert.match(minutePrint.data, /أمين سر الجلسة/);
   assert.match(minutePrint.data, /الصفحة/);
+
+  /* --- كثرة الأطراف: خانات التوقيع تنتقل إلى صفحات مستقلة بدل قصّها --- */
+  const crowded = minutesPrintHtml({
+    office: { name: 'مكتب النور للمحاماة' },
+    kind: 'محضر جلسة تحكيم',
+    title: 'محضر جلسة تحكيم رقم 1',
+    ref: 'ARB-2026-001-MIN-1',
+    dateText: '2026-02-01',
+    pages: 2,
+    signatureGroups: [
+      { label: 'الأطراف الحاضرون', names: Array.from({ length: 10 }, (_, i) => `طرف ${i + 1}`) },
+      { label: 'أعضاء هيئة التحكيم', names: ['محكم 1', 'محكم 2'] },
+    ],
+  });
+  assert.equal((crowded.match(/class="sheet minute-sheet/g) || []).length, 4);
+  assert.equal((crowded.match(/class="sheet minute-sheet min-signature-sheet/g) || []).length, 2);
+  assert.match(crowded, /محكم 2/);
+  assert.match(crowded, /طرف 10/);
+  assert.match(crowded, /خانات التوقيع/);
+  assert.match(crowded, /\(تابع\)/);
 
   /* --- العزل: بلا صلاحية تحكيم يرفض الخادم --- */
   const denied = await call('GET', '/api/arb/cases', null, { perms: { modules: ['cases'], canEdit: true } });

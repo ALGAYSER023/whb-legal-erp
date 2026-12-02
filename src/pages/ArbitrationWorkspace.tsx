@@ -4,7 +4,7 @@ import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
-import { MINUTE_PAGE_OPTIONS } from '../../shared/minutes-print.js';
+import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
 
 /* ==================================================================== */
 /* أدوات مساعدة                                                          */

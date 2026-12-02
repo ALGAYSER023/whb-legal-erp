@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth';
 import { Field } from '../components/FormField';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
-import { MINUTE_PAGE_OPTIONS } from '../../shared/minutes-print.js';
+import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
 import { SIGNER_CAPACITIES } from '../../shared/signer-capacity.js';
 
 /* ==================================================================== */

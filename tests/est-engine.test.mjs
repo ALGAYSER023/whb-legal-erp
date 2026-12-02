@@ -339,6 +339,18 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.equal(exhibit.status, 201);
   assert.equal(exhibit.data.created, 'EST-2026-001-MIN-1-H2-01');
 
+  /* دفعة فيها عنصر ناقص: لا يُحفظ أي مستند (تحقق قبل الإدراج) */
+  const badBatch = await call('POST', `/api/est/cases/${caseId}/exhibits`, {
+    session_id: sessionId,
+    items: [
+      { title: 'بصيرة صحيحة', file_key: 'uploads/2026/02/ok.pdf' },
+      { title: 'بدون ملف' },
+    ],
+  });
+  assert.equal(badBatch.status, 400);
+  const afterBad = await call('GET', `/api/est/cases/${caseId}/exhibits`);
+  assert.equal(afterBad.data.exhibits.length, 1);
+
   /* رفع عدة مستندات دفعة واحدة مع بيان الطرف المقدِّم */
   const batch = await call('POST', `/api/est/cases/${caseId}/exhibits`, {
     session_id: sessionId,

@@ -11,7 +11,8 @@
  */
 
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
-import { minutesPrintHtml, normalizeMinutePages } from '../shared/minutes-print.js';
+import { minutesPrintHtml } from '../shared/minutes-print.js';
+import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { BRAND } from '../shared/brand.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
@@ -1284,44 +1285,67 @@ export async function handleArbRoutes(ctx) {
         .bind(sessionId, side)
         .first();
       let docSeq = Number(count?.n || 0);
-      const created = [];
+      /* التحقق من كل عناصر الدفعة أولًا — لا إدراج قبل اكتمال الصحة */
+      const now = stamp();
+      const rowsToInsert = [];
       for (const item of source) {
         const title = text(item?.title, 300);
         if (!title) return fail('عنوان كل مستند مطلوب', 400);
         const problem = await fileStoredProblem(env, item?.file_key, true);
         if (problem) return fail(`${title}: ${problem}`, 400);
         docSeq += 1;
-        const refCode = formatExhibitCode(row.case_no, session.seq, side, docSeq);
-        await env.DB.prepare(
+        rowsToInsert.push({
+          title,
+          refCode: formatExhibitCode(row.case_no, session.seq, side, docSeq),
+          docSeq,
+          description: text(item?.description ?? body.description, 3000),
+          docType: EXHIBIT_TYPES.includes(String(item?.doc_type)) ? String(item.doc_type) : docType,
+          minutePage: text(item?.minute_page ?? body.minute_page, 40),
+          fileKey: text(item?.file_key, 500),
+          fileName: text(item?.file_name, 300),
+          mime: text(item?.mime, 120) || 'application/pdf',
+          size: Math.min(num(item?.size, 0), 25 * 1024 * 1024),
+          submittedAt: text(item?.submitted_at ?? body.submitted_at, 20) || session.session_date || today(),
+        });
+      }
+      /* الإدراج في معاملة واحدة: إما تُحفظ الدفعة كاملة أو تتراجع كلها */
+      const statements = rowsToInsert.map((r) =>
+        env.DB.prepare(
           `INSERT INTO arb_exhibits
             (id, case_id, session_id, session_seq, ref_code, side, doc_seq, title, description, doc_type,
              minute_page, file_key, file_name, mime, size, locked, submitted_at, created_by, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        ).bind(
+          uid(),
+          caseId,
+          sessionId,
+          session.seq,
+          r.refCode,
+          side,
+          r.docSeq,
+          r.title,
+          r.description,
+          r.docType,
+          r.minutePage,
+          r.fileKey,
+          r.fileName,
+          r.mime,
+          r.size,
+          session.status === 'archived_locked' ? 1 : 0,
+          r.submittedAt,
+          user.id,
+          now
         )
-          .bind(
-            uid(),
-            caseId,
-            sessionId,
-            session.seq,
-            refCode,
-            side,
-            docSeq,
-            title,
-            text(item?.description ?? body.description, 3000),
-            EXHIBIT_TYPES.includes(String(item?.doc_type)) ? String(item.doc_type) : docType,
-            text(item?.minute_page ?? body.minute_page, 40),
-            text(item?.file_key, 500),
-            text(item?.file_name, 300),
-            text(item?.mime, 120) || 'application/pdf',
-            Math.min(num(item?.size, 0), 25 * 1024 * 1024),
-            session.status === 'archived_locked' ? 1 : 0,
-            text(item?.submitted_at ?? body.submitted_at, 20) || session.session_date || today(),
-            user.id,
-            stamp()
-          )
-          .run();
-        await auditArb(env, user, caseId, 'إضافة مستند جلسة', `${refCode} — ${title}`);
-        created.push(refCode);
+      );
+      try {
+        if (typeof env.DB.batch === 'function') await env.DB.batch(statements);
+        else for (const stmt of statements) await stmt.run();
+      } catch (e) {
+        return fail(`تعذّر إدراج الدفعة كاملة — لم يُحفظ أي مستند: ${e?.message || e}`, 500);
+      }
+      const created = rowsToInsert.map((r) => r.refCode);
+      for (const r of rowsToInsert) {
+        await auditArb(env, user, caseId, 'إضافة مستند جلسة', `${r.refCode} — ${r.title}`);
       }
       const data = await loadCase(env, caseId);
       return ok({ ...data, created: created.length === 1 ? created[0] : created, created_codes: created }, 201);

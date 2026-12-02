@@ -183,26 +183,26 @@ export default function MobileEstates() {
     if (!files.length || !exhibit.session_id || !exhibit.heir_id) return;
     setBusy(true);
     try {
-      let count = 0;
+      const items = [];
       for (const file of files) {
         const up = await uploadFieldFile(session!.token, data.case.id, file);
-        await fieldRequest(`/est/field/cases/${data.case.id}/exhibits`, {
-          method: 'POST',
-          token: session?.token,
-          body: {
-            ...exhibit,
-            title: exhibit.title || file.name.replace(/\.[^.]+$/, ''),
-            file_key: up.key,
-            file_name: up.name,
-            mime: up.mime,
-            size: up.size,
-          },
+        items.push({
+          title: exhibit.title || file.name.replace(/\.[^.]+$/, ''),
+          file_key: up.key,
+          file_name: up.name,
+          mime: up.mime,
+          size: up.size,
         });
-        count += 1;
       }
+      /* طلب واحد: الخادم يتحقق من الدفعة كاملة ثم يدرجها في معاملة */
+      await fieldRequest(`/est/field/cases/${data.case.id}/exhibits`, {
+        method: 'POST',
+        token: session?.token,
+        body: { session_id: exhibit.session_id, heir_id: exhibit.heir_id, doc_type: exhibit.doc_type, items },
+      });
       await load();
       setExhibit({ session_id: '', heir_id: '', title: '', doc_type: 'كروكي' });
-      flash(count > 1 ? `أُرشف ${count} مستندات بالتسلسل في حوافظ الورثة.` : 'أُرشف المستند في حوافظة الوارث بالمكتب.');
+      flash(items.length > 1 ? `أُرشف ${items.length} مستندات بالتسلسل في حوافظ الورثة.` : 'أُرشف المستند في حوافظة الوارث بالمكتب.');
     } catch (e: any) {
       setError(e.message);
     } finally {
