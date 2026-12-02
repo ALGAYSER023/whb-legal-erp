@@ -8,11 +8,12 @@
  *  - أرقام وإصدارات تاريخية (مثل «129 وحدة» أو «Vite 5») خارج سطر موسوم بأنه
  *    تاريخي، حتى لا تُقرأ كحالة راهنة.
  *  - إصدار Vite أو react-router مذكور كحالة راهنة ولا يطابق المثبّت فعليًا.
+ *  - رابط نسبي مكسور إلى ملف Markdown آخر (مهم عند نقل الوثائق إلى docs/archive).
  *
  * الاستخدام: node scripts/check-docs.mjs   (يعمل على Linux وWindows)
  */
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { dirname, join, normalize, relative } from 'node:path';
 
 const ROOT = process.cwd();
 
@@ -82,14 +83,59 @@ function installedVersion(pkg) {
 const viteVersion = installedVersion('vite');
 const routerVersion = installedVersion('react-router-dom');
 
+/**
+ * يستخرج أهداف الروابط النسبية إلى ملفات Markdown من سطر واحد.
+ * يتجاهل: الروابط الخارجية، وروابط المراسي (#)، والمسارات المطلقة،
+ * والأنماط المرجعية، وما داخل `inline code`.
+ */
+function markdownLinkTargets(line) {
+  const withoutCode = line.replace(/`[^`]*`/g, '');
+  const targets = [];
+  const re = /\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+  let m;
+  while ((m = re.exec(withoutCode)) !== null) {
+    let target = m[1].trim();
+    if (!target) continue;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue; // http:, https:, mailto: …
+    if (target.startsWith('//') || target.startsWith('/') || target.startsWith('#')) continue;
+    target = target.split('#')[0].split('?')[0];
+    if (!/\.md$/i.test(target)) continue;
+    targets.push(target);
+  }
+  return targets;
+}
+
 const problems = [];
 const docs = collectDocs();
+let checkedLinks = 0;
 
 for (const file of docs) {
   const rel = relative(ROOT, file).replace(/\\/g, '/');
   const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+  let inFence = false;
   lines.forEach((line, i) => {
     const at = `${rel}:${i + 1}`;
+    // أسوار الكود: لا تُفحص روابطها (أمثلة توضيحية)، لكن تُفحص قواعد المحتوى داخلها
+    // لأن أمرًا متقادمًا داخل مثال كود قد ينسخه القارئ حرفيًا.
+    if (/^\s*(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      return;
+    }
+    if (!inFence) {
+      for (const raw of markdownLinkTargets(line)) {
+        checkedLinks += 1;
+        let target;
+        try {
+          target = decodeURIComponent(raw);
+        } catch {
+          target = raw;
+        }
+        const resolved = normalize(join(dirname(file), target));
+        if (!existsSync(resolved)) {
+          problems.push(`${at} — رابط نسبي مكسور إلى ملف Markdown: ${raw} (المسار المتوقع ${relative(ROOT, resolved)})`);
+        }
+      }
+    }
     for (const rule of HARD_RULES) {
       if (rule.re.test(line)) problems.push(`${at} — ${rule.msg}`);
     }
@@ -123,6 +169,6 @@ if (problems.length) {
 }
 
 console.log(
-  `✔ فحص التوثيق: ${docs.length} ملفًا، لا معلومات متقادمة` +
+  `✔ فحص التوثيق: ${docs.length} ملفًا، ${checkedLinks} رابطًا داخليًا، لا معلومات متقادمة` +
     (viteVersion ? ` (Vite ${viteVersion}، react-router ${routerVersion})` : '')
 );
