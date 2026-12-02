@@ -1,4 +1,4 @@
-# متطلبات توليد التقارير (scripts/build-audit-pdf.py)
+# متطلبات توليد التقارير (scripts/build-audit-pdf.py و scripts/build-full-report.py)
 # التثبيت: python -m pip install -r scripts/requirements-pdf.txt
 reportlab==5.1.3
 arabic-reshaper==3.1.0
