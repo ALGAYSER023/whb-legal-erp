@@ -100,5 +100,7 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/zi
 
 ## وثائق ذات صلة
 
+- [STATUS.md](STATUS.md) — الحالة الراهنة والمخاطر المفتوحة المرتّبة بالشدّة.
+- [docs/RISK-REGISTER.md](docs/RISK-REGISTER.md) — سجلّ المخاطر الموحّد بأدلة كل بند.
 - [docs/ANDROID-RELEASE-SIGNING.md](docs/ANDROID-RELEASE-SIGNING.md) — توقيع إصدار أندرويد والأسرار المطلوبة.
-- [AUDIT_REPORT.md](AUDIT_REPORT.md) — تقرير فحص فني شامل للبنية والثغرات.
+- [AUDIT_REPORT.md](docs/archive/AUDIT_REPORT.md) — تقرير فحص فني شامل للبنية والثغرات (مؤرشف؛ الحالة الحالية في [STATUS.md](STATUS.md)).
