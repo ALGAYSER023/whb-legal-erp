@@ -9,6 +9,8 @@
  *    تاريخي، حتى لا تُقرأ كحالة راهنة.
  *  - إصدار Vite أو react-router مذكور كحالة راهنة ولا يطابق المثبّت فعليًا.
  *  - رابط نسبي مكسور إلى ملف Markdown آخر (مهم عند نقل الوثائق إلى docs/archive).
+ *  - تقرير PDF المُقدَّم للعملاء يحمل أرقامًا تخالف STATUS.md (عدد المخاطر
+ *    المفتوحة، أو الاختبارات، أو ملفات الاختبار) — فيبقى العميل يرى حالة أقدم.
  *
  * الاستخدام: node scripts/check-docs.mjs   (يعمل على Linux وWindows)
  */
@@ -43,7 +45,7 @@ const HISTORICAL_RULES = [
   { re: /129 وحدة/, msg: '129 رقم بناء تاريخي (Vite 5) — وسم السطر بأنه تاريخي أو اذكر 157' },
   { re: /\bVite 5(\.\d+)*\b/, msg: 'Vite الحالي 6 — اذكر 5 في سياق تاريخي فقط' },
   { re: /\bReact Router 6(\.\d+)*\b/, msg: 'react-router الحالي 7 — اذكر 6 في سياق تاريخي فقط' },
-  { re: /\b68 (اختبار|وحدة)/, msg: 'عدد قديم (68) — الحالي 83 اختبارًا' },
+  { re: /\b68 (اختبار|وحدة)/, msg: 'عدد قديم (68) — الحالي 90 اختبارًا' },
 ];
 
 /** كلمات تدل على أن السطر يتحدث عن الماضي، فتُعفى القواعد التاريخية. */
@@ -157,6 +159,87 @@ for (const file of docs) {
   });
 }
 
+/**
+ * تقرير PDF للعملاء يحمل بصمة حالة مقروءة آليًا في /Keywords:
+ *   status-manifest openRisks=16 tests=90 testFiles=13 high=3 mid=6 low=7 statusDate=2026-12-02
+ * تُقارن بالحالة في STATUS.md، فأي تغيير في الوثيقة بلا إعادة توليد PDF يفشل الفحص.
+ */
+function checkStatusPdf() {
+  const pdfPath = join(ROOT, 'public', 'AUDIT_REPORT.pdf');
+  const statusPath = join(ROOT, 'STATUS.md');
+  if (!existsSync(pdfPath)) {
+    problems.push('public/AUDIT_REPORT.pdf غير موجود — التقرير المُقدَّم للعملاء مفقود');
+    return;
+  }
+  if (!existsSync(statusPath)) {
+    problems.push('STATUS.md غير موجود — لا يمكن مقارنة تقرير PDF بالحالة');
+    return;
+  }
+  const pdf = readFileSync(pdfPath, 'latin1');
+  const stamp = /status-manifest\s+([^)\r\n]+)/.exec(pdf);
+  if (!stamp) {
+    problems.push(
+      'public/AUDIT_REPORT.pdf — لا يحمل بصمة status-manifest، فلا يمكن التحقق أنه مبني من STATUS.md (أعد توليده)'
+    );
+    return;
+  }
+  const manifest = {};
+  for (const pair of stamp[1].trim().split(/\s+/)) {
+    const [k, v] = pair.split('=');
+    if (k && v !== undefined) manifest[k] = v;
+  }
+
+  const status = readFileSync(statusPath, 'utf8');
+  const openSection = status.split(/^## المخاطر المفتوحة/m)[1]?.split(/^## /m)[0] || '';
+  const openRows = openSection.split('\n').filter((l) => /^\| R-\d+ \|/.test(l)).length;
+  const headingCount = Number((/## المخاطر المفتوحة \((\d+)\)/.exec(status) || [])[1]);
+  const severity = {};
+  for (const key of ['عالية', 'متوسطة', 'منخفضة']) {
+    const m = new RegExp(`### ${key} \\((\\d+)\\)`).exec(status);
+    severity[key] = m ? Number(m[1]) : null;
+  }
+  const testsRow = status.split('\n').find((l) => l.includes('| الاختبارات في CI')) || '';
+  const testsMatch = /(\d+)\s*\/\s*(\d+)/.exec(testsRow);
+  const tests = testsMatch && testsMatch[1] === testsMatch[2] ? Number(testsMatch[1]) : null;
+  const filesMatch = /(\d+) ملف اختبار/.exec(status);
+
+  const expected = {
+    openRisks: Number.isFinite(headingCount) ? headingCount : openRows,
+    tests,
+    testFiles: filesMatch ? Number(filesMatch[1]) : null,
+    high: severity['عالية'],
+    mid: severity['متوسطة'],
+    low: severity['منخفضة'],
+  };
+  const labels = {
+    openRisks: 'المخاطر المفتوحة',
+    tests: 'الاختبارات',
+    testFiles: 'ملفات الاختبار',
+    high: 'مخاطر عالية',
+    mid: 'مخاطر متوسطة',
+    low: 'مخاطر منخفضة',
+  };
+  for (const [key, label] of Object.entries(labels)) {
+    const want = expected[key];
+    if (want === null || want === undefined) continue;
+    if (Number(manifest[key]) !== want) {
+      problems.push(
+        `public/AUDIT_REPORT.pdf — ${label} فيه ${manifest[key] ?? 'غائب'} وSTATUS.md يقول ${want} (أعد توليد التقرير)`
+      );
+    }
+  }
+  if (Number.isFinite(headingCount) && openRows !== headingCount) {
+    problems.push(`STATUS.md — عنوان المخاطر يقول ${headingCount} والجدول فيه ${openRows} صفًا`);
+  }
+  if (severity['عالية'] + severity['متوسطة'] + severity['منخفضة'] !== openRows) {
+    problems.push(
+      `STATUS.md — مجموع الشدّات ${severity['عالية'] + severity['متوسطة'] + severity['منخفضة']} لا يطابق ${openRows} خطرًا مفتوحًا`
+    );
+  }
+}
+
+checkStatusPdf();
+
 if (!existsSync(join(ROOT, 'README.md'))) {
   problems.push('README.md غير موجود — هل يعمل الفحص من جذر المشروع؟');
 }
@@ -169,6 +252,6 @@ if (problems.length) {
 }
 
 console.log(
-  `✔ فحص التوثيق: ${docs.length} ملفًا، ${checkedLinks} رابطًا داخليًا، لا معلومات متقادمة` +
+  `✔ فحص التوثيق: ${docs.length} ملفًا، ${checkedLinks} رابطًا داخليًا، تقرير PDF مطابق لـSTATUS.md، لا معلومات متقادمة` +
     (viteVersion ? ` (Vite ${viteVersion}، react-router ${routerVersion})` : '')
 );
