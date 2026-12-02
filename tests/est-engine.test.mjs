@@ -351,6 +351,23 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   const afterBad = await call('GET', `/api/est/cases/${caseId}/exhibits`);
   assert.equal(afterBad.data.exhibits.length, 1);
 
+  /* فشل المعاملة: لا يبقى أي صف من الدفعة */
+  const realBatch = env.DB.batch;
+  env.DB.batch = async () => {
+    throw new Error('معاملة تجريبية فاشلة');
+  };
+  const failedBatch = await call('POST', `/api/est/cases/${caseId}/exhibits`, {
+    session_id: sessionId,
+    items: [
+      { title: 'مستند أول', file_key: 'uploads/2026/02/g1.pdf' },
+      { title: 'مستند ثان', file_key: 'uploads/2026/02/g2.pdf' },
+    ],
+  });
+  env.DB.batch = realBatch;
+  assert.equal(failedBatch.status, 500);
+  const afterFail = await call('GET', `/api/est/cases/${caseId}/exhibits`);
+  assert.equal(afterFail.data.exhibits.length, 1);
+
   /* رفع عدة مستندات دفعة واحدة مع بيان الطرف المقدِّم */
   const batch = await call('POST', `/api/est/cases/${caseId}/exhibits`, {
     session_id: sessionId,

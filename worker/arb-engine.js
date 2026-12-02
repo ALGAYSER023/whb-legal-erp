@@ -13,6 +13,7 @@
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
+import { runInsertBatch } from './batch.js';
 import { BRAND } from '../shared/brand.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
@@ -1295,6 +1296,7 @@ export async function handleArbRoutes(ctx) {
         if (problem) return fail(`${title}: ${problem}`, 400);
         docSeq += 1;
         rowsToInsert.push({
+          id: uid(),
           title,
           refCode: formatExhibitCode(row.case_no, session.seq, side, docSeq),
           docSeq,
@@ -1316,7 +1318,7 @@ export async function handleArbRoutes(ctx) {
              minute_page, file_key, file_name, mime, size, locked, submitted_at, created_by, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
         ).bind(
-          uid(),
+          r.id,
           caseId,
           sessionId,
           session.seq,
@@ -1338,8 +1340,7 @@ export async function handleArbRoutes(ctx) {
         )
       );
       try {
-        if (typeof env.DB.batch === 'function') await env.DB.batch(statements);
-        else for (const stmt of statements) await stmt.run();
+        await runInsertBatch(env, statements, { table: 'arb_exhibits', ids: rowsToInsert.map((r) => r.id) });
       } catch (e) {
         return fail(`تعذّر إدراج الدفعة كاملة — لم يُحفظ أي مستند: ${e?.message || e}`, 500);
       }

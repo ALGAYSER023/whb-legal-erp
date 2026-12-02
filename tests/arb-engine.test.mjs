@@ -20,6 +20,7 @@ import {
   annulmentDeadline,
 } from '../worker/arb-engine.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
+import { runInsertBatch } from '../worker/batch.js';
 
 const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
 const ADMIN = { id: 'u-admin', name: 'مدير المكتب', username: 'admin', role: 'admin' };
@@ -61,7 +62,7 @@ async function call(method, url, body, { user = LAWYER, perms = PERMS } = {}) {
   return { status: res.status, data };
 }
 
-test('الدوال النقية: الترقيم والمهل', () => {
+test('الدوال النقية: الترقيم والمهل', async () => {
   assert.equal(formatCaseNo(2026, 1), 'ARB-2026-001');
   assert.equal(formatCaseNo(2026, 42), 'ARB-2026-042');
   assert.equal(formatMinuteNo('ARB-2026-001', 2), 'ARB-2026-001-MIN-2');
@@ -70,6 +71,25 @@ test('الدوال النقية: الترقيم والمهل', () => {
   assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
   assert.equal(addMonths('2026-11-30', 6), '2027-05-30');
   assert.equal(annulmentDeadline('2026-03-01'), '2026-03-31');
+
+  /* التراجع التعويضي عندما لا يوفر المحوّل batch: تُحذف الصفوف المدرجة */
+  const deleted = [];
+  const fakeEnv = {
+    DB: {
+      prepare: () => ({
+        bind: (id) => ({ run: async () => deleted.push(id) }),
+      }),
+    },
+  };
+  const statements = [
+    { run: async () => {} },
+    { run: async () => { throw new Error('فشل في المنتصف'); } },
+    { run: async () => {} },
+  ];
+  await assert.rejects(() =>
+    runInsertBatch(fakeEnv, statements, { table: 'arb_exhibits', ids: ['a', 'b', 'c'] })
+  );
+  assert.deepEqual(deleted, ['a']);
 });
 
 test('منظومة التحكيم: من فتح الملف إلى إيداع الحكم', async () => {

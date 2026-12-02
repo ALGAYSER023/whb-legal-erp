@@ -17,6 +17,7 @@ import { SIGNER_CAPACITIES, capacityGap, caseCapacityText, capacityBlockMessage 
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
+import { runInsertBatch } from './batch.js';
 import { BRAND } from '../shared/brand.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
 
@@ -2508,6 +2509,7 @@ export async function handleEstRoutes(ctx) {
               : 'أحد الورثة'
             : itemPresentedRaw;
         rowsToInsert.push({
+          id: uid(),
           refCode: formatExhibitCode(session.minute_no, itemHeir?.heir_seq || 1, docSeq),
           heirId: itemHeir?.id || null,
           heirSeq: itemHeir?.heir_seq || null,
@@ -2531,7 +2533,7 @@ export async function handleEstRoutes(ctx) {
              description, file_key, file_name, mime, size, locked, submitted_at, presented_by, created_by, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
         ).bind(
-          uid(),
+          r.id,
           caseId,
           sessionId,
           session.seq,
@@ -2554,8 +2556,7 @@ export async function handleEstRoutes(ctx) {
         )
       );
       try {
-        if (typeof env.DB.batch === 'function') await env.DB.batch(statements);
-        else for (const stmt of statements) await stmt.run();
+        await runInsertBatch(env, statements, { table: 'est_exhibits', ids: rowsToInsert.map((r) => r.id) });
       } catch (e) {
         return fail(`تعذّر إدراج الدفعة كاملة — لم يُحفظ أي مستند: ${e?.message || e}`, 500);
       }
@@ -2964,6 +2965,7 @@ export async function handleEstFieldRoutes(ctx) {
         if (problem) return fail(`${text(item?.title, 300) || 'مستند'}: ${problem}`, 400);
         docSeq += 1;
         rowsToInsert.push({
+          id: uid(),
           refCode: formatExhibitCode(session.minute_no, heir?.heir_seq || 1, docSeq),
           docType: EXHIBIT_TYPES.includes(item?.doc_type ?? body.doc_type) ? (item.doc_type ?? body.doc_type) : 'أخرى',
           minutePage: text(item?.minute_page ?? body.minute_page, 40),
@@ -2983,7 +2985,7 @@ export async function handleEstFieldRoutes(ctx) {
              description, file_key, file_name, mime, size, locked, submitted_at, presented_by, created_by, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
         ).bind(
-          uid(),
+          r.id,
           caseId,
           session.id,
           session.seq,
@@ -3006,8 +3008,7 @@ export async function handleEstFieldRoutes(ctx) {
         )
       );
       try {
-        if (typeof env.DB.batch === 'function') await env.DB.batch(statements);
-        else for (const stmt of statements) await stmt.run();
+        await runInsertBatch(env, statements, { table: 'est_exhibits', ids: rowsToInsert.map((r) => r.id) });
       } catch (e) {
         return fail(`تعذّر إدراج الدفعة كاملة — لم يُحفظ أي مستند: ${e?.message || e}`, 500);
       }
