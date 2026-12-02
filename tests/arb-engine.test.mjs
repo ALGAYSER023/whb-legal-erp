@@ -335,12 +335,25 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
       { label: 'أعضاء هيئة التحكيم', names: ['محكم 1', 'محكم 2'] },
     ],
   });
-  assert.equal((crowded.match(/class="sheet minute-sheet/g) || []).length, 4);
+  assert.equal((crowded.match(/class="sheet minute-sheet/g) || []).length, 3);
   assert.equal((crowded.match(/class="sheet minute-sheet min-signature-sheet/g) || []).length, 2);
   assert.match(crowded, /محكم 2/);
   assert.match(crowded, /طرف 10/);
   assert.match(crowded, /خانات التوقيع/);
   assert.match(crowded, /\(تابع\)/);
+
+  /* --- ستة موقّعين وأسماء طويلة: العدد المطلوب يبقى كليًا وكل الأسماء تظهر --- */
+  const longNames = Array.from({ length: 20 }, (_, i) => `الموقّع رقم ${i + 1} — ${'اسم طويل '.repeat(3)}`);
+  const longMinute = minutesPrintHtml({
+    office: { name: 'مكتب النور للمحاماة' },
+    title: 'محضر جلسة تحكيم رقم 1',
+    ref: 'ARB-2026-001-MIN-1',
+    pages: 3,
+    signatureGroups: [{ label: 'الأطراف الحاضرون', names: longNames }],
+  });
+  assert.equal((longMinute.match(/class="sheet minute-sheet/g) || []).length > 3, true);
+  longNames.forEach((name) => assert.equal(longMinute.includes(name.trim()), true));
+  assert.match(longMinute, /الأطراف الحاضرون \(تابع\)/);
 
   /* --- العزل: بلا صلاحية تحكيم يرفض الخادم --- */
   const denied = await call('GET', '/api/arb/cases', null, { perms: { modules: ['cases'], canEdit: true } });

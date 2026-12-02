@@ -27,10 +27,20 @@ const esc = (v) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-/** أقصى عدد أسماء توقيع في الصفحة الواحدة عند فصل صفحة التوقيعات */
-const SIGNATURE_ROWS_PER_PAGE = 9;
-/** ما دام مجموع الأسماء في هذا الحد تبقى التوقيعات في آخر صفحة كتابة */
-const INLINE_SIGNATURE_ROWS = 6;
+/**
+ * سعة صفحة التوقيعات بوحدات ارتفاع تقديرية: الاسم القصير وحدة واحدة، وكل
+ * سطر التفاف إضافي وحدة أخرى. الميزانية 8 وحدات تترك هامشًا أمانًا داخل A4
+ * حتى مع الأسماء الطويلة، فتُضاف صفحة توقيعات بدل قصّ أي خانة.
+ */
+const SIGNATURE_UNITS_PER_PAGE = 8;
+/** ما دام مجموع الأسماء والوحدات في هذا الحد تبقى التوقيعات في آخر صفحة كتابة */
+const INLINE_SIGNATURE_ROWS = 5;
+const INLINE_SIGNATURE_UNITS = 6;
+
+/** تقدير ارتفاع الاسم: 38 حرفًا عربيًا في السطر الواحد داخل عمود التوقيع */
+function nameUnits(name) {
+  return 1 + Math.max(0, Math.ceil(String(name || '').length / 38) - 1);
+}
 
 /** أسطر الكتابة اليدوية في كل صفحة قبل أن يتمدد الخط ليملأ الورقة */
 function linesFor(pageIndex, total) {
@@ -81,32 +91,35 @@ function signatureGrid(groups) {
 }
 
 /**
- * توزيع أسماء التوقيع على صفحات: كل صفحة تحمل حتى 9 أسماء، وتُقسَّم المجموعة
- * الطويلة بين صفحتين مع وسم «(تابع)» بدل قصّ أسماء أو خانات.
+ * توزيع أسماء التوقيع على صفحات بميزانية ارتفاع لا بمجرد عدد الأسماء، فلا
+ * يتجاوز المحتوى الورقة. تُقسَّم المجموعة الطويلة بين صفحتين بوسم «(تابع)».
  */
 function signaturePages(groups) {
   const pages = [];
-  let current = { groups: [], rows: 0 };
+  let current = { groups: [], units: 0 };
   const flush = () => {
     if (current.groups.length) pages.push(current);
-    current = { groups: [], rows: 0 };
+    current = { groups: [], units: 0 };
   };
   for (const group of cleanGroups(groups)) {
-    let rest = [...group.names];
+    let chunk = [];
     let part = 1;
-    while (rest.length) {
-      const room = SIGNATURE_ROWS_PER_PAGE - current.rows;
-      if (room <= 0) {
-        flush();
-        continue;
-      }
-      const take = rest.slice(0, room);
-      rest = rest.slice(room);
-      current.groups.push({ label: part === 1 ? group.label : `${group.label} (تابع)`, names: take });
-      current.rows += take.length;
+    const closeChunk = () => {
+      if (!chunk.length) return;
+      current.groups.push({ label: part === 1 ? group.label : `${group.label} (تابع)`, names: chunk });
+      chunk = [];
       part += 1;
-      if (current.rows >= SIGNATURE_ROWS_PER_PAGE) flush();
+    };
+    for (const name of group.names) {
+      const units = nameUnits(name);
+      if (current.units + units > SIGNATURE_UNITS_PER_PAGE) {
+        closeChunk();
+        flush();
+      }
+      chunk.push(name);
+      current.units += units;
     }
+    closeChunk();
   }
   flush();
   return pages;
@@ -125,7 +138,7 @@ function signaturePages(groups) {
  * @param {string} opts.partiesHtml جدول الأطراف/الهيئة في الصفحة الأولى
  * @param {Array}  opts.signatureGroups خانات التوقيع
  * @param {string} opts.note        ملاحظة أسفل آخر صفحة
- * @param {number} opts.pages       عدد صفحات الكتابة المطلوبة
+ * @param {number} opts.pages       عدد الصفحات الكلي المطلوب (يُزاد إن لزمت صفحات توقيع)
  */
 export function minutesPrintHtml({
   office: officeInput,
@@ -140,12 +153,22 @@ export function minutesPrintHtml({
   pages = 3,
 }) {
   const office = normalizeOffice(officeInput);
-  const writingPages = normalizeMinutePages(pages);
+  const requestedPages = normalizeMinutePages(pages);
   const groups = cleanGroups(signatureGroups);
   const signatureRows = groups.reduce((sum, g) => sum + g.names.length, 0);
-  const inlineSignatures = signatureRows <= INLINE_SIGNATURE_ROWS;
+  const signatureUnits = groups.reduce(
+    (sum, g) => sum + g.names.reduce((rowSum, name) => rowSum + nameUnits(name), 0),
+    0
+  );
+  /* التوقيعات تبقى في آخر صفحة كتابة فقط إذا كانت صغيرة ومضمونة الارتفاع */
+  const inlineSignatures = signatureRows <= INLINE_SIGNATURE_ROWS && signatureUnits <= INLINE_SIGNATURE_UNITS;
   const signatureSheetList = inlineSignatures ? [] : signaturePages(groups);
-  const totalPages = writingPages + signatureSheetList.length;
+  /* عدد الصفحات المطلوب يبقى كليًا: تأخذ صفحات التوقيع حصتها منه، وإذا لم تكفِ
+     أُضيفت صفحة توقيع بدل قصّ الخانات. */
+  const totalPages = inlineSignatures
+    ? requestedPages
+    : Math.max(requestedPages, signatureSheetList.length + 1);
+  const writingPages = totalPages - signatureSheetList.length;
   const htmlPages = [];
 
   for (let index = 0; index < writingPages; index += 1) {
@@ -153,7 +176,7 @@ export function minutesPrintHtml({
     const lastWriting = index === writingPages - 1;
     const pageLabel = totalPages > 1 ? `${esc(title)} — صفحة ${index + 1} من ${totalPages}` : esc(title);
     const showInlineSignatures = inlineSignatures && lastWriting;
-    const lines = showInlineSignatures ? 5 : linesFor(index, writingPages);
+    const lines = showInlineSignatures ? 4 : linesFor(index, writingPages);
     htmlPages.push(`<div class="sheet minute-sheet${first ? ' min-first' : ''}${lastWriting ? ' min-last' : ''}">
       ${letterheadHeaderHtml(office)}
       <div class="min-band">
@@ -218,10 +241,11 @@ export function minutesPrintHtml({
   .sig-group { border: .5pt solid #dbe2ef; border-radius: 2mm; padding: 2mm 3mm 3mm; page-break-inside: avoid; break-inside: avoid; }
   .sig-label { font-size: 9.6pt; font-weight: 700; color: var(--lh-ink); margin-bottom: 1.4mm; }
   .sig-row { display: flex; flex-direction: column; gap: 1mm; padding: 1mm 0 2mm; }
-  .sig-name { font-size: 9.2pt; color: #35435f; }
+  .sig-name { font-size: 9.2pt; color: #35435f; overflow-wrap: anywhere; }
   .sig-space { display: block; border-bottom: .5pt dashed #a9b6cf; height: 10mm; }
-  .min-signature-sheet .min-sign { flex: 1 1 auto; margin-top: 4mm; align-content: start; }
-  .min-signature-sheet .sig-space { height: 11mm; }
+  .min-signature-sheet .min-sign { flex: 1 1 auto; margin-top: 4mm; align-content: start; gap: 2mm 6mm; }
+  .min-signature-sheet .sig-group { padding: 1.4mm 2.4mm 2mm; }
+  .min-signature-sheet .sig-space { height: 9mm; }
   .min-note { margin-top: 3mm; font-size: 8.6pt; color: #5b6577; text-align: center; }
   .actions { position: fixed; inset-inline-start: 16px; bottom: 16px; display: flex; gap: 10px; align-items: center; background: #fff; padding: 8px 12px; border-radius: 10px; box-shadow: 0 8px 24px rgba(13,31,66,.18); }
   .actions button { font-family: inherit; background: #0d1f42; color: #fff; border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer; }
