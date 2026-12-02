@@ -50,8 +50,13 @@ npm run dev        # http://localhost:5173
 node --test tests/*.test.mjs tests/*.test.js   # كل الاختبارات
 npm run build                                  # TypeScript + Vite
 npm run docs:check                             # بناء + حارس الحزمة + فحص التوثيق
+npm run test:print                             # محضر 30 وارثًا → PDF A4 وفحص القصّ
 npm audit --audit-level=high
 ```
+
+`npm run test:print` يصدّر محضرًا فعليًا بـ30 وارثًا وأسماء طويلة عبر Chromium،
+ويرفض أي عنصر يتجاوز ورقته أو أي صف أطراف يلامس التذييل. يحتاج مرة واحدة:
+`npx playwright install chromium` (أو مسار متصفح جاهز في `MINUTES_CHROMIUM_PATH`).
 
 `npm run docs:check` يبني الواجهة أولًا ويفشل إن ظهرت علامات مولّد طباعة المحضر
 (`shared/minutes-print.js`) داخل `dist`؛ المولّد للسيرفر فقط. لفحص `dist` الحالي
