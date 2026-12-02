@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
+import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
+import { MINUTE_PAGE_OPTIONS } from '../../shared/minutes-print.js';
 
 /* ==================================================================== */
 /* أدوات مساعدة                                                          */
@@ -872,6 +874,7 @@ function SessionsTab({
   openPrint: (id: string, kind: string, extra?: string) => void;
 }) {
   const [newSession, setNewSession] = useState({ session_date: '', session_time: '', place: '' });
+  const [pages, setPages] = useState(3);
   const [archiveFor, setArchiveFor] = useState('');
   const [archiveForm, setArchiveForm] = useState({ file_key: '', file_name: '', decisions: '', tags: '' });
   const blockedReason = !data.case.agreement_file_key
@@ -889,6 +892,16 @@ function SessionsTab({
           يُولَّد رقم المحضر تلقائيًا <b dir="ltr">{data.rules.next_session_seq ? `${data.case.case_no}-MIN-${data.rules.next_session_seq}` : ''}</b>{' '}
           ويُطبع على ترويسة المكتب، ثم يُرفع النسخة الموقّعة لقفل المحضر.
         </p>
+        <label className="small" style={{ display: 'inline-flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+          عدد صفحات المحضر المطبوع
+          <select value={pages} onChange={(e) => setPages(Number(e.target.value))}>
+            {MINUTE_PAGE_OPTIONS.map((n: number) => (
+              <option key={n} value={n}>
+                {n} صفحات
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="form-grid">
           <label>
             تاريخ الجلسة
@@ -934,8 +947,8 @@ function SessionsTab({
               </div>
               <div className="row-actions">
                 <span className={`pill ${archived ? 'ok' : 'warn'}`}>{archived ? 'مؤرشف ومقفل' : 'مسودة'}</span>
-                <button className="btn ghost small" onClick={() => openPrint(id, 'minutes', `?session=${s.id}`)}>
-                  🖨 طباعة نموذج المحضر
+                <button className="btn ghost small" onClick={() => openPrint(id, 'minutes', `?session=${s.id}&pages=${pages}`)}>
+                  🖨 طباعة المحضر ({pages} صفحات)
                 </button>
                 {!archived && canEdit && !locked && (
                   <button
@@ -1064,22 +1077,37 @@ function ExhibitsTab({
   const [form, setForm] = useState({
     session_id: data.sessions[data.sessions.length - 1]?.id || '',
     side: 'CL',
-    title: '',
     description: '',
     doc_type: 'مذكرة',
     minute_page: '',
-    file_key: '',
-    file_name: '',
-    mime: '',
-    size: 0,
   });
+  const [docs, setDocs] = useState<PickedDoc[]>([]);
   const session = data.sessions.find((s: AnyRow) => s.id === form.session_id);
   const locked = data.case.award_locked;
   const grouped = (side: string) => data.exhibits.filter((x: AnyRow) => x.side === side);
 
   const save = async () => {
-    const res = await run(() => api.post(`/arb/cases/${id}/exhibits`, form), 'أُضيف المستند إلى الحافظة برقم مرجعي تلقائي');
-    if (res) setForm({ ...form, title: '', description: '', minute_page: '', file_key: '', file_name: '', mime: '', size: 0 });
+    const res = await run(
+      () =>
+        api.post(`/arb/cases/${id}/exhibits`, {
+          session_id: form.session_id,
+          side: form.side,
+          doc_type: form.doc_type,
+          minute_page: form.minute_page,
+          description: form.description,
+          items: docs.map((d) => ({
+            title: d.title,
+            file_key: d.key,
+            file_name: d.name,
+            mime: d.mime,
+            size: d.size,
+            minute_page: form.minute_page,
+            description: form.description,
+          })),
+        }),
+      docs.length > 1 ? `أُرشف ${docs.length} مستندات بالتسلسل في حوافظ الأطراف` : 'أُضيف المستند إلى الحافظة برقم مرجعي تلقائي'
+    );
+    if (res) setDocs([]);
   };
 
   return (
@@ -1121,29 +1149,24 @@ function ExhibitsTab({
                 <input value={form.minute_page} onChange={(e) => setForm({ ...form, minute_page: e.target.value })} placeholder="مثال: 3" />
               </label>
               <label className="span-2">
-                عنوان المستند
-                <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-              </label>
-              <label className="span-2">
-                وصف المستند
+                وصف المستندات (يُطبَّق على الدفعة)
                 <textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
               </label>
               <div className="span-2">
                 <span className="field-label">
-                  الملف — الكود المتوقع:{' '}
+                  الترقيم يبدأ من:{' '}
                   <b dir="ltr">
                     {data.case.case_no}-MIN{session?.seq || 1}-{form.side}-
                     {String(
                       data.exhibits.filter((x: AnyRow) => x.session_id === form.session_id && x.side === form.side).length + 1
                     ).padStart(2, '0')}
-                  </b>
+                  </b>{' '}
+                  — ويُرتَّب تلقائيًا حسب ترتيب اختيار الملفات.
                 </span>
-                <UploadField
-                  value={form.file_key ? { key: form.file_key, name: form.file_name } : null}
-                  onChange={(f) =>
-                    setForm({ ...form, file_key: f?.key || '', file_name: f?.name || '', mime: f?.mime || '', size: f?.size || 0 })
-                  }
-                  label="رفع المستند (سكانر/PDF/صورة)"
+                <MultiFilePicker
+                  files={docs}
+                  onChange={setDocs}
+                  label="رفع مستندات الجلسة (عدة ملفات: سكانر / PDF / صور)"
                   disabled={!canEdit || locked || session?.status === 'archived_locked'}
                 />
               </div>
@@ -1154,9 +1177,15 @@ function ExhibitsTab({
             <button
               className="btn primary"
               onClick={save}
-              disabled={!canEdit || locked || !form.title.trim() || !form.file_key || (session?.status === 'archived_locked' && !isAdmin)}
+              disabled={
+                !canEdit ||
+                locked ||
+                docs.length === 0 ||
+                docs.some((d) => !d.title.trim()) ||
+                (session?.status === 'archived_locked' && !isAdmin)
+              }
             >
-              ＋ إضافة إلى الحافظة
+              ＋ أرشفة {docs.length > 1 ? `${docs.length} مستندات` : 'المستند'} في الحافظة
             </button>
           </>
         )}

@@ -4,6 +4,8 @@ import { api, fileUrl, fmtDate, fmtMoney, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Field } from '../components/FormField';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
+import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
+import { MINUTE_PAGE_OPTIONS } from '../../shared/minutes-print.js';
 import { SIGNER_CAPACITIES } from '../../shared/signer-capacity.js';
 
 /* ==================================================================== */
@@ -1178,6 +1180,7 @@ function KrookiPreview({ fileKey, name }: { fileKey: string; name?: string }) {
 function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdit: boolean; run: any }) {
   const [form, setForm] = useState<any>({ session_date: '', session_time: '', place: '', attendees: '' });
   const [archive, setArchive] = useState<Record<string, any>>({});
+  const [pages, setPages] = useState(3);
 
   const add = async () => {
     await run(
@@ -1201,6 +1204,16 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
             ? 'وثيقة إثبات صفة الورثة مؤرشفة — يمكن جدولة الجلسات.'
             : '⚠ يجب رفع وثيقة إثبات صفة الورثة أولًا (تبويب ملف التركة).'}
         </p>
+        <label className="small" style={{ display: 'inline-flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+          عدد صفحات المحضر المطبوع
+          <select value={pages} onChange={(e) => setPages(Number(e.target.value))}>
+            {MINUTE_PAGE_OPTIONS.map((n: number) => (
+              <option key={n} value={n}>
+                {n} صفحات
+              </option>
+            ))}
+          </select>
+        </label>
         {canEdit && data.rules.can_schedule && (
           <div className="grid-2">
             <Field label="تاريخ الجلسة">
@@ -1237,8 +1250,13 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
               </p>
             </div>
             <div className="module-tools">
-              <a className="btn ghost small" href={printUrl(`/est/cases/${id}/print/minutes?session=${s.id}`)} target="_blank" rel="noreferrer">
-                🖨 نموذج المحضر
+              <a
+                className="btn ghost small"
+                href={printUrl(`/est/cases/${id}/print/minutes?session=${s.id}&pages=${pages}`)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                🖨 طباعة المحضر ({pages} صفحات)
               </a>
               {s.minutes_file_key && (
                 <a className="btn ghost small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">
@@ -1302,8 +1320,14 @@ function ExhibitsTab({
   focusHeir: string;
   focusTick: number;
 }) {
-  const [form, setForm] = useState<any>({ session_id: '', heir_id: '', title: '', doc_type: 'بصيرة', minute_page: '' });
-  const [file, setFile] = useState<any>(null);
+  const [form, setForm] = useState<any>({
+    session_id: '',
+    heir_id: '',
+    presented_by: 'الطرف الأول',
+    doc_type: 'بصيرة',
+    minute_page: '',
+  });
+  const [docs, setDocs] = useState<PickedDoc[]>([]);
 
   useEffect(() => {
     if (!focusHeir) return;
@@ -1313,19 +1337,29 @@ function ExhibitsTab({
   }, [focusHeir, focusTick]);
 
   const add = async () => {
-    await run(
+    const res = await run(
       () =>
         api.post(`/est/cases/${id}/exhibits`, {
-          ...form,
-          file_key: file?.key,
-          file_name: file?.name,
-          mime: file?.mime || 'application/pdf',
-          size: file?.size || 0,
+          session_id: form.session_id,
+          heir_id: form.heir_id,
+          presented_by: form.presented_by,
+          doc_type: form.doc_type,
+          minute_page: form.minute_page,
+          items: docs.map((d) => ({
+            title: d.title,
+            file_key: d.key,
+            file_name: d.name,
+            mime: d.mime,
+            size: d.size,
+            minute_page: form.minute_page,
+          })),
         }),
-      'أُضيف المستند إلى حوافظة الوارث بالكود المرجعي.'
+      docs.length > 1 ? `أُرشف ${docs.length} مستندات بالتسلسل وربطت بالجلسة` : 'أُضيف المستند إلى حوافظة الوارث بالكود المرجعي.'
     );
-    setForm({ session_id: '', heir_id: '', title: '', doc_type: 'بصيرة', minute_page: '' });
-    setFile(null);
+    if (res) {
+      setForm({ session_id: '', heir_id: '', presented_by: 'الطرف الأول', doc_type: 'بصيرة', minute_page: '' });
+      setDocs([]);
+    }
   };
 
   const openSessions = (data.sessions || []).filter((s: AnyRow) => s.status !== 'archived_locked');
@@ -1346,7 +1380,14 @@ function ExhibitsTab({
                 ))}
               </select>
             </Field>
-            <Field label="الوارث (الحوافظة)">
+            <Field label="الطرف المقدِّم للمستند">
+              <select value={form.presented_by} onChange={(e) => setForm({ ...form, presented_by: e.target.value })}>
+                <option value="الطرف الأول">الطرف الأول</option>
+                <option value="الطرف الثاني">الطرف الثاني</option>
+                <option value="أحد الورثة">أحد الورثة</option>
+              </select>
+            </Field>
+            <Field label={form.presented_by === 'أحد الورثة' ? 'الوارث المقدِّم' : 'الوارث (حوافظة اختيارية)'}>
               <select value={form.heir_id} onChange={(e) => setForm({ ...form, heir_id: e.target.value })}>
                 <option value="">— بدون وارث —</option>
                 {(data.heirs || []).map((h: AnyRow) => (
@@ -1367,19 +1408,56 @@ function ExhibitsTab({
               <input value={form.minute_page} onChange={(e) => setForm({ ...form, minute_page: e.target.value })} />
             </Field>
             <div className="span-2">
-              <Field label="عنوان المستند">
-                <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-              </Field>
-            </div>
-            <div className="span-2">
-              <Upload label="ملف المستند" value={file} onPicked={setFile} />
+              <MultiFilePicker
+                files={docs}
+                onChange={setDocs}
+                label="رفع مستندات الجلسة (عدة ملفات: سكانر / PDF / صور)"
+              />
             </div>
           </div>
-          <button className="btn primary" disabled={!form.session_id || !form.title || !file?.key} onClick={add}>
-            إضافة وتكويد
+          <button
+            className="btn primary"
+            disabled={
+              !form.session_id ||
+              docs.length === 0 ||
+              docs.some((d) => !d.title.trim()) ||
+              (form.presented_by === 'أحد الورثة' && !form.heir_id)
+            }
+            onClick={add}
+          >
+            ＋ أرشفة {docs.length > 1 ? `${docs.length} مستندات` : 'المستند'} وتكويدها
           </button>
         </div>
       )}
+
+      <div className="card arb-card">
+        <h3>مستندات الجلسات المرتبة بالتسلسل</h3>
+        {(data.exhibits || []).length === 0 ? (
+          <p className="muted small">لا مستندات مقدَّمة في الجلسات بعد.</p>
+        ) : (
+          <ul className="est-doc-list">
+            {(data.exhibits || [])
+              .slice()
+              .sort((a: AnyRow, b: AnyRow) => (a.session_seq - b.session_seq) || String(a.ref_code).localeCompare(String(b.ref_code)))
+              .map((x: AnyRow) => (
+                <li key={`all-${x.id}`}>
+                  <button
+                    className="est-doc-node"
+                    onClick={() => x.file_key && window.open(fileUrl(x.file_key), '_blank', 'noopener,noreferrer')}
+                    title={x.file_key ? 'فتح الملف المرفق' : 'لا ملف مرفق'}
+                  >
+                    <span className="arb-doc-ref" dir="ltr">{x.ref_code}</span>
+                    <span className="arb-doc-title">{x.title}</span>
+                    <span className="arb-doc-meta">
+                      جلسة {x.session_seq} · {x.presented_by || x.doc_type} · ورقة {x.minute_page || '—'} ·{' '}
+                      {x.submitted_at ? fmtDate(x.submitted_at) : '—'} {x.locked ? ' · 🔒' : ''}
+                    </span>
+                  </button>
+                </li>
+              ))}
+          </ul>
+        )}
+      </div>
 
       {(data.heirs || []).map((h: AnyRow) => {
         const docs = (data.exhibits || []).filter((x: AnyRow) => x.heir_id === h.id);
@@ -1405,7 +1483,7 @@ function ExhibitsTab({
                     </span>
                     <span className="arb-doc-title">{x.title}</span>
                     <span className="arb-doc-meta">
-                      {x.doc_type} · جلسة {x.session_seq} · ورقة {x.minute_page || '—'} ·{' '}
+                      {x.presented_by || x.doc_type} · جلسة {x.session_seq} · ورقة {x.minute_page || '—'} ·{' '}
                       {x.submitted_at ? fmtDate(x.submitted_at) : '—'} {x.locked ? ' · 🔒' : ''}
                     </span>
                   </button>

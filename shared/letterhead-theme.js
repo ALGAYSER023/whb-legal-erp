@@ -134,7 +134,7 @@ export function letterheadHeaderHtml(officeInput, { font } = {}) {
 const digits = (v) => String(v ?? '').replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
 
 /** تذييل ثابت: بيانات المكتب سطرين + ترقيم الصفحات */
-export function letterheadFooterHtml(officeInput, { pageLabel = true } = {}) {
+export function letterheadFooterHtml(officeInput, { pageLabel = true, page = 1, total = 1 } = {}) {
   const o = normalizeOffice(officeInput);
   /* الأرقام والبريد والروابط بعزل ثنائي الاتجاه حتى لا تنقلب في السياق العربي */
   const line1 = [
@@ -160,7 +160,7 @@ export function letterheadFooterHtml(officeInput, { pageLabel = true } = {}) {
     </div>
     ${
       pageLabel
-        ? `<div class="lh-page">الصفحة <span class="pn">${digits(1)}</span> من <span class="pt">${digits(1)}</span></div>`
+        ? `<div class="lh-page">الصفحة <span class="pn">${digits(page)}</span> من <span class="pt">${digits(total)}</span></div>`
         : ''
     }
   </footer>`;

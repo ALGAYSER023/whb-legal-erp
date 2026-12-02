@@ -339,10 +339,25 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.equal(exhibit.status, 201);
   assert.equal(exhibit.data.created, 'EST-2026-001-MIN-1-H2-01');
 
+  /* رفع عدة مستندات دفعة واحدة مع بيان الطرف المقدِّم */
+  const batch = await call('POST', `/api/est/cases/${caseId}/exhibits`, {
+    session_id: sessionId,
+    heir_id: exhibit.data.heirs.find((h) => h.name === 'محمد').id,
+    presented_by: 'الطرف الثاني',
+    doc_type: 'صك',
+    items: [
+      { title: 'صك ملكية', file_key: 'uploads/2026/02/deed2.pdf', file_name: 'صك.pdf' },
+      { title: 'كروكي الأرض', file_key: 'uploads/2026/02/map.pdf', file_name: 'كروكي.pdf' },
+    ],
+  });
+  assert.equal(batch.status, 201);
+  assert.deepEqual(batch.data.created_codes, ['EST-2026-001-MIN-1-H2-02', 'EST-2026-001-MIN-1-H2-03']);
+  assert.equal(batch.data.exhibits.filter((x) => x.presented_by === 'الطرف الثاني').length, 2);
+
   /* إعادة حفظ الورثة لا تفقد مستندات حوافظهم (معرّفات ثابتة) */
-  const keepHeirs = await call('PUT', `/api/est/cases/${caseId}/heirs`, { items: exhibit.data.heirs });
+  const keepHeirs = await call('PUT', `/api/est/cases/${caseId}/heirs`, { items: batch.data.heirs });
   assert.equal(keepHeirs.status, 200);
-  assert.equal(keepHeirs.data.exhibits.length, 1);
+  assert.equal(keepHeirs.data.exhibits.length, 3);
   assert.equal(keepHeirs.data.exhibits[0].ref_code, 'EST-2026-001-MIN-1-H2-01');
 
   const archived = await call('POST', `/api/est/cases/${caseId}/sessions/${sessionId}/archive`, {
@@ -484,8 +499,12 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.match(deliveryPrint.data, /الصفة: حاضر شخصيًا/);
   assert.match(deliveryPrint.data, /الصفة: وكيل — سند التمثيل: وكالة رقم 55\/2026/);
 
-  const minutesPrint = await call('GET', `/api/est/cases/${caseId}/print/minutes?session=${sessionId}`);
+  const minutesPrint = await call('GET', `/api/est/cases/${caseId}/print/minutes?session=${sessionId}&pages=3`);
   assert.match(minutesPrint.data, /EST-2026-001-MIN-1/);
+  assert.equal((minutesPrint.data.match(/class="sheet minute-sheet/g) || []).length, 3);
+  assert.match(minutesPrint.data, /عدول القسمة والخبراء/);
+  assert.match(minutesPrint.data, /أمين سر الجلسة/);
+  assert.match(minutesPrint.data, /مكتب البركة للمحاماة/);
 
   /* البوابة الميدانية: دخول المهندس المساحي وتحديث المسح */
   const badLogin = await fieldCall('POST', '/api/est/field/login', { username: 'surveyor1', password: 'wrong' });

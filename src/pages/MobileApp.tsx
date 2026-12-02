@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth';
 import FilePreview from '../components/FilePreview';
 import MobileHearingBag from '../components/MobileHearingBag';
 import MobileArbitration from '../components/MobileArbitration';
+import MobileEstatesSecretariat from '../components/MobileEstatesSecretariat';
 import MobileArchive from '../components/MobileArchive';
 import MobileSmartUpload from '../components/MobileSmartUpload';
 import BrandLogo from '../components/BrandLogo';
@@ -184,6 +185,8 @@ export default function MobileApp() {
           <MobileHearingBag hearings={data.hearings} upcoming={data.upcoming} />
 
           {perms?.modules?.includes('arbitration') && <MobileArbitration />}
+
+          {perms?.modules?.includes('estates') && <MobileEstatesSecretariat />}
 
           {perms?.modules?.includes('archive') && <MobileArchive cases={data.cases} flash={flash} />}
 

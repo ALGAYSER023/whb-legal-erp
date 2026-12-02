@@ -34,6 +34,7 @@ export default function MobileArbitration() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
+  const [pages, setPages] = useState(3);
 
   const flash = (m: string) => {
     setNotice(m);
@@ -180,7 +181,17 @@ export default function MobileArbitration() {
                 </a>
               </div>
 
-              <h5>المحاضر والجلسات ({data.sessions.length})</h5>
+              <div className="row-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <h5>المحاضر والجلسات ({data.sessions.length})</h5>
+                <label className="small">
+                  صفحات المحضر{' '}
+                  <select value={pages} onChange={(e) => setPages(Number(e.target.value))}>
+                    {[2, 3, 4].map((n) => (
+                      <option key={n} value={n}>{n}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               {data.sessions.length === 0 && <p className="muted small">لا جلسات — تُنشأ من نسخة المكتب.</p>}
               {data.sessions.map((s: any) => (
                 <div key={s.id} className="arb-mobile-session">
@@ -193,13 +204,22 @@ export default function MobileArbitration() {
                       {s.status === 'archived_locked' ? 'مؤرشف' : 'بانتظار الرفع'}
                     </span>
                   </div>
-                  {s.status === 'archived_locked' ? (
-                    s.minutes_file_key ? (
-                      <a className="small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">
+                  <div className="row-actions">
+                    <a
+                      className="btn ghost small"
+                      href={printUrl(`/arb/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}`)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      🖨 طباعة المحضر ({pages} صفحات)
+                    </a>
+                    {s.status === 'archived_locked' && s.minutes_file_key && (
+                      <a className="btn ghost small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">
                         عرض المحضر الموقّع
                       </a>
-                    ) : null
-                  ) : (
+                    )}
+                  </div>
+                  {s.status === 'archived_locked' ? null : (
                     <div className="stack-sm">
                       <UploadMinutes disabled={busy} onArchive={(file, decisions, tags) => archive(s, file, decisions, tags)} />
                       <button className="btn danger small" disabled={busy} onClick={() => removeDraft(s)}>
@@ -299,9 +319,8 @@ function MobileExhibitForm({
   const [open, setOpen] = useState(false);
   const [side, setSide] = useState('CL');
   const [sessionId, setSessionId] = useState(data.sessions[data.sessions.length - 1]?.id || '');
-  const [title, setTitle] = useState('');
   const [docType, setDocType] = useState('مذكرة');
-  const [file, setFile] = useState<File | undefined>();
+  const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
 
   if (!open)
@@ -312,24 +331,29 @@ function MobileExhibitForm({
     );
 
   const submit = async () => {
-    if (!title.trim() || !file) return onError('أدخل عنوان المستند وصوّره أولًا');
+    if (files.length === 0) return onError('صوّر أو اختر مستندًا واحدًا على الأقل');
     setBusy(true);
     try {
-      const up = await pickAndUpload(file);
+      const items = [];
+      for (const file of files) {
+        const up = await pickAndUpload(file);
+        items.push({
+          title: file.name.replace(/\.[^.]+$/, '') || 'مستند',
+          file_key: up.key,
+          file_name: file.name,
+          mime: up.mime,
+          size: up.size,
+        });
+      }
       await api.post(`/arb/cases/${caseId}/exhibits`, {
         session_id: sessionId,
         side,
-        title,
         doc_type: docType,
-        file_key: up.key,
-        file_name: file.name,
-        mime: up.mime,
-        size: up.size,
+        items,
       });
-      setTitle('');
-      setFile(undefined);
+      setFiles([]);
       setOpen(false);
-      onDone('أُضيف المستند إلى حافظة الطرف');
+      onDone(items.length > 1 ? `أُرشف ${items.length} مستندات بالتسلسل في حافظة الطرف` : 'أُضيف المستند إلى حافظة الطرف');
     } catch (e: any) {
       onError(e.message);
     } finally {
@@ -365,22 +389,24 @@ function MobileExhibitForm({
             ))}
           </select>
         </label>
-        <label>
-          العنوان
-          <input value={title} onChange={(e) => setTitle(e.target.value)} />
-        </label>
       </div>
       <label className="btn ghost small arb-camera">
-        📷 تصوير المستند
+        📷 تصوير/اختيار المستندات (عدة ملفات)
         <input
           type="file"
+          multiple
           accept="image/*,application/pdf"
-          capture="environment"
           className="hidden-input"
-          onChange={(e) => setFile(e.target.files?.[0])}
+          onChange={(e) => setFiles(Array.from(e.target.files || []))}
         />
       </label>
-      {file && <span className="small">✓ {file.name}</span>}
+      {files.length > 0 && (
+        <ul className="small" style={{ margin: 0, paddingInlineStart: 18 }}>
+          {files.map((f, i) => (
+            <li key={`${f.name}-${i}`}>{f.name}</li>
+          ))}
+        </ul>
+      )}
       <div className="row-actions">
         <button className="btn primary small" disabled={busy} onClick={submit}>
           {busy ? 'جارٍ الرفع…' : 'حفظ المستند'}

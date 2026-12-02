@@ -15,6 +15,7 @@ import { computeFarz } from './farz.js';
 import { buildEstatePdf } from './pdf-estate.js';
 import { SIGNER_CAPACITIES, capacityGap, caseCapacityText, capacityBlockMessage } from '../shared/signer-capacity.js';
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
+import { minutesPrintHtml, normalizeMinutePages } from '../shared/minutes-print.js';
 import { BRAND } from '../shared/brand.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
 
@@ -567,6 +568,8 @@ export async function ensureEstSchema(env) {
     /* صفة الموقّع وسند تمثيله — شرط لقفل الأكليشة في القسمة الرضائية */
     ['est_heirs', 'signer_capacity', 'TEXT'],
     ['est_heirs', 'capacity_basis', 'TEXT'],
+    /* صفة مقدِّم المستند في الجلسة: الطرف الأول / الثاني / أحد الورثة */
+    ['est_exhibits', 'presented_by', 'TEXT'],
   ];
   for (const [table, column, def] of additions) {
     try {
@@ -1077,33 +1080,64 @@ async function printInventory(env, data) {
   });
 }
 
-async function printMinutes(env, data, session) {
+async function printMinutes(env, data, session, { pages = 3 } = {}) {
   const office = await estOffice(env);
   const c = data.case;
-  const body = `
-    <table class="kv">
-      <tr><th>رقم المحضر</th><td>${esc(session.minute_no)}</td></tr>
-      <tr><th>رقم ملف التركة</th><td>${esc(c.case_no)}</td></tr>
-      <tr><th>المورث</th><td>${esc(c.deceased_name)}</td></tr>
-      <tr><th>تاريخ الجلسة / وقتها</th><td>${esc(session.session_date || '')} ${esc(session.session_time || '')}</td></tr>
-      <tr><th>مكان الجلسة</th><td>${esc(session.place || '')}</td></tr>
-    </table>
-    <div class="est-section"><h3>هيئة القسمة والحاضرون</h3>${committeeTable(data.experts)}${ruledLines(2)}</div>
-    <div class="est-section"><h3>إجراءات الفرز الميداني وقرارات الهيئة</h3>${ruledLines(12)}</div>
-    <div class="est-section"><h3>المستندات المقدَّمة في الجلسة</h3>${ruledLines(5)}</div>
-    <div class="est-section"><h3>تاريخ الجلسة القادمة</h3>${ruledLines(2)}</div>
-    <div class="sig-grid">
-      <div>القسّام / رئيس الهيئة</div><div>العدل</div>
-      <div>أمين السر</div><div>توقيع الحاضرين</div>
-    </div>
-    <p class="hint">يُوقَّع المحضر حيًّا ثم يُرفع عبر السكانر أو كاميرا الجوال ليُشفَّر ويُقفل للقراءة فقط.</p>`;
-  return estSheet({
+  const experts = (data.experts || []).filter((e) => e?.name);
+  const heirs = (data.heirs || []).filter((h) => h?.name);
+  const secretary = experts.find((e) => /أمين سر/.test(String(e.role || '')))?.name || '';
+
+  const heirsHtml = heirs.length
+    ? `<table><thead><tr><th>#</th><th>الوارث</th><th>صلة القرابة</th><th>الصفة في الجلسة</th></tr></thead><tbody>${heirs
+        .map(
+          (h) => `<tr><td>${esc(h.heir_seq ?? '')}</td><td>${esc(h.name)}</td><td>${esc(h.relation || '—')}</td><td>${esc(
+            h.status || 'حاضر'
+          )}</td></tr>`
+        )
+        .join('')}</tbody></table>`
+    : '<p class="muted">— لم يُحصر الورثة —</p>';
+
+  const expertsHtml = experts.length
+    ? `<table><thead><tr><th>الصفة</th><th>الاسم</th><th>جهة الاختيار</th></tr></thead><tbody>${experts
+        .map(
+          (e) => `<tr><td>${esc(e.role || '—')}</td><td>${esc(e.name)}</td><td>${esc(e.selection_party || '—')}</td></tr>`
+        )
+        .join('')}</tbody></table>`
+    : '<p class="muted">— لم تُشكَّل الهيئة —</p>';
+
+  const partiesHtml = `<h3>الأطراف (الورثة)</h3>${heirsHtml}
+    <h3 style="margin-top:3mm">عدول القسمة والخبراء وأمين السر</h3>${expertsHtml}
+    <p>${secretary ? `أمين سر الجلسة: <b>${esc(secretary)}</b>` : 'لم يُعيَّن أمين سر للجلسة بعد.'}</p>`;
+
+  const signatureGroups = [
+    { label: 'الأطراف الحاضرون (الورثة)', names: heirs.length ? heirs.map((h) => `${h.name}${h.relation ? ` — ${h.relation}` : ''}`) : ['—'] },
+    {
+      label: 'عدول القسمة والخبراء',
+      names: experts.length ? experts.map((e) => `${e.name}${e.role ? ` — ${e.role}` : ''}`) : ['—'],
+    },
+    { label: 'أمين سر الجلسة', names: [secretary || '—'] },
+  ];
+
+  return minutesPrintHtml({
     office,
-    kind: 'محضر جلسة فرز',
-    title: `نموذج محضر جلسة فرز — جلسة ${session.seq}`,
+    kind: 'محضر جلسة فرز وقسمة',
+    title: `محضر جلسة فرز رقم ${session.seq}`,
     ref: session.minute_no,
-    date: session.session_date || today(),
-    bodyHtml: body,
+    dateText: session.session_date || today(),
+    infoRows: [
+      ['رقم المحضر المتسلسل', session.minute_no],
+      ['رقم ملف التركة', c.case_no],
+      ['المورث/ة', c.deceased_name],
+      ['تاريخ الجلسة', session.session_date || ''],
+      ['وقت الجلسة', session.session_time || ''],
+      ['مكان انعقاد الجلسة', session.place || ''],
+      ['عدد الورثة', String(heirs.length)],
+      ['أمين السر', secretary],
+    ],
+    partiesHtml,
+    signatureGroups,
+    note: 'يُوقَّع المحضر حيًّا ثم يُرفع عبر السكانر أو كاميرا الجوال ليُشفَّر ويُقفل للقراءة فقط.',
+    pages,
   });
 }
 
@@ -1912,10 +1946,12 @@ export async function handleEstRoutes(ctx) {
     if (kind === 'inventory') return htmlResponse(await printInventory(env, data));
     if (kind === 'project') return htmlResponse(await printProject(env, data));
     if (kind === 'minutes') {
-      const sessionId = new URL(request.url).searchParams.get('session');
+      const params = new URL(request.url).searchParams;
+      const sessionId = params.get('session');
       const session = data.sessions.find((s) => s.id === sessionId) || data.sessions[data.sessions.length - 1];
       if (!session) return fail('أنشئ الجلسة أولًا ثم اطبع نموذج المحضر', 400);
-      return htmlResponse(await printMinutes(env, data, session));
+      const pages = normalizeMinutePages(params.get('pages'));
+      return htmlResponse(await printMinutes(env, data, session, { pages }));
     }
     if (kind === 'tarkeaz' || kind === 'farz' || kind === 'delivery') {
       const heirName = new URL(request.url).searchParams.get('heir') || '';
@@ -2440,46 +2476,69 @@ export async function handleEstRoutes(ctx) {
         ? await env.DB.prepare('SELECT * FROM est_heirs WHERE id = ? AND case_id = ?').bind(heirId, caseId).first()
         : null;
       if (heirId && !heir) return fail('الوارث غير موجود في هذا الملف', 400);
-      const title = text(body.title, 300);
-      if (!title) return fail('عنوان المستند مطلوب', 400);
-      const problem = await fileStoredProblem(env, body.file_key, true);
-      if (problem) return fail(problem, 400);
+      const rawPresented = text(body.presented_by, 200);
+      /* رفع جماعي: عدة مستندات في طلب واحد، تُرقَّم بالتسلسل داخل الجلسة */
+      const source = Array.isArray(body.items) && body.items.length ? body.items.slice(0, 30) : [body];
       const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM est_exhibits WHERE session_id = ?')
         .bind(sessionId)
         .first();
-      const docSeq = Number(count?.n || 0) + 1;
-      const refCode = formatExhibitCode(session.minute_no, heir?.heir_seq || 1, docSeq);
-      await env.DB.prepare(
-        `INSERT INTO est_exhibits
-          (id, case_id, session_id, session_seq, heir_id, heir_seq, ref_code, doc_type, minute_page, title,
-           description, file_key, file_name, mime, size, locked, submitted_at, created_by, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-      )
-        .bind(
-          uid(),
-          caseId,
-          sessionId,
-          session.seq,
-          heir?.id || null,
-          heir?.heir_seq || null,
-          refCode,
-          EXHIBIT_TYPES.includes(body.doc_type) ? body.doc_type : 'بصيرة',
-          text(body.minute_page, 40),
-          title,
-          text(body.description, 3000),
-          text(body.file_key, 500),
-          text(body.file_name, 300),
-          text(body.mime, 120) || 'application/pdf',
-          Math.min(num(body.size, 0), 25 * 1024 * 1024),
-          session.status === 'archived_locked' ? 1 : 0,
-          text(body.submitted_at, 10) || session.session_date || today(),
-          user.id,
-          stamp()
+      let docSeq = Number(count?.n || 0);
+      const created = [];
+      for (const item of source) {
+        const title = text(item?.title, 300);
+        if (!title) return fail('عنوان كل مستند مطلوب', 400);
+        const problem = await fileStoredProblem(env, item?.file_key, true);
+        if (problem) return fail(`${title}: ${problem}`, 400);
+        docSeq += 1;
+        const itemHeirId = text(item?.heir_id ?? heirId, 80);
+        const itemHeir = itemHeirId === heirId
+          ? heir
+          : itemHeirId
+            ? await env.DB.prepare('SELECT * FROM est_heirs WHERE id = ? AND case_id = ?').bind(itemHeirId, caseId).first()
+            : null;
+        if (itemHeirId && !itemHeir) return fail('الوارث غير موجود في هذا الملف', 400);
+        const itemPresentedRaw = text(item?.presented_by ?? rawPresented, 200);
+        const itemPresented =
+          itemPresentedRaw === 'أحد الورثة' || (itemHeir && itemPresentedRaw === '')
+            ? itemHeir
+              ? `الوارث: ${itemHeir.name}`
+              : 'أحد الورثة'
+            : itemPresentedRaw;
+        const refCode = formatExhibitCode(session.minute_no, itemHeir?.heir_seq || 1, docSeq);
+        await env.DB.prepare(
+          `INSERT INTO est_exhibits
+            (id, case_id, session_id, session_seq, heir_id, heir_seq, ref_code, doc_type, minute_page, title,
+             description, file_key, file_name, mime, size, locked, submitted_at, presented_by, created_by, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
         )
-        .run();
-      await auditEst(env, user, caseId, 'إضافة مستند وارث', `${refCode} — ${title}`, 'est_exhibits');
+          .bind(
+            uid(),
+            caseId,
+            sessionId,
+            session.seq,
+            itemHeir?.id || null,
+            itemHeir?.heir_seq || null,
+            refCode,
+            EXHIBIT_TYPES.includes(item?.doc_type ?? body.doc_type) ? (item.doc_type ?? body.doc_type) : 'بصيرة',
+            text(item?.minute_page ?? body.minute_page, 40),
+            title,
+            text(item?.description ?? body.description, 3000),
+            text(item?.file_key, 500),
+            text(item?.file_name, 300),
+            text(item?.mime, 120) || 'application/pdf',
+            Math.min(num(item?.size, 0), 25 * 1024 * 1024),
+            session.status === 'archived_locked' ? 1 : 0,
+            text(item?.submitted_at ?? body.submitted_at, 10) || session.session_date || today(),
+            itemPresented || (itemHeir ? `الوارث: ${itemHeir.name}` : ''),
+            user.id,
+            stamp()
+          )
+          .run();
+        await auditEst(env, user, caseId, 'إضافة مستند جلسة', `${refCode} — ${title}`, 'est_exhibits');
+        created.push(refCode);
+      }
       const data = await loadEstCase(env, caseId);
-      return ok({ ...data, created: refCode }, 201);
+      return ok({ ...data, created: created.length === 1 ? created[0] : created, created_codes: created }, 201);
     }
 
     const exhibitId = seg[5];
@@ -2873,8 +2932,8 @@ export async function handleEstFieldRoutes(ctx) {
       await env.DB.prepare(
         `INSERT INTO est_exhibits
           (id, case_id, session_id, session_seq, heir_id, heir_seq, ref_code, doc_type, minute_page, title,
-           description, file_key, file_name, mime, size, locked, submitted_at, created_by, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+           description, file_key, file_name, mime, size, locked, submitted_at, presented_by, created_by, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
         .bind(
           uid(),
@@ -2894,6 +2953,7 @@ export async function handleEstFieldRoutes(ctx) {
           Math.min(num(body.size, 0), 25 * 1024 * 1024),
           0,
           today(),
+          text(body.presented_by, 200) || `${text(expert.role, 80) || 'الميدان'}: ${text(expert.name, 200)}`,
           expert.id,
           stamp()
         )

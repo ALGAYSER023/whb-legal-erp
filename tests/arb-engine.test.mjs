@@ -148,6 +148,20 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   });
   assert.equal(second.data.created, 'ARB-2026-001-MIN1-CL-02');
 
+  /* --- رفع دفعة مستندات للطرف الثاني برقم واحد متسلسل --- */
+  const batch = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
+    session_id: session1.id,
+    side: 'RE',
+    doc_type: 'مذكرة',
+    items: [
+      { title: 'مذكرة الدفاع', file_key: 'uploads/2026/02/defense.pdf', file_name: 'دفاع.pdf' },
+      { title: 'مرفق المذكرة', file_key: 'uploads/2026/02/annex.pdf', file_name: 'مرفق.pdf' },
+    ],
+  });
+  assert.equal(batch.status, 201);
+  assert.deepEqual(batch.data.created_codes, ['ARB-2026-001-MIN1-RE-01', 'ARB-2026-001-MIN1-RE-02']);
+  assert.equal(batch.data.exhibits.filter((x) => x.side === 'RE').length, 2);
+
   /* --- القفل التسلسلي: لا جلسة ثانية قبل أرشفة الأولى --- */
   const blocked = await call('POST', `/api/arb/cases/${caseId}/sessions`, { session_date: '2026-03-01' });
   assert.equal(blocked.status, 409);
@@ -186,7 +200,7 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.equal(generated.status, 200);
   assert.equal(generated.data.case.status, 'محجوز للحكم');
   assert.equal(generated.data.award.snapshot.sessions.length, 2);
-  assert.equal(generated.data.award.snapshot.counts.exhibits, 2);
+  assert.equal(generated.data.award.snapshot.counts.exhibits, 4);
 
   const issueEmpty = await call('POST', `/api/arb/cases/${caseId}/award/issue`);
   assert.equal(issueEmpty.status, 400);
@@ -262,6 +276,19 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.match(awardPrint.data, /حيث إن العقد صحيح وملزم/);
   assert.match(awardPrint.data, /مكتب النور للمحاماة/);
   assert.doesNotMatch(awardPrint.data, /وَهْب ليكس/);
+
+  /* --- المحضر الورقي متعدد الصفحات: ترويسة في كل ورقة وخانات توقيع --- */
+  const minutePrint = await call(
+    'GET',
+    `/api/arb/cases/${caseId}/print/minutes?session=${session1.id}&pages=2`
+  );
+  assert.equal(minutePrint.status, 200);
+  assert.equal((minutePrint.data.match(/class="sheet minute-sheet/g) || []).length, 2);
+  assert.match(minutePrint.data, /مكتب النور للمحاماة/);
+  assert.match(minutePrint.data, /ARB-2026-001-MIN-1/);
+  assert.match(minutePrint.data, /الأطراف الحاضرون/);
+  assert.match(minutePrint.data, /أمين سر الجلسة/);
+  assert.match(minutePrint.data, /الصفحة/);
 
   /* --- العزل: بلا صلاحية تحكيم يرفض الخادم --- */
   const denied = await call('GET', '/api/arb/cases', null, { perms: { modules: ['cases'], canEdit: true } });

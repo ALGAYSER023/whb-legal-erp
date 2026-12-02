@@ -11,6 +11,7 @@
  */
 
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
+import { minutesPrintHtml, normalizeMinutePages } from '../shared/minutes-print.js';
 import { BRAND } from '../shared/brand.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
@@ -527,38 +528,62 @@ function tribunalTable(arbitrators, secretary) {
   return `${list}${secretary ? `<p style="font-size:12px">أمين سر الجلسات: ${esc(secretary)}</p>` : ''}`;
 }
 
-async function printMinutesTemplate(env, data, session) {
+async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
   const office = await arbOffice(env);
   const c = data.case;
-  const body = `
-    <table class="kv">
-      <tr><th>رقم المحضر</th><td>${esc(session.minute_no)}</td></tr>
-      <tr><th>رقم ملف التحكيم</th><td>${esc(c.case_no)}</td></tr>
-      <tr><th>موضوع النزاع</th><td>${esc(c.subject)}</td></tr>
-      <tr><th>تاريخ الجلسة</th><td>${esc(session.session_date || '')}</td></tr>
-      <tr><th>وقت الجلسة</th><td>${esc(session.session_time || '')}</td></tr>
-      <tr><th>مكان انعقاد الجلسة</th><td>${esc(session.place || '')}</td></tr>
-    </table>
-    <div class="arb-section"><h3>أطراف التحكيم</h3>${partyTable(data.parties)}</div>
-    <div class="arb-section"><h3>هيئة التحكيم وأمين السر</h3>${tribunalTable(data.tribunal.arbitrators, c.secretary)}</div>
-    <div class="arb-section"><h3>الحاضرون</h3>${ruledLines(3)}</div>
-    <div class="arb-section"><h3>إجراءات الجلسة وقراراتها</h3>${ruledLines(10)}</div>
-    <div class="arb-section"><h3>المستندات المقدَّمة في الجلسة</h3>${ruledLines(4)}</div>
-    <div class="arb-section"><h3>تاريخ الجلسة القادمة</h3>${ruledLines(2)}</div>
-    <div class="sig-grid">
-      <div>الطرف الأول (المحتكم)</div>
-      <div>الطرف الثاني (المحتكم ضده)</div>
-      <div>هيئة التحكيم</div>
-      <div>أمين السر</div>
-    </div>
-    <div class="stamp">حُرِّر هذا المحضر في ${esc(session.session_date || today())} — يُرفع الموقّع إلى ملف التحكيم فورًا.</div>`;
-  return arbSheet({
+  const parties = data.parties || [];
+  const tribunal = (data.tribunal.arbitrators || []).filter((a) => a?.name);
+  const secretary = String(c.secretary || '').trim();
+  const partyRows = parties
+    .filter((p) => p?.name)
+    .map(
+      (p) => `<tr><td>${esc(SIDE_LABEL[p.side] || p.side)}</td><td>${esc(p.name)}</td><td>${esc(
+        p.representative || '—'
+      )}</td><td>${esc(p.id_number || '—')}</td></tr>`
+    )
+    .join('');
+  const partiesHtml = `<h3>أطراف التحكيم</h3>
+    ${
+      partyRows
+        ? `<table><thead><tr><th>الصفة</th><th>الاسم</th><th>الوكيل/المحامي</th><th>الهوية/السجل</th></tr></thead><tbody>${partyRows}</tbody></table>`
+        : '<p class="muted">— لم تُسجَّل أطراف —</p>'
+    }
+    <h3 style="margin-top:3mm">هيئة التحكيم وأمين السر</h3>
+    ${
+      tribunal.length
+        ? `<table><thead><tr><th>الصفة</th><th>الاسم</th></tr></thead><tbody>${tribunal
+            .map((a) => `<tr><td>${esc(a.role || 'محكم')}</td><td>${esc(a.name)}</td></tr>`)
+            .join('')}</tbody></table>`
+        : '<p class="muted">— لم تُسجَّل أسماء الهيئة —</p>'
+    }
+    ${secretary ? `<p>أمين سر الجلسات: <b>${esc(secretary)}</b></p>` : '<p class="muted">لم يُعيَّن أمين سر للجلسة بعد.</p>'}`;
+
+  const partyNames = parties.filter((p) => p?.name).map((p) => `${p.name}${p.representative ? ` (${p.representative})` : ''}`);
+  const signatureGroups = [
+    { label: 'الأطراف الحاضرون', names: partyNames.length ? partyNames : ['الطرف الأول', 'الطرف الثاني'] },
+    { label: 'أعضاء هيئة التحكيم', names: tribunal.length ? tribunal.map((a) => `${a.name}${a.role ? ` — ${a.role}` : ''}`) : ['—'] },
+    { label: 'أمين سر الجلسة', names: [secretary || '—'] },
+  ];
+
+  return minutesPrintHtml({
     office,
     kind: 'محضر جلسة تحكيم',
-    title: `نموذج محضر جلسة تحكيم — جلسة ${session.seq}`,
+    title: `محضر جلسة تحكيم رقم ${session.seq}`,
     ref: session.minute_no,
-    date: session.session_date || today(),
-    bodyHtml: body,
+    dateText: session.session_date || today(),
+    infoRows: [
+      ['رقم المحضر المتسلسل', session.minute_no],
+      ['رقم ملف التحكيم', c.case_no],
+      ['موضوع النزاع', c.subject],
+      ['تاريخ الجلسة', session.session_date || ''],
+      ['وقت الجلسة', session.session_time || ''],
+      ['مكان انعقاد الجلسة', session.place || ''],
+      ['أمين السر', secretary],
+    ],
+    partiesHtml,
+    signatureGroups,
+    note: `حُرِّر هذا المحضر في ${session.session_date || today()} — يُوقَّع حيًّا ثم يُرفع الموقّع إلى ملف التحكيم ليُقفل للقراءة فقط.`,
+    pages,
   });
 }
 
@@ -961,10 +986,12 @@ export async function handleArbRoutes(ctx) {
     const data = await loadCase(env, caseId);
     if (kind === 'case') return htmlResponse(await printCaseCover(env, data));
     if (kind === 'minutes') {
-      const sessionId = new URL(request.url).searchParams.get('session');
+      const params = new URL(request.url).searchParams;
+      const sessionId = params.get('session');
       const session = data.sessions.find((s) => s.id === sessionId) || data.sessions[data.sessions.length - 1];
       if (!session) return fail('أنشئ الجلسة أولًا ثم اطبع نموذج المحضر', 400);
-      return htmlResponse(await printMinutesTemplate(env, data, session));
+      const pages = normalizeMinutePages(params.get('pages'));
+      return htmlResponse(await printMinutesTemplate(env, data, session, { pages }));
     }
     if (kind === 'award-draft') return htmlResponse(await printAwardDraft(env, data));
     if (kind === 'award-final') return htmlResponse(await printAwardFinal(env, data));
@@ -1248,51 +1275,56 @@ export async function handleArbRoutes(ctx) {
         return fail('جلسة هذا المستند مؤرشفة ومقفلة — الإضافة لمدير المكتب فقط', 423);
       }
       const side = String(body.side || '').toUpperCase() === 'RE' ? 'RE' : 'CL';
-      const title = text(body.title, 300);
-      if (!title) return fail('عنوان المستند مطلوب', 400);
-      const problem = await fileStoredProblem(env, body.file_key, true);
-      if (problem) return fail(problem, 400);
       const docType = EXHIBIT_TYPES.includes(String(body.doc_type)) ? String(body.doc_type) : 'مذكرة';
+      /* رفع جماعي: ملفات متعددة في طلب واحد، تُرقَّم بالتسلسل داخل الجلسة والطرف */
+      const source = Array.isArray(body.items) && body.items.length ? body.items.slice(0, 30) : [body];
       const count = await env.DB.prepare(
         'SELECT COUNT(*) AS n FROM arb_exhibits WHERE session_id = ? AND side = ?'
       )
         .bind(sessionId, side)
         .first();
-      const docSeq = Number(count?.n || 0) + 1;
-      const refCode = formatExhibitCode(row.case_no, session.seq, side, docSeq);
-      const id = uid();
-      const now = stamp();
-      await env.DB.prepare(
-        `INSERT INTO arb_exhibits
-          (id, case_id, session_id, session_seq, ref_code, side, doc_seq, title, description, doc_type,
-           minute_page, file_key, file_name, mime, size, locked, submitted_at, created_by, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-      )
-        .bind(
-          id,
-          caseId,
-          sessionId,
-          session.seq,
-          refCode,
-          side,
-          docSeq,
-          title,
-          text(body.description, 3000),
-          docType,
-          text(body.minute_page, 40),
-          text(body.file_key, 500),
-          text(body.file_name, 300),
-          text(body.mime, 120) || 'application/pdf',
-          Math.min(num(body.size, 0), 25 * 1024 * 1024),
-          session.status === 'archived_locked' ? 1 : 0,
-          text(body.submitted_at, 20) || session.session_date || today(),
-          user.id,
-          now
+      let docSeq = Number(count?.n || 0);
+      const created = [];
+      for (const item of source) {
+        const title = text(item?.title, 300);
+        if (!title) return fail('عنوان كل مستند مطلوب', 400);
+        const problem = await fileStoredProblem(env, item?.file_key, true);
+        if (problem) return fail(`${title}: ${problem}`, 400);
+        docSeq += 1;
+        const refCode = formatExhibitCode(row.case_no, session.seq, side, docSeq);
+        await env.DB.prepare(
+          `INSERT INTO arb_exhibits
+            (id, case_id, session_id, session_seq, ref_code, side, doc_seq, title, description, doc_type,
+             minute_page, file_key, file_name, mime, size, locked, submitted_at, created_by, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
         )
-        .run();
-      await auditArb(env, user, caseId, 'إضافة مستند جلسة', `${refCode} — ${title}`);
+          .bind(
+            uid(),
+            caseId,
+            sessionId,
+            session.seq,
+            refCode,
+            side,
+            docSeq,
+            title,
+            text(item?.description ?? body.description, 3000),
+            EXHIBIT_TYPES.includes(String(item?.doc_type)) ? String(item.doc_type) : docType,
+            text(item?.minute_page ?? body.minute_page, 40),
+            text(item?.file_key, 500),
+            text(item?.file_name, 300),
+            text(item?.mime, 120) || 'application/pdf',
+            Math.min(num(item?.size, 0), 25 * 1024 * 1024),
+            session.status === 'archived_locked' ? 1 : 0,
+            text(item?.submitted_at ?? body.submitted_at, 20) || session.session_date || today(),
+            user.id,
+            stamp()
+          )
+          .run();
+        await auditArb(env, user, caseId, 'إضافة مستند جلسة', `${refCode} — ${title}`);
+        created.push(refCode);
+      }
       const data = await loadCase(env, caseId);
-      return ok({ ...data, created: refCode }, 201);
+      return ok({ ...data, created: created.length === 1 ? created[0] : created, created_codes: created }, 201);
     }
 
     const exhibitId = seg[5];

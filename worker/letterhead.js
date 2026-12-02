@@ -139,6 +139,6 @@ export function letterheadHeader(office) {
 }
 
 /** تذييل المستند الموحّد: بيانات المكتب + ترقيم الصفحات */
-export function letterheadFooter(office, { pageLabel = false } = {}) {
-  return letterheadFooterHtml(office, { pageLabel });
+export function letterheadFooter(office, { pageLabel = false, page, total } = {}) {
+  return letterheadFooterHtml(office, { pageLabel, page, total });
 }

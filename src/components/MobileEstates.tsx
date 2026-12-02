@@ -179,26 +179,30 @@ export default function MobileEstates() {
     }
   };
 
-  const addExhibit = async (file?: File) => {
-    if (!file || !exhibit.session_id || !exhibit.heir_id) return;
+  const addExhibits = async (files: File[]) => {
+    if (!files.length || !exhibit.session_id || !exhibit.heir_id) return;
     setBusy(true);
     try {
-      const up = await uploadFieldFile(session!.token, data.case.id, file);
-      await fieldRequest(`/est/field/cases/${data.case.id}/exhibits`, {
-        method: 'POST',
-        token: session?.token,
-        body: {
-          ...exhibit,
-          title: exhibit.title || file.name,
-          file_key: up.key,
-          file_name: up.name,
-          mime: up.mime,
-          size: up.size,
-        },
-      });
+      let count = 0;
+      for (const file of files) {
+        const up = await uploadFieldFile(session!.token, data.case.id, file);
+        await fieldRequest(`/est/field/cases/${data.case.id}/exhibits`, {
+          method: 'POST',
+          token: session?.token,
+          body: {
+            ...exhibit,
+            title: exhibit.title || file.name.replace(/\.[^.]+$/, ''),
+            file_key: up.key,
+            file_name: up.name,
+            mime: up.mime,
+            size: up.size,
+          },
+        });
+        count += 1;
+      }
       await load();
       setExhibit({ session_id: '', heir_id: '', title: '', doc_type: 'كروكي' });
-      flash('أُرشف المستند في حوافظة الوارث بالمكتب.');
+      flash(count > 1 ? `أُرشف ${count} مستندات بالتسلسل في حوافظ الورثة.` : 'أُرشف المستند في حوافظة الوارث بالمكتب.');
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -396,8 +400,18 @@ export default function MobileEstates() {
             </label>
           </div>
           <label className="btn ghost small">
-            📎 رفع المستند وتكويده
-            <input type="file" accept="application/pdf,image/*" hidden onChange={(e) => addExhibit(e.target.files?.[0])} />
+            📎 رفع المستندات وتكويدها (عدة ملفات)
+            <input
+              type="file"
+              accept="application/pdf,image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                const picked = Array.from(e.target.files || []);
+                e.target.value = '';
+                void addExhibits(picked);
+              }}
+            />
           </label>
 
           <p className="muted small">
