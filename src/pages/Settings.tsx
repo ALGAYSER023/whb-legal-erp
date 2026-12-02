@@ -1355,6 +1355,10 @@ export default function Settings() {
             الداخلية، التراخيص والحماية التجارية، وجاهزية نسخة سطح المكتب — مع الأدلة وأسماء الملفات والنواقص
             المتبقية.
           </p>
+          <p className="muted small">
+            تقرير الفحص التقني نسخة مؤرشفة: لم يعد يصف النظام الحالي. الحالة الراهنة والمخاطر المفتوحة في STATUS.md،
+            ونص التقرير الكامل في docs/archive/AUDIT_REPORT.md داخل المستودع.
+          </p>
           <footer className="modal-foot wrap">
             <a
               className="btn primary"
@@ -1365,7 +1369,7 @@ export default function Settings() {
               تنزيل FULL_SYSTEM_REPORT.pdf
             </a>
             <a className="btn ghost small" href="/AUDIT_REPORT.pdf" download="AUDIT_REPORT.pdf" rel="noreferrer">
-              AUDIT_REPORT.pdf (الفحص التقني)
+              AUDIT_REPORT.pdf (مؤرشف — الحالة في STATUS.md)
             </a>
           </footer>
         </div>
