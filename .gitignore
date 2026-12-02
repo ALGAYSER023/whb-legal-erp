@@ -9,6 +9,8 @@ dist/
 *.dev.vars
 .dev.vars
 tsconfig.tsbuildinfo
+.venv-pdf/
+__pycache__/
 .DS_Store
 *.tsbuildinfo
 
