@@ -7,7 +7,8 @@
  * توقيع (الأطراف الحاضرون، الهيئة/عدول القسمة، أمين السر).
  *
  * عند كثرة الأطراف أو الأعضاء تُنقل خانات التوقيع إلى صفحة/صفحات مستقلة
- * تُضاف بعد صفحات الكتابة، فلا تُقصّ أي خانة ولا تلتصق بحافة الورقة.
+ * تُضاف بعد صفحات الكتابة، وتُقسَّم جداول الأطراف على صفحات بيانات إضافية
+ * تُدرج قبل صفحات الكتابة، فلا تُقصّ أي خانة أو اسم ولا تلتصق بحافة الورقة.
  * لا يوجد اسم مكتب ثابت هنا: كل البيانات تُشتق من ترويسة المكتب في الإعدادات.
  */
 
@@ -126,6 +127,122 @@ function signaturePages(groups) {
 }
 
 /**
+ * ميزانية صفحات الأطراف بوحدات ارتفاع: الصفحة الأولى أضيق لأنها تحمل بيانات
+ * الجلسة، وصفحات المتابعة أوسع. الاسم الطويل يستهلك أكثر من وحدة، فلا يُقصّ
+ * أي اسم عند كثرة الورثة. الصفحات الإضافية تُدرج قبل صفحات الكتابة.
+ */
+const PARTY_UNITS_FIRST_PAGE = 12;
+const PARTY_UNITS_PER_INFO_PAGE = 22;
+
+function cellUnits(value) {
+  return 1 + Math.max(0, Math.ceil(String(value ?? '').length / 34) - 1);
+}
+
+function partyRowUnits(row) {
+  return Math.max(1, ...row.map(cellUnits));
+}
+
+function cleanPartySections(sections) {
+  return (sections || [])
+    .map((section) => ({
+      title: String(section?.title || '').trim(),
+      columns: (section?.columns || []).map((column) => String(column ?? '')),
+      rows: (section?.rows || []).filter(
+        (row) => Array.isArray(row) && row.some((cell) => String(cell ?? '').trim())
+      ),
+      emptyText: String(section?.emptyText || '').trim(),
+      note: String(section?.note || '').trim(),
+    }))
+    .filter((section) => section.title || section.note);
+}
+
+function partyBlocksHtml(blocks) {
+  return blocks
+    .map((block) => {
+      if (block.note) return `<p>${esc(block.note)}</p>`;
+      const label = block.continued ? `${block.title} (تابع)` : block.title;
+      if (!block.rows.length) {
+        return `<h3>${esc(label)}</h3>${
+          block.emptyText ? `<p class="muted">${esc(block.emptyText)}</p>` : ''
+        }`;
+      }
+      return `<h3>${esc(label)}</h3><table><thead><tr>${block.columns
+        .map((column) => `<th>${esc(column)}</th>`)
+        .join('')}</tr></thead><tbody>${block.rows
+        .map((row) => `<tr>${row.map((cell) => `<td>${esc(cell)}</td>`).join('')}</tr>`)
+        .join('')}</tbody></table>`;
+    })
+    .join('');
+}
+
+/**
+ * تقسيم جداول الأطراف على صفحات: كل صفحة تحمل رأس الجدول مرة أخرى، ويُوسم
+ * الجزء التالي «(تابع)». تعيد قائمة صفحات، كل صفحة قائمة كتل.
+ */
+function paginateParties(sections) {
+  const clean = cleanPartySections(sections);
+  if (!clean.length) return [];
+  const pages = [];
+  let page = { blocks: [], units: 0 };
+  const flush = () => {
+    if (page.blocks.length) pages.push(page);
+    page = { blocks: [], units: 0 };
+  };
+  const budget = () => (pages.length === 0 ? PARTY_UNITS_FIRST_PAGE : PARTY_UNITS_PER_INFO_PAGE);
+
+  for (const section of clean) {
+    if (!section.rows.length) {
+      const need = 2 + cellUnits(section.title);
+      if (page.units + need > budget()) flush();
+      page.blocks.push({
+        title: section.title,
+        columns: section.columns,
+        rows: [],
+        emptyText: section.emptyText,
+        continued: false,
+      });
+      page.units += need;
+    } else {
+      let index = 0;
+      let continued = false;
+      while (index < section.rows.length) {
+        /* 3 وحدات تقديرية لعنوان الجدول ورأس الأعمدة */
+        const capacity = budget() - page.units - 3;
+        if (capacity < 1) {
+          flush();
+          continue;
+        }
+        const rows = [];
+        let units = 0;
+        while (index < section.rows.length) {
+          const rowUnits = partyRowUnits(section.rows[index]);
+          if (rows.length && units + rowUnits > capacity) break;
+          rows.push(section.rows[index]);
+          units += rowUnits;
+          index += 1;
+        }
+        page.blocks.push({
+          title: section.title,
+          columns: section.columns,
+          rows,
+          continued,
+        });
+        page.units += 3 + units;
+        continued = true;
+        if (index < section.rows.length) flush();
+      }
+    }
+    if (section.note) {
+      if (page.units + 1 > budget()) flush();
+      page.blocks.push({ note: section.note });
+      page.units += 1;
+    }
+  }
+  flush();
+  return pages;
+}
+
+/**
  * بناء صفحة المحضر كاملة.
  *
  * @param {object} opts
@@ -135,10 +252,11 @@ function signaturePages(groups) {
  * @param {string} opts.ref         رقم المحضر المتسلسل
  * @param {string} opts.dateText    تاريخ الجلسة
  * @param {Array}  opts.infoRows    صفوف [التسمية، القيمة] لبيانات الجلسة
- * @param {string} opts.partiesHtml جدول الأطراف/الهيئة في الصفحة الأولى
+ * @param {Array}  opts.partySections جداول الأطراف المهيكلة: [{ title, columns, rows, emptyText, note }]
+ * @param {string} opts.partiesHtml جدول أطراف جاهز (توافق خلفي؛ لا يُقسَّم)
  * @param {Array}  opts.signatureGroups خانات التوقيع
  * @param {string} opts.note        ملاحظة أسفل آخر صفحة
- * @param {number} opts.pages       عدد الصفحات الكلي المطلوب (يُزاد إن لزمت صفحات توقيع)
+ * @param {number} opts.pages       عدد صفحات الكتابة والتوقيع المطلوب (تضاف صفحات الأطراف عند الحاجة)
  */
 export function minutesPrintHtml({
   office: officeInput,
@@ -147,6 +265,7 @@ export function minutesPrintHtml({
   ref = '',
   dateText = '',
   infoRows = [],
+  partySections = [],
   partiesHtml = '',
   signatureGroups = [],
   note = '',
@@ -163,20 +282,35 @@ export function minutesPrintHtml({
   /* التوقيعات تبقى في آخر صفحة كتابة فقط إذا كانت صغيرة ومضمونة الارتفاع */
   const inlineSignatures = signatureRows <= INLINE_SIGNATURE_ROWS && signatureUnits <= INLINE_SIGNATURE_UNITS;
   const signatureSheetList = inlineSignatures ? [] : signaturePages(groups);
-  /* عدد الصفحات المطلوب يبقى كليًا: تأخذ صفحات التوقيع حصتها منه، وإذا لم تكفِ
-     أُضيفت صفحة توقيع بدل قصّ الخانات. */
-  const totalPages = inlineSignatures
+  /* عدد الصفحات المطلوب يبقى للكتابة والتوقيع، وتُضاف صفحات الأطراف قبلهما عند الحاجة. */
+  const writingPages = inlineSignatures
     ? requestedPages
-    : Math.max(requestedPages, signatureSheetList.length + 1);
-  const writingPages = totalPages - signatureSheetList.length;
+    : Math.max(requestedPages, signatureSheetList.length + 1) - signatureSheetList.length;
+  const partyPages = paginateParties(partySections);
+  const hasPartyPages = partyPages.length > 0;
+  const infoSheets = Math.max(0, partyPages.length - 1);
+  const totalPages = writingPages + infoSheets + signatureSheetList.length;
   const htmlPages = [];
 
-  for (let index = 0; index < writingPages; index += 1) {
+  const renderWritingPage = (index) => {
     const first = index === 0;
     const lastWriting = index === writingPages - 1;
-    const pageLabel = totalPages > 1 ? `${esc(title)} — صفحة ${index + 1} من ${totalPages}` : esc(title);
+    const pageNumber = first ? 1 : 1 + infoSheets + index;
+    const pageLabel = totalPages > 1 ? `${esc(title)} — صفحة ${pageNumber} من ${totalPages}` : esc(title);
     const showInlineSignatures = inlineSignatures && lastWriting;
-    const lines = showInlineSignatures ? 4 : linesFor(index, writingPages);
+    const firstPartyRows = hasPartyPages
+      ? partyPages[0].blocks.reduce((sum, block) => sum + (block.rows?.length || 0), 0)
+      : 0;
+    const lines = showInlineSignatures
+      ? 4
+      : first && hasPartyPages
+        ? Math.max(2, linesFor(0, writingPages) - Math.ceil(firstPartyRows / 2))
+        : linesFor(index, writingPages);
+    const partiesContent = first
+      ? hasPartyPages
+        ? partyBlocksHtml(partyPages[0].blocks)
+        : partiesHtml
+      : '';
     htmlPages.push(`<div class="sheet minute-sheet${first ? ' min-first' : ''}${lastWriting ? ' min-last' : ''}">
       ${letterheadHeaderHtml(office)}
       <div class="min-band">
@@ -188,18 +322,42 @@ export function minutesPrintHtml({
           ? `<div class="doc-kind">${esc(kind)}</div>
              <h1 class="doc-title">${esc(title)}</h1>
              ${infoTable(infoRows)}
-             ${partiesHtml ? `<div class="min-parties">${partiesHtml}</div>` : ''}`
+             ${partiesContent ? `<div class="min-parties">${partiesContent}</div>` : ''}`
           : `<div class="min-cont">${esc(kind)} — تابع</div>
              <div class="min-ref">المرجع: <b dir="ltr">${esc(ref)}</b>${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>`
       }
       ${ruled(lines)}
       ${showInlineSignatures ? `${signatureGrid(groups)}${note ? `<div class="min-note">${esc(note)}</div>` : ''}` : ''}
-      ${letterheadFooterHtml(office, { pageLabel: true, page: index + 1, total: totalPages })}
+      ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
     </div>`);
+  };
+
+  const renderPartyPage = (pageIndex) => {
+    const pageNumber = 1 + pageIndex;
+    const pageLabel = `${esc(title)} — صفحة ${pageNumber} من ${totalPages}`;
+    htmlPages.push(`<div class="sheet minute-sheet min-info-sheet">
+      ${letterheadHeaderHtml(office)}
+      <div class="min-band">
+        <span>المرجع: <b dir="ltr">${esc(ref)}</b></span>
+        <span>${pageLabel}</span>
+      </div>
+      <div class="min-cont">بيانات الأطراف — تابع</div>
+      <div class="min-ref">${esc(kind)}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>
+      <div class="min-parties">${partyBlocksHtml(partyPages[pageIndex].blocks)}</div>
+      ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
+    </div>`);
+  };
+
+  renderWritingPage(0);
+  for (let pageIndex = 1; pageIndex < partyPages.length; pageIndex += 1) {
+    renderPartyPage(pageIndex);
+  }
+  for (let index = 1; index < writingPages; index += 1) {
+    renderWritingPage(index);
   }
 
   signatureSheetList.forEach((sheet, index) => {
-    const pageNumber = writingPages + index + 1;
+    const pageNumber = writingPages + infoSheets + index + 1;
     const lastSignatureSheet = index === signatureSheetList.length - 1;
     const pageLabel = `${esc(title)} — صفحة ${pageNumber} من ${totalPages}`;
     htmlPages.push(`<div class="sheet minute-sheet min-signature-sheet">

@@ -23,6 +23,7 @@ import {
   surveyObjectionDue,
   majorityDate,
 } from '../worker/est-engine.js';
+import { minutesPrintHtml } from '../shared/minutes-print.js';
 
 const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
 const ADMIN = { id: 'u-admin', name: 'مدير المكتب', username: 'admin', role: 'admin' };
@@ -621,4 +622,39 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.match(jamiPrint.data, /35 سهماً/);
 
   assert.ok(fs.existsSync(path.join(tmp, 'est.db')));
+});
+
+test('محضر التركات: ثلاثون وارثًا يظهرون كاملين على صفحات أطراف قبل الكتابة', () => {
+  const heirs = Array.from(
+    { length: 30 },
+    (_, i) => `وارث رقم ${i + 1} — أحمد عبدالله الصبري`
+  );
+  const html = minutesPrintHtml({
+    office: { name: 'مكتب النور للمحاماة' },
+    kind: 'محضر جلسة فرز وقسمة',
+    title: 'محضر جلسة فرز رقم 1',
+    ref: 'EST-2026-001-MIN-1',
+    dateText: '2026-02-01',
+    pages: 3,
+    infoRows: [['عدد الورثة', '30']],
+    partySections: [
+      {
+        title: 'الأطراف (الورثة)',
+        columns: ['#', 'الوارث', 'صلة القرابة', 'الصفة في الجلسة'],
+        rows: heirs.map((name, i) => [String(i + 1), name, 'ابن', 'حاضر']),
+      },
+    ],
+    signatureGroups: [{ label: 'الأطراف الحاضرون (الورثة)', names: heirs }],
+  });
+
+  const sheets = (html.match(/class="sheet minute-sheet/g) || []).length;
+  assert.ok(sheets > 3, `صفحات الأطراف يجب أن تُضاف فوق الثلاث المطلوبة (الفعلي ${sheets})`);
+  assert.match(html, /بيانات الأطراف — تابع/);
+  assert.match(html, /الأطراف \(الورثة\) \(تابع\)/);
+  heirs.forEach((_, i) => {
+    const name = `وارث رقم ${i + 1}`;
+    assert.equal(html.includes(name), true, `الوارث ${i + 1} مفقود من المحضر`);
+  });
+  /* كل اسم يظهر في جدول الأطراف وخانة توقيعه */
+  assert.ok((html.match(/وارث رقم 30/g) || []).length >= 2);
 });

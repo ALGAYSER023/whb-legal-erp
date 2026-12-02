@@ -1089,27 +1089,23 @@ async function printMinutes(env, data, session, { pages = 3 } = {}) {
   const heirs = (data.heirs || []).filter((h) => h?.name);
   const secretary = experts.find((e) => /أمين سر/.test(String(e.role || '')))?.name || '';
 
-  const heirsHtml = heirs.length
-    ? `<table><thead><tr><th>#</th><th>الوارث</th><th>صلة القرابة</th><th>الصفة في الجلسة</th></tr></thead><tbody>${heirs
-        .map(
-          (h) => `<tr><td>${esc(h.heir_seq ?? '')}</td><td>${esc(h.name)}</td><td>${esc(h.relation || '—')}</td><td>${esc(
-            h.status || 'حاضر'
-          )}</td></tr>`
-        )
-        .join('')}</tbody></table>`
-    : '<p class="muted">— لم يُحصر الورثة —</p>';
-
-  const expertsHtml = experts.length
-    ? `<table><thead><tr><th>الصفة</th><th>الاسم</th><th>جهة الاختيار</th></tr></thead><tbody>${experts
-        .map(
-          (e) => `<tr><td>${esc(e.role || '—')}</td><td>${esc(e.name)}</td><td>${esc(e.selection_party || '—')}</td></tr>`
-        )
-        .join('')}</tbody></table>`
-    : '<p class="muted">— لم تُشكَّل الهيئة —</p>';
-
-  const partiesHtml = `<h3>الأطراف (الورثة)</h3>${heirsHtml}
-    <h3 style="margin-top:3mm">عدول القسمة والخبراء وأمين السر</h3>${expertsHtml}
-    <p>${secretary ? `أمين سر الجلسة: <b>${esc(secretary)}</b>` : 'لم يُعيَّن أمين سر للجلسة بعد.'}</p>`;
+  const partySections = [
+    {
+      title: 'الأطراف (الورثة)',
+      columns: ['#', 'الوارث', 'صلة القرابة', 'الصفة في الجلسة'],
+      rows: heirs.map((h) => [h.heir_seq ?? '', h.name, h.relation || '—', h.status || 'حاضر']),
+      emptyText: '— لم يُحصر الورثة —',
+    },
+    {
+      title: 'عدول القسمة والخبراء وأمين السر',
+      columns: ['الصفة', 'الاسم', 'جهة الاختيار'],
+      rows: experts.map((e) => [e.role || '—', e.name, e.selection_party || '—']),
+      emptyText: '— لم تُشكَّل الهيئة —',
+      note: secretary
+        ? `أمين سر الجلسة: ${secretary}`
+        : 'لم يُعيَّن أمين سر للجلسة بعد.',
+    },
+  ];
 
   const signatureGroups = [
     { label: 'الأطراف الحاضرون (الورثة)', names: heirs.length ? heirs.map((h) => `${h.name}${h.relation ? ` — ${h.relation}` : ''}`) : ['—'] },
@@ -1136,7 +1132,7 @@ async function printMinutes(env, data, session, { pages = 3 } = {}) {
       ['عدد الورثة', String(heirs.length)],
       ['أمين السر', secretary],
     ],
-    partiesHtml,
+    partySections,
     signatureGroups,
     note: 'يُوقَّع المحضر حيًّا ثم يُرفع عبر السكانر أو كاميرا الجوال ليُشفَّر ويُقفل للقراءة فقط.',
     pages,

@@ -536,29 +536,30 @@ async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
   const parties = data.parties || [];
   const tribunal = (data.tribunal.arbitrators || []).filter((a) => a?.name);
   const secretary = String(c.secretary || '').trim();
-  const partyRows = parties
-    .filter((p) => p?.name)
-    .map(
-      (p) => `<tr><td>${esc(SIDE_LABEL[p.side] || p.side)}</td><td>${esc(p.name)}</td><td>${esc(
-        p.representative || '—'
-      )}</td><td>${esc(p.id_number || '—')}</td></tr>`
-    )
-    .join('');
-  const partiesHtml = `<h3>أطراف التحكيم</h3>
-    ${
-      partyRows
-        ? `<table><thead><tr><th>الصفة</th><th>الاسم</th><th>الوكيل/المحامي</th><th>الهوية/السجل</th></tr></thead><tbody>${partyRows}</tbody></table>`
-        : '<p class="muted">— لم تُسجَّل أطراف —</p>'
-    }
-    <h3 style="margin-top:3mm">هيئة التحكيم وأمين السر</h3>
-    ${
-      tribunal.length
-        ? `<table><thead><tr><th>الصفة</th><th>الاسم</th></tr></thead><tbody>${tribunal
-            .map((a) => `<tr><td>${esc(a.role || 'محكم')}</td><td>${esc(a.name)}</td></tr>`)
-            .join('')}</tbody></table>`
-        : '<p class="muted">— لم تُسجَّل أسماء الهيئة —</p>'
-    }
-    ${secretary ? `<p>أمين سر الجلسات: <b>${esc(secretary)}</b></p>` : '<p class="muted">لم يُعيَّن أمين سر للجلسة بعد.</p>'}`;
+  const partySections = [
+    {
+      title: 'أطراف التحكيم',
+      columns: ['الصفة', 'الاسم', 'الوكيل/المحامي', 'الهوية/السجل'],
+      rows: parties
+        .filter((p) => p?.name)
+        .map((p) => [
+          SIDE_LABEL[p.side] || p.side || '',
+          p.name,
+          p.representative || '—',
+          p.id_number || '—',
+        ]),
+      emptyText: '— لم تُسجَّل أطراف —',
+    },
+    {
+      title: 'هيئة التحكيم وأمين السر',
+      columns: ['الصفة', 'الاسم'],
+      rows: tribunal.map((a) => [a.role || 'محكم', a.name]),
+      emptyText: '— لم تُسجَّل أسماء الهيئة —',
+      note: secretary
+        ? `أمين سر الجلسات: ${secretary}`
+        : 'لم يُعيَّن أمين سر للجلسة بعد.',
+    },
+  ];
 
   const partyNames = parties.filter((p) => p?.name).map((p) => `${p.name}${p.representative ? ` (${p.representative})` : ''}`);
   const signatureGroups = [
@@ -582,7 +583,7 @@ async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
       ['مكان انعقاد الجلسة', session.place || ''],
       ['أمين السر', secretary],
     ],
-    partiesHtml,
+    partySections,
     signatureGroups,
     note: `حُرِّر هذا المحضر في ${session.session_date || today()} — يُوقَّع حيًّا ثم يُرفع الموقّع إلى ملف التحكيم ليُقفل للقراءة فقط.`,
     pages,
