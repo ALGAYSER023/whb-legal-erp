@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Route, Routes, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { api } from './lib/api';
-import { NAV, ROLE_LABELS } from '../shared/modules.js';
+import { NAV, ROLE_LABELS, navLabel } from '../shared/modules.js';
 import NavIcon from './components/NavIcon';
 import BrandLogo, { BrandMark } from './components/BrandLogo';
 import LicenseNotice from './components/LicenseNotice';
@@ -55,12 +55,17 @@ function Shell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [secretariatOpen, setSecretariatOpen] = useState(true);
   const allowed = (path: string) => {
     const perm = PERM_OF[path] ?? 'read';
     if (perm === 'read') return true;
     if (perm === 'settings') return user?.role === 'admin';
     return Boolean(perms?.modules.includes(perm));
   };
+  const allowedItem = (item: any) =>
+    item.children ? item.children.some((child: any) => allowed(child.path)) : allowed(item.path);
+  const active = (path: string) =>
+    location.pathname === path || (path !== '/' && location.pathname.startsWith(`${path}/`));
 
   return (
     <div className="app">
@@ -69,19 +74,52 @@ function Shell({ children }: { children: React.ReactNode }) {
           <BrandLogo size={42} />
         </div>
         <nav>
-          {NAV.filter((n) => allowed(n.path)).map((item) => (
-            <button
-              key={item.path}
-              className={`nav-item${location.pathname === item.path ? ' active' : ''}`}
-              onClick={() => {
-                setOpen(false);
-                navigate(item.path);
-              }}
-            >
-              <NavIcon name={item.icon} />
-              <span>{item.label}</span>
-            </button>
-          ))}
+          {NAV.filter(allowedItem).map((item) =>
+            item.children ? (
+              <div key={item.path} className="nav-group">
+                <button
+                  className={`nav-item nav-parent${item.children.some((child) => active(child.path)) ? ' active' : ''}`}
+                  aria-expanded={secretariatOpen}
+                  onClick={() => setSecretariatOpen((v) => !v)}
+                >
+                  <NavIcon name={item.icon} />
+                  <span>{item.label}</span>
+                  <span className="nav-caret">{secretariatOpen ? '▾' : '◂'}</span>
+                </button>
+                {secretariatOpen && (
+                  <div className="nav-children">
+                    {item.children
+                      .filter((child) => allowed(child.path))
+                      .map((child) => (
+                        <button
+                          key={child.path}
+                          className={`nav-item nav-child${active(child.path) ? ' active' : ''}`}
+                          onClick={() => {
+                            setOpen(false);
+                            navigate(child.path);
+                          }}
+                        >
+                          <NavIcon name={child.icon} />
+                          <span>{child.label}</span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                key={item.path}
+                className={`nav-item${active(item.path) ? ' active' : ''}`}
+                onClick={() => {
+                  setOpen(false);
+                  navigate(item.path);
+                }}
+              >
+                <NavIcon name={item.icon} />
+                <span>{item.label}</span>
+              </button>
+            )
+          )}
         </nav>
         <div className="sidebar-foot">
           <OfficeLinks compact />
@@ -99,7 +137,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <button className="icon-btn menu" onClick={() => setOpen((v) => !v)} aria-label="القائمة">
             ☰
           </button>
-          <h1>{NAV.find((n) => n.path === location.pathname)?.label || 'نظام المكتب'}</h1>
+          <h1>{navLabel(location.pathname) || 'نظام المكتب'}</h1>
           <GlobalSearchBar />
           <NotificationBell />
           <span className="today">{new Date().toLocaleDateString('ar-LY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>

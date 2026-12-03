@@ -69,6 +69,12 @@ nav { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
 }
 .nav-item:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
 .nav-item.active { background: rgba(181, 139, 63, 0.18); color: #fff; box-shadow: inset 2px 0 0 var(--gold); }
+.nav-group { display: flex; flex-direction: column; }
+.nav-parent { width: 100%; }
+.nav-caret { margin-inline-start: auto; font-size: 10px; opacity: 0.8; }
+.nav-children { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 5px; padding-inline-start: 14px; border-inline-start: 1px solid rgba(255, 255, 255, 0.14); }
+.nav-child { font-size: 12.5px; padding: 8px 10px; }
+.nav-child.active { box-shadow: inset 2px 0 0 var(--gold); }
 
 .sidebar-foot { margin-top: auto; border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 12px; }
 .who strong { display: block; font-size: 13px; }

@@ -50,7 +50,7 @@ export default function FinancePage() {
   return (
     <div className="stack">
       <section className="page-intro">
-        <h2>المحاسبة</h2>
+        <h2>المحاسب</h2>
         <p className="muted">
           حركات متعددة العملات مع أسعار الصرف، وأتعاب المكتب منفصلة تمامًا عن أمانات الموكلين.
         </p>

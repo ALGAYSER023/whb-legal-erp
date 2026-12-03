@@ -306,7 +306,7 @@ export default function EstatesWorkspace() {
     <div className="stack">
       <section className="page-intro est-intro">
         <div>
-          <h2>قضايا التركات</h2>
+          <h2>قضايا تركات</h2>
           <p className="muted">
             ملف تركة مستقل تمامًا: حصر الورثة، محرك الفروض، المسح الميداني بوحدات القسمة اليمنية، الجلسات المحمية بالقفل
             التسلسلي، تراكيز وفروز القسمة، وسجل التسليم — بترويسة المكتب الديناميكية.

@@ -257,7 +257,7 @@ export default function ArbitrationWorkspace() {
     <div className="stack arb-page">
       <section className="page-intro arb-intro">
         <div>
-          <h2>قضايا التحكيم</h2>
+          <h2>قضايا تحكيم</h2>
           <p className="muted">
             منظومة معزولة تمامًا عن قضايا المكتب العادية: اتفاق التحكيم، المحاضر الهجينة المقفلة، حوافظ الأطراف، محرك
             صياغة الحكم، وسجل التسليم والإيداع — بترويسة المكتب الديناميكية.

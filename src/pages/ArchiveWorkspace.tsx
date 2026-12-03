@@ -300,7 +300,7 @@ export default function ArchiveWorkspace() {
   return (
     <div className="stack">
       <section className="page-intro">
-        <h2>الأرشيف الذكي والبحث النصي الفائق</h2>
+        <h2>الأرشيف</h2>
         <p className="muted">
           أرشفة موثقة مشفّرة AES-256-GCM ببصمة SHA-256 وقفل ضد التعديل، بحث فوري داخل آلاف الصفحات،
           وربط آلي بالسوابق والمذكرات.

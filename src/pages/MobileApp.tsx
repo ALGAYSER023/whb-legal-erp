@@ -112,7 +112,7 @@ export default function MobileApp() {
     <div className="stack mobile-page">
       <section className="page-intro">
         <BrandLogo size={44} className="mobile-brand" />
-        <h2>{BRAND.full} — تطبيق المحامين</h2>
+        <h2>{BRAND.full} — تطبيق الجوال</h2>
         <p className="muted">{BRAND.tagline}</p>
         <p className="muted">
           واجهة حسب دورك: <span className="role-badge">{ROLE_LABELS[role as keyof typeof ROLE_LABELS] || role}</span>{' '}

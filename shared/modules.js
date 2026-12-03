@@ -587,19 +587,43 @@ export const ROLE_PERMS = {
 /** الصفحات العشر الأساسية + الإعدادات */
 export const NAV = [
   { path: '/', label: 'لوحة التحكم', icon: 'dashboard', perm: 'read' },
-  { path: '/cases', label: 'القضايا', icon: 'folder', perm: 'cases' },
-  { path: '/hearings', label: 'الجلسات', icon: 'calendar', perm: 'hearings' },
   { path: '/clients', label: 'الموكلون', icon: 'users', perm: 'clients' },
-  { path: '/documents', label: 'المستندات', icon: 'file', perm: 'documents' },
-  { path: '/drafts', label: 'العرائض والمذكرات', icon: 'pen', perm: 'documents' },
+  { path: '/cases', label: 'القضايا عام', icon: 'folder', perm: 'cases' },
+  { path: '/hearings', label: 'الجلسات', icon: 'calendar', perm: 'hearings' },
+  { path: '/arbitration', label: 'قضايا تحكيم', icon: 'scale', perm: 'arbitration' },
+  { path: '/estates', label: 'قضايا تركات', icon: 'tree', perm: 'estates' },
   { path: '/archive', label: 'الأرشيف', icon: 'archive', perm: 'archive' },
-  { path: '/finance', label: 'المحاسبة', icon: 'cash', perm: 'finance' },
-  { path: '/arbitration', label: 'قضايا التحكيم', icon: 'scale', perm: 'arbitration' },
-  { path: '/estates', label: 'قضايا التركات', icon: 'tree', perm: 'estates' },
   { path: '/library', label: 'المكتبة القانونية', icon: 'book', perm: 'library' },
-  { path: '/mobile', label: 'تطبيق المحامين', icon: 'mobile', perm: 'read' },
+  { path: '/finance', label: 'المحاسب', icon: 'cash', perm: 'finance' },
+  {
+    path: '/secretariat',
+    label: 'السكرتارية',
+    icon: 'pen',
+    perm: 'documents',
+    children: [
+      { path: '/drafts', label: 'العرائض والمذكرات', icon: 'pen', perm: 'documents' },
+      { path: '/documents', label: 'المستندات', icon: 'file', perm: 'documents' },
+    ],
+  },
+  { path: '/mobile', label: 'تطبيق الجوال', icon: 'mobile', perm: 'read' },
   { path: '/settings', label: 'الإعدادات', icon: 'settings', perm: 'settings' },
 ];
+
+/** عنوان الصفحة من القائمة، بما فيها عناصر السكرتارية الفرعية */
+export function navLabel(pathname) {
+  for (const item of NAV) {
+    if (item.path === pathname) return item.label;
+    const child = (item.children || []).find((c) => c.path === pathname);
+    if (child) return child.label;
+  }
+  /* صفحات التفاصيل الفرعية ترث عنوان قسمها (مثل /clients/:id) */
+  for (const item of NAV) {
+    if (item.path !== '/' && pathname.startsWith(`${item.path}/`)) return item.label;
+    const child = (item.children || []).find((c) => pathname.startsWith(`${c.path}/`));
+    if (child) return child.label;
+  }
+  return '';
+}
 
 /** خيارات قائمة مرتبطة بوحدة — تُستخدم في الواجهة لعرض التسميات العربية */
 export function optionLabel(extra, value) {
