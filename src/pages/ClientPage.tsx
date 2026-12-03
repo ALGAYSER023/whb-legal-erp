@@ -51,9 +51,10 @@ export default function ClientPage() {
       </div>
 
       <section className="page-intro">
-        <h2>{client.name}</h2>
+        <h2 data-no-translate>{client.name}</h2>
         <p className="muted">
-          {client.type} · {client.status} · <span dir="ltr">{client.phone}</span>
+          <span data-no-translate>{client.type}</span> · <span data-no-translate>{client.status}</span> ·{' '}
+          <span dir="ltr" data-no-translate>{client.phone}</span>
           {client.whatsapp ? ` · واتساب ${client.whatsapp}` : ''}
         </p>
       </section>

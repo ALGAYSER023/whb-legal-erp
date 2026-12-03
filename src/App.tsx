@@ -137,7 +137,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         <div className="sidebar-foot">
           <OfficeLinks compact />
           <div className="who">
-            <strong>{user?.full_name}</strong>
+            <strong data-no-translate>{user?.full_name}</strong>
             <span>{ROLE_LABELS[(user?.role || '') as keyof typeof ROLE_LABELS] || user?.role}</span>
           </div>
           <button className="btn ghost small" onClick={() => logout()}>
@@ -225,7 +225,8 @@ function NativeShell({ children }: { children: React.ReactNode }) {
               )}
             </strong>
             <span className="muted small">
-              {license?.office || (getServerUrl() ? 'متصل بخادم المكتب' : 'اتصال تلقائي بخادم المكتب')}
+              <span data-no-translate={Boolean(license?.office)}>{license?.office}</span>
+              {!license?.office && (getServerUrl() ? 'متصل بخادم المكتب' : 'اتصال تلقائي بخادم المكتب')}
             </span>
           </div>
         </div>
@@ -236,7 +237,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
           </button>
           <button type="button" className="btn ghost small" onClick={() => logout()}> {t('خروج')} </button>
         </div>
-        {user?.full_name && <span className="native-user muted small">{user.full_name}</span>}
+        {user?.full_name && <span className="native-user muted small" data-no-translate>{user.full_name}</span>}
       </header>
       <main className="native-content">
         <LicenseNotice />

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, printUrl } from '../lib/api';
+import { api, printUrl, uiLocale } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
 import { DEADLINE_RULES, LIB_CATEGORIES, LIB_SOURCES, JUDICIAL_SERVICES } from '../../shared/legal-library.js';
 
@@ -19,6 +20,11 @@ const TABS = [
 
 export default function LegalLibraryPage() {
   const { user, perms } = useAuth();
+  const { language } = useI18n();
+  const articlesCount = (n: number) =>
+    language === 'en' ? `${n} ${n === 1 ? 'article' : 'articles'}` : `${n} مادة`;
+  const resultsCount = (n: number) =>
+    language === 'en' ? `${n} ${n === 1 ? 'result' : 'results'}` : `${n} نتيجة`;
   const isAdmin = user?.role === 'admin';
   const canWrite = Boolean(perms?.modules?.includes('library')) && perms?.canEdit !== false;
 
@@ -190,8 +196,8 @@ export default function LegalLibraryPage() {
           <div className="lib-fav-grid">
             {favorites.map((f) => (
               <button key={f.id} className="lib-fav" onClick={() => openArticle(f.id)}>
-                <strong>{f.citation}</strong>
-                <span className="muted small">{String(f.body || '').slice(0, 120)}…</span>
+                <strong data-no-translate>{f.citation}</strong>
+                <span className="muted small" data-no-translate>{String(f.body || '').slice(0, 120)}…</span>
               </button>
             ))}
           </div>
@@ -209,7 +215,9 @@ export default function LegalLibraryPage() {
               />
               {found && (
                 <span className={`pill ${found.ms > 500 ? 'warn' : ''}`}>
-                  {found.total} نتيجة · {found.ms} مللي ثانية
+                  {language === 'en'
+                    ? `${found.total} ${found.total === 1 ? 'result' : 'results'} · ${found.ms} ms`
+                    : `${found.total} نتيجة · ${found.ms} مللي ثانية`}
                 </span>
               )}
               {filter.label && (
@@ -235,7 +243,7 @@ export default function LegalLibraryPage() {
               {(tree?.categories || []).map((c: AnyRow) => (
                 <details key={c.key} className="lib-cat" open={filter.category === c.key}>
                   <summary onClick={() => setFilter({ category: c.key, label: c.name })}>
-                    <span>{c.icon}</span> {c.name}
+                    <span>{c.icon}</span> <span data-no-translate>{c.name}</span>
                     <span className="muted small">({c.count})</span>
                   </summary>
                   {(c.documents || []).map((d: AnyRow) => (
@@ -244,8 +252,8 @@ export default function LegalLibraryPage() {
                       className={`lib-doc${filter.doc === d.id ? ' active' : ''}`}
                       onClick={() => setFilter({ category: c.key, doc: d.id, label: d.title })}
                     >
-                      <span>{d.title}</span>
-                      <span className="muted small">{d.article_count} مادة</span>
+                      <span data-no-translate>{d.title}</span>
+                      <span className="muted small">{articlesCount(d.article_count)}</span>
                     </button>
                   ))}
                 </details>
@@ -274,7 +282,7 @@ export default function LegalLibraryPage() {
                 {(syncStatus?.sources || []).map((s: AnyRow) => (
                   <div key={s.key} className="lib-source">
                     <div>
-                      <strong>{s.name}</strong>
+                      <strong data-no-translate>{s.name}</strong>
                       <span className="muted small">{s.last ? `${s.last.status === 'done' ? 'آخر مزامنة' : 'فشل'} — ${String(s.last.finished_at || s.last.started_at).slice(0, 10)}` : 'لم تُزامن بعد'}</span>
                     </div>
                     <button className="btn ghost small" disabled={!isAdmin || Boolean(syncBusy)} onClick={() => runSync(s.key)}>
@@ -296,7 +304,9 @@ export default function LegalLibraryPage() {
                     بإسنادها الرسمي.
                   </p>
                   <p className="muted small">
-                    {(tree?.articles || 0).toLocaleString('ar-EG')} مادة ومبدأ في {tree?.documents || 0} مستندًا.
+                    {language === 'en'
+                      ? `${(tree?.articles || 0).toLocaleString(uiLocale())} articles and principles in ${(tree?.documents || 0).toLocaleString(uiLocale())} documents.`
+                      : `${(tree?.articles || 0).toLocaleString(uiLocale())} مادة ومبدأ في ${tree?.documents || 0} مستندًا.`}
                   </p>
                 </section>
               )}
@@ -305,19 +315,25 @@ export default function LegalLibraryPage() {
                 <section className="card">
                   <div className="module-head">
                     <h3>نتائج البحث</h3>
-                    <span className="muted small">{searching ? 'جارٍ البحث…' : `${found.total} نتيجة`}</span>
+                    <span className="muted small">
+                      {searching
+                        ? language === 'en'
+                          ? 'Searching…'
+                          : 'جارٍ البحث…'
+                        : resultsCount(found.total)}
+                    </span>
                   </div>
                   {!found.results.length && <p className="muted">لا نتائج مطابقة — جرّب صيغة أخرى أو جذر الكلمة.</p>}
                   <div className="lib-results">
                     {found.results.map((r: AnyRow) => (
-                      <button key={r.id} className="lib-result" onClick={() => openArticle(r.id)}>
+                      <button key={r.id} className="lib-result" data-article-id={r.id} onClick={() => openArticle(r.id)}>
                         <div className="lib-result-head">
-                          <strong>{r.number}</strong>
-                          <span>{r.title}</span>
-                          <span className="pill">{r.category}</span>
+                          <strong data-no-translate>{r.number}</strong>
+                          <span data-no-translate>{r.title}</span>
+                          <span className="pill" data-no-translate>{r.category}</span>
                         </div>
-                        <div className="lib-snippet" dangerouslySetInnerHTML={{ __html: r.snippet }} />
-                        <span className="muted small">{r.citation}</span>
+                        <div className="lib-snippet" data-no-translate dangerouslySetInnerHTML={{ __html: r.snippet }} />
+                        <span className="muted small" data-no-translate>{r.citation}</span>
                       </button>
                     ))}
                   </div>
@@ -327,17 +343,19 @@ export default function LegalLibraryPage() {
               {article && (
                 <section className="card lib-article">
                   <div className="module-head">
-                    <h3>{article.title || `المادة (${article.number})`}</h3>
-                    <span className="pill">{article.category}</span>
+                    <h3 data-no-translate={article.title ? true : undefined}>
+                      {article.title || (language === 'en' ? `Article (${article.number})` : `المادة (${article.number})`)}
+                    </h3>
+                    <span className="pill" data-no-translate>{article.category}</span>
                   </div>
-                  <div className="lib-citation">
+                  <div className="lib-citation" data-no-translate>
                     <strong>{article.citation}</strong>
                     <span className="muted small">
                       {article.source || ''}
                       {article.edition ? ` · ${article.edition}` : ''}
                     </span>
                   </div>
-                  <div className="lib-body">{article.body}</div>
+                  <div className="lib-body" data-no-translate>{article.body}</div>
                   <div className="lib-actions">
                     <button className="btn primary small" onClick={copyCitation}>
                       📋 نسخ النص مع الإسناد الرسمي
@@ -374,8 +392,8 @@ export default function LegalLibraryPage() {
                     {(article.related || []).length === 0 && <p className="muted small">لا مواد مرتبطة في هذا التصنيف.</p>}
                     {(article.related || []).map((r: AnyRow) => (
                       <button key={r.id} className="lib-related" onClick={() => openArticle(r.id)}>
-                        <strong>{r.number}</strong> {r.title}
-                        <span className="muted small">{r.doc_title}</span>
+                        <strong data-no-translate>{r.number}</strong> <span data-no-translate>{r.title}</span>
+                        <span className="muted small" data-no-translate>{r.doc_title}</span>
                       </button>
                     ))}
                   </section>
@@ -384,7 +402,7 @@ export default function LegalLibraryPage() {
                     {(article.precedents || []).length === 0 && <p className="muted small">لم تُرصد سوابق مكتبية استندت إلى هذا النص.</p>}
                     {(article.precedents || []).map((p: AnyRow) => (
                       <a key={`${p.arc_id}-${p.page_no}`} className="lib-related" href={`/archive?arc=${p.arc_id}`}>
-                        <strong>{p.archive_no}</strong> {p.title}
+                        <strong data-no-translate>{p.archive_no}</strong> <span data-no-translate>{p.title}</span>
                         <span className="muted small">صفحة {p.page_no || 1}</span>
                       </a>
                     ))}
@@ -394,9 +412,20 @@ export default function LegalLibraryPage() {
               {activeDoc && (
                 <section className="card sunnah-card">
                   <h4>عن المستند</h4>
-                  <p className="small">{activeDoc.title}</p>
+                  <p className="small" data-no-translate>{activeDoc.title}</p>
                   <p className="muted small">
-                    {activeDoc.edition || activeDoc.kind} · {activeDoc.article_count} مادة · {activeDoc.origin === 'seed' ? 'تغذية أساسية' : activeDoc.origin === 'sync' ? 'مصدر مُزامن' : 'رفع يدوي'}
+                    <span data-no-translate>{activeDoc.edition || activeDoc.kind}</span> · {articlesCount(activeDoc.article_count)} ·{' '}
+                    {language === 'en'
+                      ? activeDoc.origin === 'seed'
+                        ? 'seeded content'
+                        : activeDoc.origin === 'sync'
+                          ? 'synced source'
+                          : 'manual upload'
+                      : activeDoc.origin === 'seed'
+                        ? 'تغذية أساسية'
+                        : activeDoc.origin === 'sync'
+                          ? 'مصدر مُزامن'
+                          : 'رفع يدوي'}
                   </p>
                 </section>
               )}

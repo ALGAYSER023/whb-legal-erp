@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, fileUrl } from '../lib/api';
+import { api, fileUrl, uiLocale } from '../lib/api';
 import { AttachmentField, type PickedFile } from './AttachmentField';
 
 /**
@@ -248,7 +248,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
             <select value={values.client_id || ''} onChange={(e) => set('client_id', e.target.value)} required>
               <option value="">—</option>
               {clients.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
+                <option data-no-translate key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
           </label>
@@ -282,7 +282,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
             <select value={values.assigned_lawyer_id || ''} onChange={(e) => set('assigned_lawyer_id', e.target.value)}>
               <option value="">—</option>
               {staff.map((s) => (
-                <option key={s.id} value={s.id}>{s.name || s.full_name}</option>
+                <option data-no-translate key={s.id} value={s.id}>{s.name || s.full_name}</option>
               ))}
             </select>
           </label>
@@ -423,7 +423,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
             <select value={values.venue_governorate || ''} onChange={(e) => { set('venue_governorate', e.target.value); set('venue_entity', ''); }}>
               <option value="">—</option>
               {(directory?.governorates || []).map((g) => (
-                <option key={g.id} value={g.id}>{g.name}</option>
+                <option data-no-translate key={g.id} value={g.id}>{g.name}</option>
               ))}
             </select>
           </label>
@@ -434,7 +434,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                 <select value={values.venue_branch || ''} onChange={(e) => set('venue_branch', e.target.value)}>
                   <option value="">—</option>
                   {(directory?.police_units || []).map((u) => (
-                    <option key={u} value={u}>{u}</option>
+                    <option data-no-translate key={u} value={u}>{u}</option>
                   ))}
                 </select>
               </label>
@@ -455,7 +455,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                 <select value={values.prosecution_degree || ''} onChange={(e) => set('prosecution_degree', e.target.value)}>
                   <option value="">—</option>
                   {(directory?.prosecution_degrees || []).map((d) => (
-                    <option key={d} value={d}>{d}</option>
+                    <option data-no-translate key={d} value={d}>{d}</option>
                   ))}
                 </select>
               </label>
@@ -464,7 +464,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                 <select value={values.venue_entity || ''} onChange={(e) => set('venue_entity', e.target.value)}>
                   <option value="">—</option>
                   {courtOptions.map((c) => (
-                    <option key={c.id} value={c.name}>{c.name}</option>
+                    <option data-no-translate key={c.id} value={c.name}>{c.name}</option>
                   ))}
                 </select>
               </label>
@@ -481,7 +481,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                 <select value={values.venue_entity || ''} onChange={(e) => set('venue_entity', e.target.value)}>
                   <option value="">—</option>
                   {courtOptions.map((c) => (
-                    <option key={c.id} value={c.name}>{c.name}</option>
+                    <option data-no-translate key={c.id} value={c.name}>{c.name}</option>
                   ))}
                 </select>
               </label>
@@ -500,7 +500,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                   <select value={values.court_section || ''} onChange={(e) => set('court_section', e.target.value)}>
                     <option value="">—</option>
                     {(directory?.first_sections || []).map((s) => (
-                      <option key={s} value={s}>{s}</option>
+                      <option data-no-translate key={s} value={s}>{s}</option>
                     ))}
                   </select>
                 </label>
@@ -511,7 +511,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                   <select value={values.court_specialized || ''} onChange={(e) => set('court_specialized', e.target.value)}>
                     <option value="">—</option>
                     {(directory?.first_specialized || []).map((s) => (
-                      <option key={s} value={s}>{s}</option>
+                      <option data-no-translate key={s} value={s}>{s}</option>
                     ))}
                   </select>
                 </label>
@@ -522,7 +522,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                   <select value={values.venue_branch || ''} onChange={(e) => set('venue_branch', e.target.value)}>
                     <option value="">—</option>
                     {(directory?.appeal_divisions || []).map((s) => (
-                      <option key={s} value={s}>{s}</option>
+                      <option data-no-translate key={s} value={s}>{s}</option>
                     ))}
                   </select>
                 </label>
@@ -536,7 +536,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                 <select value={values.supreme_circuit || ''} onChange={(e) => set('supreme_circuit', e.target.value)}>
                   <option value="">—</option>
                   {(directory?.supreme_circuits || []).map((s) => (
-                    <option key={s} value={s}>{s}</option>
+                    <option data-no-translate key={s} value={s}>{s}</option>
                   ))}
                 </select>
               </label>
@@ -546,7 +546,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                   <select value={values.supreme_panel || ''} onChange={(e) => set('supreme_panel', e.target.value)}>
                     <option value="">—</option>
                     {(directory?.supreme_panels || ['أ', 'ب', 'ج', 'د']).map((s) => (
-                      <option key={s} value={s}>{s}</option>
+                      <option data-no-translate key={s} value={s}>{s}</option>
                     ))}
                   </select>
                 </label>
@@ -691,7 +691,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                   <p className="muted small">
                     المتبقي غير المسدّد:{' '}
                     <strong>
-                      {new Intl.NumberFormat('ar-LY').format(
+                      {new Intl.NumberFormat(uiLocale()).format(
                         installments.reduce((s, r) => s + (Number(r.amount) || 0), 0) -
                           installments.filter((r) => Number(r.paid)).reduce((s, r) => s + (Number(r.amount) || 0), 0)
                       )}

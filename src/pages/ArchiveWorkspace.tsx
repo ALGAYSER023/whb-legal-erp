@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
 import {
   ARCHIVE_KIND_LABELS,
   CASE_CATEGORIES,
@@ -60,6 +61,7 @@ const TABS = [
 
 export default function ArchiveWorkspace() {
   const { user, perms } = useAuth();
+  const { t } = useI18n();
   const canEdit = Boolean(perms?.modules?.includes('archive')) && perms?.canEdit !== false;
   const isAdmin = user?.role === 'admin';
   const [params, setParams] = useSearchParams();
@@ -300,10 +302,9 @@ export default function ArchiveWorkspace() {
   return (
     <div className="stack">
       <section className="page-intro">
-        <h2>الأرشيف</h2>
+        <h2>{t('الأرشيف')}</h2>
         <p className="muted">
-          أرشفة موثقة مشفّرة AES-256-GCM ببصمة SHA-256 وقفل ضد التعديل، بحث فوري داخل آلاف الصفحات،
-          وربط آلي بالسوابق والمذكرات.
+          {t('أرشفة موثقة مشفّرة AES-256-GCM ببصمة SHA-256 وقفل ضد التعديل، بحث فوري داخل آلاف الصفحات، وربط آلي بالسوابق والمذكرات.')}
         </p>
       </section>
 
@@ -351,13 +352,14 @@ export default function ArchiveWorkspace() {
               <button key={`${r.arc_id}-${r.doc_id}-${r.page_no}-${i}`} className="arc-result" onClick={() => openCase(r.arc_id)}>
                 <div className="arc-result-head">
                   <strong>{r.archive_no}</strong>
-                  <span>{r.title}</span>
-                  <span className="pill">{r.category}</span>
+                  <span data-no-translate>{r.title}</span>
+                  <span className="pill" data-no-translate>{r.category}</span>
                   {r.page_no > 0 && <span className="muted small">صفحة {r.page_no}</span>}
                 </div>
-                <div className="arc-snippet" dangerouslySetInnerHTML={{ __html: r.snippet }} />
+                <div className="arc-snippet" data-no-translate dangerouslySetInnerHTML={{ __html: r.snippet }} />
                 <div className="muted small">
-                  {r.doc_kind} {r.doc_title ? `· ${r.doc_title}` : ''} · مطابقة في {r.match_field}
+                  <span data-no-translate>{r.doc_kind}</span>{' '}
+                  {r.doc_title ? <span data-no-translate>· {r.doc_title}</span> : ''} · مطابقة في {r.match_field}
                 </div>
               </button>
             ))}
@@ -377,8 +379,8 @@ export default function ArchiveWorkspace() {
                   <strong>{s.archive_no}</strong>
                   <span className="muted small">{s.year || ''}</span>
                 </div>
-                <div className="small">{s.title}</div>
-                <div className="arc-snippet small" dangerouslySetInnerHTML={{ __html: s.snippet }} />
+                <div className="small" data-no-translate>{s.title}</div>
+                <div className="arc-snippet small" data-no-translate dangerouslySetInnerHTML={{ __html: s.snippet }} />
                 <div className="arc-similar-actions">
                   <button className="btn ghost small" onClick={() => openCase(s.arc_id)}>
                     فتح
@@ -695,10 +697,10 @@ export default function ArchiveWorkspace() {
             <tbody>
               {list.map((r) => (
                 <tr key={r.id} onClick={() => openCase(r.id)} className="clickable">
-                  <td dir="ltr">{r.archive_no}</td>
-                  <td>{r.title}</td>
-                  <td>{r.category}</td>
-                  <td>{r.archive_kind}</td>
+                  <td dir="ltr" data-no-translate>{r.archive_no}</td>
+                  <td data-no-translate>{r.title}</td>
+                  <td data-no-translate>{r.category}</td>
+                  <td data-no-translate>{r.archive_kind}</td>
                   <td>{r.open_year}</td>
                   <td>{r.documents}</td>
                   <td>{fmtDate(r.updated_at)}</td>
@@ -743,8 +745,8 @@ function DocumentRow({
   return (
     <div className="arc-doc">
       <div className="arc-result-head">
-        <strong>{doc.doc_kind}</strong>
-        <span>{doc.title || doc.file_name}</span>
+        <strong data-no-translate>{doc.doc_kind}</strong>
+        <span data-no-translate>{doc.title || doc.file_name}</span>
         <span className="pill">{doc.ocr_status === 'reviewed' ? 'نص مدقق' : doc.ocr_status === 'ocr' ? 'OCR آلي' : 'بانتظار النص'}</span>
         <span className="muted small">{doc.pages || 0} صفحة</span>
         <span className="muted small" dir="ltr">
@@ -754,7 +756,7 @@ function DocumentRow({
       <div className="arc-doc-body">
         <div className="arc-doc-preview">
           {isImage ? (
-            <img src={fileUrl(doc.file_key)} alt={doc.title || doc.file_name} />
+            <img src={fileUrl(doc.file_key)} alt={doc.title || doc.file_name} data-no-translate />
           ) : (
             <a href={fileUrl(doc.file_key)} target="_blank" rel="noreferrer" className="btn ghost small">
               عرض الملف الأصلي (PDF)

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { api, fmtDate } from '../lib/api';
+import { api, fmtDate, uiLocale } from '../lib/api';
 import { unpackSession, type SyncPackage } from '../lib/whbsync';
 
 /**
@@ -53,7 +53,7 @@ export default function SyncImportCard({ onImported }: { onImported?: () => void
       setMessage(
         `فُكّت الحزمة: قضية ${data.hearing.case_number} · ${data.images.length} صورة · تصدير ${new Date(
           data.exported_at
-        ).toLocaleString('ar-LY')}`
+        ).toLocaleString(uiLocale())}`
       );
       setPassphrase('');
     } catch (e: any) {

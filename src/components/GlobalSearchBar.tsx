@@ -63,10 +63,10 @@ export default function GlobalSearchBar() {
           {data.results.map((r: any, i: number) => (
             <button key={`${r.arc_id}-${r.doc_id}-${r.page_no}-${i}`} className="gs-item" onClick={() => go(r)}>
               <div className="gs-title">
-                <strong>{r.archive_no}</strong> <span>{r.title}</span>
+                <strong>{r.archive_no}</strong> <span data-no-translate>{r.title}</span>
                 {r.page_no > 0 && <span className="muted small"> · صفحة {r.page_no}</span>}
               </div>
-              <div className="arc-snippet small" dangerouslySetInnerHTML={{ __html: r.snippet }} />
+              <div className="arc-snippet small" data-no-translate dangerouslySetInnerHTML={{ __html: r.snippet }} />
             </button>
           ))}
         </div>

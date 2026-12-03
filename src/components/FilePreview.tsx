@@ -28,7 +28,7 @@ export default function FilePreview({
     <div className="modal-back" onClick={onClose}>
       <div className="modal preview-modal" onClick={(e) => e.stopPropagation()}>
         <header className="module-head">
-          <h3>{title || fileName || 'معاينة الملف'}</h3>
+          <h3 data-no-translate={Boolean(title || fileName)}>{title || fileName || 'معاينة الملف'}</h3>
           <div className="module-tools">
             <a className="btn ghost small" href={src} target="_blank" rel="noreferrer">
               فتح في تبويب
@@ -38,8 +38,8 @@ export default function FilePreview({
             </button>
           </div>
         </header>
-        {kind === 'image' && <img className="preview-image" src={src} alt={title || fileName || 'معاينة'} />}
-        {kind === 'pdf' && <iframe className="preview-frame" src={src} title={title || fileName || 'PDF'} />}
+        {kind === 'image' && <img className="preview-image" src={src} alt={title || fileName || 'معاينة'} data-no-translate />}
+        {kind === 'pdf' && <iframe className="preview-frame" src={src} title={title || fileName || 'PDF'} data-no-translate />}
         {kind === 'other' && (
           <div className="preview-other">
             <p className="muted">لا تتوفر معاينة داخلية لهذا النوع من الملفات.</p>

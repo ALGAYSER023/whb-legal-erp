@@ -1,6 +1,7 @@
 /**
  * مخططات لوحة التحكم — SVG خفيف بلا أي مكتبة خارجية، بألوان كحلية وذهبية.
  */
+import { uiLocale } from '../lib/api';
 
 // تدرجات كحلية + ذهبي + برونزي + عنابي — بلا ألوان دخيلة على هوية المكتب
 export const CHART_COLORS = ['#1b3a7a', '#c2a04a', '#4c6fbf', '#8a6d3b', '#a5484b', '#6b5aa6', '#8a95ad', '#3d5a99'];
@@ -10,7 +11,7 @@ const DONUT_SIZE = 176;
 function shortMonth(month: string) {
   const date = new Date(`${month}-01T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return month;
-  return new Intl.DateTimeFormat('ar-LY', { month: 'short', timeZone: 'UTC' }).format(date);
+  return new Intl.DateTimeFormat(uiLocale(), { month: 'short', timeZone: 'UTC' }).format(date);
 }
 
 type Slice = { label: string; value: number };

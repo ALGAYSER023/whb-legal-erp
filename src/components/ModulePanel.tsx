@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, fileUrl, fmtDate } from '../lib/api';
+import { api, fileUrl, fmtDate, uiLocale } from '../lib/api';
 import { MODULES } from '../../shared/modules.js';
 import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
 import FilePreview, { previewKind } from './FilePreview';
 import { AttachmentField, AttachmentsDialog, type PickedFile } from './AttachmentField';
 import CaseForm from './CaseForm';
@@ -95,6 +96,9 @@ export function refLabel(r: any) {
 export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onChanged, onOpen, openLabel }: Props) {
   const def: any = (MODULES as any)[moduleKey];
   const { perms } = useAuth();
+  const { language, t } = useI18n();
+  const recordCount = (n: number) =>
+    language === 'en' ? `${n} ${n === 1 ? 'record' : 'records'}` : `${n} سجل`;
   // التعديل النهائي منفصل عن الحذف؛ المتدرب يضيف مسودات فقط
   const canEdit = perms?.canEdit !== false;
   const canCreate = canEdit || moduleKey === 'documents';
@@ -211,7 +215,7 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
     <section className={`card module${compact ? ' compact' : ''}`}>
       <header className="module-head">
         <h3>
-          {title || def.label} <span className="muted small">({total} سجل)</span>
+          {title || t(def.label)} <span className="muted small">({recordCount(total)})</span>
         </h3>
         <div className="module-tools">
           <input className="search" placeholder="بحث…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -231,7 +235,7 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
             السابق
           </button>
           <span className="muted small">
-            صفحة {page} من {pages} · {total} سجل
+            {language === 'en' ? `Page ${page} of ${pages} · ${recordCount(total)}` : `صفحة ${page} من ${pages} · ${total} سجل`}
           </span>
           <button
             className="btn ghost small"
@@ -264,13 +268,13 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
             {items.map((row) => (
               <tr key={row.id}>
                 {columns.map(([k, f]: any) => (
-                  <td key={k}>
+                  <td key={k} data-no-translate={f[0] !== 'select' ? true : undefined}>
                     {f[0] === 'ref'
                       ? label(f[2], row[k])
                       : f[0] === 'date'
                         ? fmtDate(row[k])
                         : f[0] === 'number'
-                          ? new Intl.NumberFormat('ar-LY').format(Number(row[k] || 0))
+                          ? new Intl.NumberFormat(uiLocale()).format(Number(row[k] || 0))
                           : f[0] === 'select'
                             ? optionText(f[2], row[k])
                             : (row[k] ?? '—')}
@@ -656,7 +660,7 @@ function FormDialog({
                   <select value={value} onChange={(e) => set(k, e.target.value)}>
                     <option value="">—</option>
                     {list.map((r: any) => (
-                      <option key={r.id} value={r.id}>
+                      <option data-no-translate key={r.id} value={r.id}>
                         {human(r)}
                       </option>
                     ))}

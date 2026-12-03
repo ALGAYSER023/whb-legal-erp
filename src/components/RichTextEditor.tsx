@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useI18n } from '../lib/i18n';
 import {
   letterheadHeaderHtml,
   letterheadFooterHtml,
@@ -43,6 +44,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
   { value, onChange, office, disabled, font, templates = [], onOpenLibrary },
   ref
 ) {
+  const { language, t } = useI18n();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [fontName, setFontName] = useState(font || 'Traditional Arabic');
   const [size, setSize] = useState(14);
@@ -178,10 +180,10 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
         </div>
 
         <div className="rte-group">
-          {btn('غ', 'عريض', () => exec('bold'), 'b')}
-          {btn('م', 'مائل', () => exec('italic'), 'i')}
-          {btn('ت', 'تسطير', () => exec('underline'), 'u')}
-          {btn('ظ', 'تظليل النص', () => exec('hiliteColor', '#FDE68A'), 'hl')}
+          {btn(language === 'en' ? 'B' : 'غ', 'عريض', () => exec('bold'), 'b')}
+          {btn(language === 'en' ? 'I' : 'م', 'مائل', () => exec('italic'), 'i')}
+          {btn(language === 'en' ? 'U' : 'ت', 'تسطير', () => exec('underline'), 'u')}
+          {btn(language === 'en' ? 'H' : 'ظ', 'تظليل النص', () => exec('hiliteColor', '#FDE68A'), 'hl')}
           {btn('✕', 'إزالة التظليل', () => exec('hiliteColor', 'transparent'))}
           <label className="rte-color" title="لون الخط">
             <input
@@ -232,7 +234,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
           ))}
           {onOpenLibrary && (
             <button type="button" className="rte-btn wide lib" onClick={onOpenLibrary} disabled={disabled}>
-              ⚖ إدراج نص مادة من المكتبة
+              {t('⚖ إدراج نص مادة من المكتبة')}
             </button>
           )}
         </div>

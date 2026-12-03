@@ -76,8 +76,8 @@ export function AgreementsPanel() {
             )}
             {items.map((row) => (
               <tr key={row.id}>
-                <td>{row.title}</td>
-                <td>{row.kind}</td>
+                <td data-no-translate>{row.title}</td>
+                <td data-no-translate>{row.kind}</td>
                 <td>
                   {fmtMoney(row.total_amount)}
                   {row.billing_mode === 'بالجلسة' && row.per_session_amount
@@ -183,7 +183,7 @@ export function VouchersPanel() {
         <div className="deadline-alerts">
           {overview.due_charges.slice(0, 5).map((c: any) => (
             <div className="deadline-alert" key={c.id}>
-              مستحقّ الأداء: <b>{c.title}</b> — {fmtMoney(c.amount)} — استحق في {fmtDate(c.due_date)}
+              مستحقّ الأداء: <b data-no-translate>{c.title}</b> — {fmtMoney(c.amount)} — استحق في {fmtDate(c.due_date)}
             </div>
           ))}
         </div>

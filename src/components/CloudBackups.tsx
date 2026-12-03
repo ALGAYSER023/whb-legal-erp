@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { api, uiLocale } from '../lib/api';
 
 type Backup = { key: string; name: string; size: number; uploaded: string };
 
@@ -103,7 +103,7 @@ export default function CloudBackups() {
       {journal?.state && (
         <p className="muted small">
           آخر عملية استعادة: <strong>{journal.state}</strong>
-          {journal.at ? ` — ${new Date(journal.at).toLocaleString('ar-LY')}` : ''}
+          {journal.at ? ` — ${new Date(journal.at).toLocaleString(uiLocale())}` : ''}
           {journal.error ? ` — ${journal.error}` : ''}
         </p>
       )}
@@ -128,7 +128,7 @@ export default function CloudBackups() {
                     {item.name}
                   </td>
                   <td>{fmtSize(item.size)}</td>
-                  <td className="small">{item.uploaded ? new Date(item.uploaded).toLocaleString('ar-LY') : '—'}</td>
+                  <td className="small">{item.uploaded ? new Date(item.uploaded).toLocaleString(uiLocale()) : '—'}</td>
                   <td>
                     <div className="modal-foot wrap">
                       <button type="button" className="btn ghost small" onClick={() => openPreview(item.key)} disabled={Boolean(busy)}>
@@ -156,8 +156,8 @@ export default function CloudBackups() {
             <span className={`pill${preview.ok ? '' : ' warn'}`}>{preview.ok ? 'جاهزة للاستعادة' : 'تحتاج مراجعة'}</span>
           </header>
           <p className="muted small">
-            أُنشئت في {preview.created_at ? new Date(preview.created_at).toLocaleString('ar-LY') : '—'} · الصيغة{' '}
-            {preview.format || '—'} v{preview.version || '—'} · {Number(preview.totals?.rows || 0).toLocaleString('ar')} صفًا
+            أُنشئت في {preview.created_at ? new Date(preview.created_at).toLocaleString(uiLocale()) : '—'} · الصيغة{' '}
+            {preview.format || '—'} v{preview.version || '—'} · {Number(preview.totals?.rows || 0).toLocaleString(uiLocale())} صفًا
             في {preview.totals?.tables || 0} جدولًا.
           </p>
           {Array.isArray(preview.warnings) && preview.warnings.length > 0 && (

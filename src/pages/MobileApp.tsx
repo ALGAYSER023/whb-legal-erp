@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api, fmtDate, isNetworkError } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
 import FilePreview from '../components/FilePreview';
 import MobileHearingBag from '../components/MobileHearingBag';
 import MobileArbitration from '../components/MobileArbitration';
@@ -55,6 +56,7 @@ type MobileData = {
 
 export default function MobileApp() {
   const { user, perms } = useAuth();
+  const { language, t } = useI18n();
   const navigate = useNavigate();
   const [data, setData] = useState<MobileData | null>(null);
   const [error, setError] = useState('');
@@ -127,11 +129,11 @@ export default function MobileApp() {
     <div className="stack mobile-page">
       <section className="page-intro">
         <BrandLogo size={44} className="mobile-brand" />
-        <h2>{BRAND.full} — تطبيق الجوال</h2>
-        <p className="muted">{BRAND.tagline}</p>
+        <h2>{BRAND.full} — {t('تطبيق الجوال')}</h2>
+        <p className="muted">{t(BRAND.tagline)}</p>
         <p className="muted">
-          واجهة حسب دورك: <span className="role-badge">{ROLE_LABELS[role as keyof typeof ROLE_LABELS] || role}</span>{' '}
-          — جلسات اليوم، المحاضر، مسودات المتدربين ورمز الحضور.
+          {t('واجهة حسب دورك:')} <span className="role-badge">{ROLE_LABELS[role as keyof typeof ROLE_LABELS] || role}</span>{' '}
+          {t('— جلسات اليوم، المحاضر، مسودات المتدربين ورمز الحضور.')}
         </p>
       </section>
 
@@ -273,10 +275,12 @@ export default function MobileApp() {
               {(data.clients || []).map((cl) => (
                 <li key={cl.id}>
                   <div>
-                    <strong>{cl.name}</strong>
-                    <span className="muted small" dir="ltr"> {cl.code} </span>
+                    <strong data-no-translate>{cl.name}</strong>
+                    <span className="muted small" dir="ltr" data-no-translate> {cl.code} </span>
                     <span className="muted small">
-                      {' '}· {cl.cases_count || 0} قضية · {cl.poas_count || 0} وكالة
+                      {' '}· {language === 'en'
+                        ? `${cl.cases_count || 0} ${cl.cases_count === 1 ? 'case' : 'cases'} · ${cl.poas_count || 0} ${cl.poas_count === 1 ? 'power of attorney' : 'powers of attorney'}`
+                        : `${cl.cases_count || 0} قضية · ${cl.poas_count || 0} وكالة`}
                     </span>
                   </div>
                   <span className="pill">{cl.status || '—'}</span>
@@ -809,6 +813,7 @@ function CaptureCard({
 
 /* --------------------- حزمة جلسة مشفرة (.whbsync) --------------------- */
 function SessionPackageCard({ hearings, flash }: { hearings: any[]; flash: (t: string) => void }) {
+  const { language } = useI18n();
   const [hearingId, setHearingId] = useState(hearings[0]?.id || '');
   const [caseNumber, setCaseNumber] = useState(hearings[0]?.case_number || '');
   const [decision, setDecision] = useState('');
@@ -995,7 +1000,9 @@ function SessionPackageCard({ hearings, flash }: { hearings: any[]; flash: (t: s
             إضافة صور من الجهاز
           </button>
           <span className="muted small">
-            {images.length} صورة · ~{totalKb} كيلوبايت
+            {language === 'en'
+              ? `${images.length} ${images.length === 1 ? 'image' : 'images'} · ~${totalKb} KB`
+              : `${images.length} صورة · ~${totalKb} كيلوبايت`}
           </span>
         </div>
         <input

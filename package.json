@@ -18,6 +18,8 @@
     "docs:check": "node scripts/check-docs.mjs",
     "bundle:check": "node scripts/check-bundle.mjs",
     "test:print": "node scripts/check-minutes-a4.mjs",
+    "test:language": "node --test tests/language.test.mjs",
+    "test:i18n": "node --test tests/i18n-data-safety.test.mjs",
     "test:farz": "node --test tests/farz.test.mjs",
     "preview": "vite preview",
     "brand:icons": "node scripts/build-brand-icons.mjs",

@@ -55,8 +55,8 @@ export default function LegalAssistantPanel({
       {(data?.results || []).map((row: any) => (
         <article key={row.id} className="legal-assistant-item">
           <strong>{row.number}</strong>
-          <span className="legal-assistant-title">{row.title}</span>
-          <div className="legal-assistant-snippet" dangerouslySetInnerHTML={{ __html: row.snippet }} />
+          <span className="legal-assistant-title" data-no-translate>{row.title}</span>
+          <div className="legal-assistant-snippet" data-no-translate dangerouslySetInnerHTML={{ __html: row.snippet }} />
           <div className="legal-assistant-actions">
             <button type="button" className="btn primary small" onClick={() => insert(row)}>
               إدراج السند القانوني

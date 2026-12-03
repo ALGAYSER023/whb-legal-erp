@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fileUrl, fmtDate } from '../lib/api';
+import { fileUrl, fmtDate, uiLocale } from '../lib/api';
 import { getServerUrl } from '../lib/connection';
 
 /**
@@ -260,7 +260,7 @@ export default function MobileEstates() {
   return (
     <section className="card est-mobile">
       <header className="module-head">
-        <h3>بوابة الميدان — {session.expert?.name}</h3>
+        <h3>بوابة الميدان — <span data-no-translate>{session.expert?.name}</span></h3>
         <button className="btn ghost small" onClick={logout}>
           خروج
         </button>
@@ -388,7 +388,7 @@ export default function MobileEstates() {
               <select value={exhibit.heir_id} onChange={(e) => setExhibit({ ...exhibit, heir_id: e.target.value })}>
                 <option value="">— اختر —</option>
                 {data.heirs.map((h: any) => (
-                  <option key={h.id} value={h.id}>
+                  <option data-no-translate key={h.id} value={h.id}>
                     H{h.heir_seq} — {h.name}
                   </option>
                 ))}
@@ -415,7 +415,7 @@ export default function MobileEstates() {
           </label>
 
           <p className="muted small">
-            آخر مزامنة: {new Date().toLocaleTimeString('ar-LY')} — كل ما ترفعه يُشفَّر ويُؤرشف لحظيًا في ملف التركة بمكتبك.
+            آخر مزامنة: {new Date().toLocaleTimeString(uiLocale())} — كل ما ترفعه يُشفَّر ويُؤرشف لحظيًا في ملف التركة بمكتبك.
           </p>
         </div>
       )}

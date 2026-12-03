@@ -1,49 +1,45 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { EN } from '../locales-en';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type Language,
+  applyLanguage,
+  bootstrapLanguage,
+  getLanguage,
+  normalizeLanguage,
+  readStoredLanguage,
+  saveLanguage,
+  titleFor,
+} from './language';
 
-export type Language = 'ar' | 'en';
+export type { Language };
+export { applyLanguage, bootstrapLanguage, getLanguage, normalizeLanguage, readStoredLanguage, saveLanguage };
 
-const STORAGE_KEY = 'whb.language';
 const TEXT_ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
 
-const DICT: Record<string, string> = {
-  ...EN,
-  'يناير': 'January',
-  'فبراير': 'February',
-  'مارس': 'March',
-  'أبريل': 'April',
-  'مايو': 'May',
-  'يونيو': 'June',
-  'يوليو': 'July',
-  'أغسطس': 'August',
-  'سبتمبر': 'September',
-  'أكتوبر': 'October',
-  'نوفمبر': 'November',
-  'ديسمبر': 'December',
-  'قبض': 'Receipts',
-  'صرف': 'Disbursements',
-  'صافي الشهر': 'Net month',
-  'أمانات الموكلين': 'Client deposits',
-  'المحاضر': 'Hearing minutes',
-  'مسودات المتدربين ورمز الحضور': 'trainee drafts and attendance code',
-  'دخول المكتب': 'Office Sign In',
-  'عدلٌ أو مهندس مساح؟': 'Estate partition officer or land surveyor?',
-  'بوابة الميدان للعدول والمهندسين ←': 'Field portal for estate officers and surveyors →',
-  'بوابة الميدان': 'Field Portal',
-  'مسار مستقل لحسابات الميدان — لا حاجة لحساب مكتب.':
-    'A separate portal for field accounts — no office account needed.',
-  'العودة إلى دخول المكتب': 'Back to office sign-in',
-  'الاتصال': 'Connection',
-  'لغة النظام / System Language': 'System Language',
-  'اختر لغة الواجهة. يُحفظ الاختيار على هذا الجهاز ويعمل دون إنترنت، مع اتجاه الكتابة المناسب.':
-    'Choose the interface language. Your choice is saved on this device, works offline, and applies the correct text direction.',
-  'تهيئة النظام لأول مرة': 'First-time system setup',
-  'أنشئ حساب مدير المكتب. تُنشأ الجداول الناقصة تلقائيًا دون المساس بأي بيانات موجودة.':
-    'Create the office manager account. Missing tables are created automatically without touching existing data.',
+type EnglishDictionaryModule = {
+  DICT: Record<string, string>;
+  PHRASES: Array<[string, string]>;
 };
 
-let activeLanguage: Language = 'ar';
-let documentTitleAr = '';
+let DICT: EnglishDictionaryModule['DICT'] = {};
+let PHRASES: EnglishDictionaryModule['PHRASES'] = [];
+let englishDictionaryPromise: Promise<void> | null = null;
+
+/** يُحمّل قاموس الإنجليزية عند أول تبديل فقط، ويُعاد استخدام نفس الوعد. */
+export function preloadEnglishDictionary(): Promise<void> {
+  if (!englishDictionaryPromise) {
+    englishDictionaryPromise = import('./en-dictionary')
+      .then((module) => {
+        DICT = module.DICT;
+        PHRASES = module.PHRASES;
+      })
+      .catch((error) => {
+        englishDictionaryPromise = null;
+        throw error;
+      });
+  }
+  return englishDictionaryPromise;
+}
+
 let observer: MutationObserver | null = null;
 let applying = false;
 
@@ -52,41 +48,28 @@ const attrOriginals = new WeakMap<Element, Map<string, string>>();
 const translatedTexts = new Set<Text>();
 const translatedElements = new Set<Element>();
 
-export function normalizeLanguage(value: unknown): Language {
-  return String(value || '').toLowerCase().startsWith('en') ? 'en' : 'ar';
-}
 
-export function readStoredLanguage(): Language {
-  try {
-    return normalizeLanguage(localStorage.getItem(STORAGE_KEY) || 'ar');
-  } catch {
-    return 'ar';
-  }
+function countLabel(value: string, singular: string, plural: string): string {
+  const n = Number(value);
+  return `${n} ${n === 1 ? singular : plural}`;
 }
-
-export function getLanguage(): Language {
-  return activeLanguage;
-}
-
-const PHRASES: Array<[string, string]> = [
-  ['قضية نشطة', 'active cases'],
-  ['مسودات المتدربين ورمز الحضور', 'trainee drafts and attendance code'],
-  ['حساب منفصل لا يدخل في الأتعاب', 'a separate account not included in fees'],
-  ['أمانات الموكلين', 'client deposits'],
-  ['تنبيهًا', 'alerts'],
-  ['نوعًا', 'case types'],
-  ['نشطة من', 'active of'],
-  ['مرحبًا،', 'Welcome,'],
-  ['جلسات اليوم', "today's hearings"],
-  ['غير مفعّل', 'Inactive'],
-  ['مفعّل حتى', 'Active until'],
-  ['متبقٍ', 'remaining'],
-  ['يومًا', 'days'],
-];
 
 function translateCore(core: string): string {
   if (DICT[core]) return DICT[core];
   let out = core;
+  // نصوص ديناميكية مركّبة من أرقام وعبارات — لا تُترجم بالقاموس الثابت
+  out = out
+    .replace(/^\((\d+)\s*سجل\)$/, (_, n) => `(${countLabel(n, 'record', 'records')})`)
+    .replace(/^صفحة\s+(\d+)\s+من\s+(\d+)\s*[·-]\s*(\d+)\s*سجل$/, (_, page, pages, total) =>
+      `Page ${page} of ${pages} · ${countLabel(total, 'record', 'records')}`
+    )
+    .replace(/^(\d+)\s*سجل$/, (_, n) => countLabel(n, 'record', 'records'))
+    .replace(/^(\d+)\s*مقترح$/, (_, n) => countLabel(n, 'suggestion', 'suggestions'))
+    .replace(/^صرف\s+(\d+)$/, (_, n) => `Disbursements ${n}`)
+    .replace(/^(\d+)\s*صرف$/, (_, n) => `${n} disbursements`)
+    .replace(/^صفحة\s+(\d+)$/, 'Page $1')
+    .replace(/^تعديل\s+(.+)$/, (_, name) => `Edit ${DICT[name] || name}`)
+    .replace(/^إضافة\s+(.+)$/, (_, name) => `Add ${DICT[name] || name}`);
   for (const [ar, en] of PHRASES) out = out.split(ar).join(en);
   out = out
     .replace(/^(\d+)\s*قضية$/, '$1 cases')
@@ -98,7 +81,7 @@ function translateCore(core: string): string {
 
 export function translate(source: string): string {
   const value = String(source ?? '');
-  if (activeLanguage !== 'en') return value;
+  if (getLanguage() !== 'en') return value;
   const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(value);
   if (!match) return value;
   const [, lead, core, trail] = match;
@@ -140,7 +123,7 @@ function translatedValue(value: string): string {
 }
 
 function translateTextNode(node: Text) {
-  if (activeLanguage !== 'en' || skipNode(node)) return;
+  if (getLanguage() !== 'en' || skipNode(node)) return;
   const current = node.nodeValue || '';
   if (!current.trim()) return;
   const next = translatedValue(current);
@@ -155,7 +138,7 @@ function translateTextNode(node: Text) {
 }
 
 function translateElementAttributes(element: Element) {
-  if (activeLanguage !== 'en' || skipNode(element)) return;
+  if (getLanguage() !== 'en' || skipNode(element)) return;
   let saved = attrOriginals.get(element);
   if (!saved) {
     saved = new Map();
@@ -201,26 +184,17 @@ function restoreArabic() {
     if (!saved || !element.isConnected) continue;
     for (const [name, original] of saved) element.setAttribute(name, original);
   }
-  document.title = documentTitleAr;
-}
-
-export function applyLanguage(language: Language) {
-  activeLanguage = language;
-  const root = document.documentElement;
-  root.lang = language;
-  root.dir = language === 'en' ? 'ltr' : 'rtl';
-  root.dataset.lang = language;
-  if (!documentTitleAr) documentTitleAr = document.title;
-  if (language === 'en') {
-    document.title = 'WHB Lex — Smart Law Office & Field Litigation Platform';
-  }
+  // لا تُبقِ مراجع العقد القديمة بعد الاستعادة؛ كانت تتراكم مع كل تبديل.
+  translatedTexts.clear();
+  translatedElements.clear();
+  document.title = titleFor('ar');
 }
 
 function startTranslator() {
   if (observer || typeof document === 'undefined') return;
-  if (activeLanguage === 'en') walk(document.body);
+  if (getLanguage() === 'en') walk(document.body);
   observer = new MutationObserver((records) => {
-    if (activeLanguage !== 'en' || applying) return;
+    if (getLanguage() !== 'en' || applying) return;
     for (const record of records) {
       if (record.type === 'characterData') translateTextNode(record.target as Text);
       else if (record.type === 'attributes') translateElementAttributes(record.target as Element);
@@ -236,12 +210,6 @@ function startTranslator() {
     attributes: true,
     attributeFilter: TEXT_ATTRS,
   });
-}
-
-export function bootstrapLanguage() {
-  const language = readStoredLanguage();
-  applyLanguage(language);
-  return language;
 }
 
 type I18nContextValue = {
@@ -262,18 +230,38 @@ const I18nContext = createContext<I18nContextValue>({
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<Language>(() => readStoredLanguage());
+  const [dictionaryReady, setDictionaryReady] = useState(() => readStoredLanguage() !== 'en');
+  const languageRequest = useRef(0);
 
+  // عند إعادة التحميل بواجهة إنجليزية نحتاج القاموس قبل رسم الواجهة،
+  // أما العربية فلا تستورد ملف الإنجليزية إطلاقًا.
   useEffect(() => {
+    if (language !== 'en' || dictionaryReady) return;
+    let cancelled = false;
+    preloadEnglishDictionary()
+      .then(() => {
+        if (!cancelled) setDictionaryReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDictionaryReady(true);
+          setLanguageState('ar');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [language, dictionaryReady]);
+
+  // layout effect حتى تُطبَّق لغة الواجهة قبل الرسم، فلا تومض العربية عند التبديل.
+  useLayoutEffect(() => {
+    if (language === 'en' && !dictionaryReady) return;
     applyLanguage(language);
     if (language === 'ar') restoreArabic();
     startTranslator();
     if (language === 'en') walk(document.body);
-    try {
-      localStorage.setItem(STORAGE_KEY, language);
-    } catch {
-      /* التخزين اختياري */
-    }
-  }, [language]);
+    saveLanguage(language);
+  }, [language, dictionaryReady]);
 
   useEffect(
     () => () => {
@@ -284,11 +272,27 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   );
 
   const setLanguage = useCallback((next: Language) => {
-    setLanguageState(normalizeLanguage(next));
+    const normalized = normalizeLanguage(next);
+    const request = ++languageRequest.current;
+    if (normalized === 'ar') {
+      setLanguageState('ar');
+      return;
+    }
+    // لا نغيّر حالة اللغة قبل وصول القاموس حتى لا تظهر واجهة إنجليزية ناقصة.
+    void preloadEnglishDictionary()
+      .then(() => {
+        if (request !== languageRequest.current) return;
+        setDictionaryReady(true);
+        setLanguageState('en');
+      })
+      .catch(() => {
+        if (request !== languageRequest.current) return;
+        setLanguageState('ar');
+      });
   }, []);
   const toggleLanguage = useCallback(() => {
-    setLanguageState((current) => (current === 'ar' ? 'en' : 'ar'));
-  }, []);
+    setLanguage(language === 'ar' ? 'en' : 'ar');
+  }, [language, setLanguage]);
   const t = useCallback(
     (source: string, vars?: Record<string, string | number>) => {
       let out = language === 'en' ? DICT[source] || source : source;
@@ -299,7 +303,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
       }
       return out;
     },
-    [language]
+    [language, dictionaryReady]
   );
 
   const value = useMemo<I18nContextValue>(
@@ -307,6 +311,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     [language, setLanguage, toggleLanguage, t]
   );
 
+  if (language === 'en' && !dictionaryReady) return null;
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 

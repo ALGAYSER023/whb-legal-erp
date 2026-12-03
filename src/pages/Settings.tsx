@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { api, apiCredentials, apiUrl, authHeaders, fileUrl } from '../lib/api';
+import { api, apiCredentials, apiUrl, authHeaders, fileUrl, uiLocale } from '../lib/api';
 import { LETTERHEAD_TEMPLATES, LETTERHEAD_FONTS, letterheadDocumentHtml } from '../../shared/letterhead-theme.js';
 import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
 import StaffManager from '../components/StaffManager';
 import LanguageSwitch from '../components/LanguageSwitch';
 import CloudBackups from '../components/CloudBackups';
@@ -17,6 +18,7 @@ type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export default function Settings() {
   const { user, refresh } = useAuth();
+  const { t } = useI18n();
   const isAdmin = user?.role === 'admin';
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab') as SettingsTab | null;
@@ -940,7 +942,7 @@ export default function Settings() {
                   </button>
                 </footer>
                 <p className="muted small">
-                  بدأ في {new Date(remote.running.started_at).toLocaleString('ar-LY')} — الوضع:{' '}
+                  بدأ في {new Date(remote.running.started_at).toLocaleString(uiLocale())} — الوضع:{' '}
                   {remote.running.mode === 'tailscale' ? 'Tailscale' : 'Cloudflare Tunnel'}.
                 </p>
               </div>
@@ -1025,7 +1027,7 @@ export default function Settings() {
                   <select value={inviteId} onChange={(e) => setInviteId(e.target.value)}>
                     <option value="">اختر…</option>
                     {inviteStaff.map((u) => (
-                      <option key={u.id} value={u.id}>
+                      <option data-no-translate key={u.id} value={u.id}>
                         {u.name} — {u.username}
                       </option>
                     ))}
@@ -1188,9 +1190,9 @@ export default function Settings() {
                     <td>
                       {licenseInfo?.licensed
                         ? licenseInfo.perpetual
-                          ? `مفعّل — ترخيص دائم (${licenseInfo.office || '—'})`
-                          : `مفعّل حتى ${licenseInfo.expires_at} — متبقٍ ${licenseInfo.days_left} يومًا`
-                        : licenseInfo?.message || 'غير مفعّل'}
+                                                    ? t('مفعّل — ترخيص دائم ({office})', { office: licenseInfo.office || '—' })
+                          : t('مفعّل حتى {date} — متبقٍ {days} يومًا', { date: licenseInfo.expires_at, days: licenseInfo.days_left })
+                        : licenseInfo?.message || t('غير مفعّل')}
                     </td>
                   </tr>
                   <tr>

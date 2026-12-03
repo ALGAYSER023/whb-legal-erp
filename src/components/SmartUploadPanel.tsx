@@ -223,7 +223,7 @@ export default function SmartUploadPanel({ onDone }: { onDone?: () => void }) {
               {rows.map((r, i) => (
                 <div className="smart-file" key={r.key}>
                   {r.preview ? (
-                    <img src={r.preview} alt={r.name} />
+                    <img src={r.preview} alt={r.name} data-no-translate />
                   ) : (
                     <span className="pill">PDF</span>
                   )}

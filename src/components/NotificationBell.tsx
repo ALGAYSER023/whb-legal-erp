@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../lib/api';
+import { api, uiLocale } from '../lib/api';
 
 /**
  * جرس الإشعارات في الشريط العلوي — يعرض آخر إشعارات المكتب وعدد غير المقروء.
@@ -119,7 +119,7 @@ export default function NotificationBell() {
                 <button type="button" className="notif-item" onClick={() => item.unread && markOne(item.id)}>
                   <span className="notif-text">{item.text}</span>
                   <span className="muted small">
-                    {item.kind} · {new Date(item.at).toLocaleString('ar-LY', { dateStyle: 'short', timeStyle: 'short' })}
+                    {item.kind} · {new Date(item.at).toLocaleString(uiLocale(), { dateStyle: 'short', timeStyle: 'short' })}
                   </span>
                 </button>
               </li>

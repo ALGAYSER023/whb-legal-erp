@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
 import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
@@ -162,6 +163,7 @@ type Tab = 'file' | 'sessions' | 'exhibits' | 'award' | 'post';
 
 export default function ArbitrationWorkspace() {
   const { perms, user } = useAuth();
+  const { t } = useI18n();
   const canEdit = perms?.canEdit !== false;
   const isAdmin = user?.role === 'admin';
 
@@ -257,10 +259,9 @@ export default function ArbitrationWorkspace() {
     <div className="stack arb-page">
       <section className="page-intro arb-intro">
         <div>
-          <h2>قضايا تحكيم</h2>
+          <h2>{t('قضايا تحكيم')}</h2>
           <p className="muted">
-            منظومة معزولة تمامًا عن قضايا المكتب العادية: اتفاق التحكيم، المحاضر الهجينة المقفلة، حوافظ الأطراف، محرك
-            صياغة الحكم، وسجل التسليم والإيداع — بترويسة المكتب الديناميكية.
+            {t('منظومة معزولة تمامًا عن قضايا المكتب العادية: اتفاق التحكيم، المحاضر الهجينة المقفلة، حوافظ الأطراف، محرك صياغة الحكم، وسجل التسليم والإيداع — بترويسة المكتب الديناميكية.')}
           </p>
         </div>
         <div className="row-actions">
@@ -1317,16 +1318,21 @@ function AwardTab({
               <span dir="ltr">{snapshot.case?.case_no}</span>
             </p>
             <p>
-              <b>الموضوع:</b> {snapshot.case?.subject} — <b>القانون:</b> {snapshot.case?.applicable_law}
+              <b>الموضوع:</b> <span data-no-translate>{snapshot.case?.subject}</span> — <b>القانون:</b>{' '}
+              <span data-no-translate>{snapshot.case?.applicable_law}</span>
             </p>
             <p>
               <b>الأطراف:</b>{' '}
-              {(snapshot.parties || []).map((p: AnyRow) => `${p.name} (${SIDE_LABEL[p.side] || p.side})`).join(' — ') || '—'}
+              <span data-no-translate>
+                {(snapshot.parties || []).map((p: AnyRow) => `${p.name} (${SIDE_LABEL[p.side] || p.side})`).join(' — ') || '—'}
+              </span>
             </p>
             <p>
               <b>الهيئة:</b>{' '}
-              {(snapshot.arbitrators || []).map((a: AnyRow) => `${a.name} (${a.role})`).join(' — ') || '—'} —{' '}
-              <b>أمين السر:</b> {snapshot.case?.secretary || '—'}
+              <span data-no-translate>
+                {(snapshot.arbitrators || []).map((a: AnyRow) => `${a.name} (${a.role})`).join(' — ') || '—'}
+              </span>{' '}—{' '}
+              <b>أمين السر:</b> <span data-no-translate>{snapshot.case?.secretary || '—'}</span>
             </p>
             <div>
               <b>السرد الزمني:</b>

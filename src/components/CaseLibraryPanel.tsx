@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { api, uiLocale } from '../lib/api';
 import { useAuth } from '../lib/auth';
 
 /**
@@ -173,7 +173,7 @@ export default function CaseLibraryPanel() {
                         {item.source.law ? ` · ${item.source.law}` : ''}
                       </td>
                       <td>{item.source.court || '—'}</td>
-                      <td className="muted small">{new Date(item.linked_at).toLocaleDateString('ar-LY')}</td>
+                      <td className="muted small">{new Date(item.linked_at).toLocaleDateString(uiLocale())}</td>
                       <td className="actions">
                         {(item.source.has_attachment || item.source.source_url) && (
                           <a

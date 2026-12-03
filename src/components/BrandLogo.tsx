@@ -10,6 +10,7 @@ export function BrandMark({ size = 44, className = '' }: { size?: number; classN
       height={size}
       viewBox="0 0 1024 1024"
       role="img"
+      data-no-translate
       aria-label={BRAND.full}
     >
       <defs>

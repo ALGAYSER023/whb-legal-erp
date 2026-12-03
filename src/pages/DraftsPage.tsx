@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import RichTextEditor, { type RichTextEditorHandle } from '../components/RichTextEditor';
 import { editorTemplates } from '../lib/draft-templates';
@@ -124,6 +125,9 @@ function templateFor(kind: string, c: any) {
 }
 
 export default function DraftsPage() {
+  const { language } = useI18n();
+  const documentCount = (n: number) =>
+    language === 'en' ? `${n} ${n === 1 ? 'document' : 'documents'}` : `${n} مستند`;
   const { user } = useAuth();
   const canApprove = user?.role === 'admin' || user?.role === 'lawyer';
   const [items, setItems] = useState<any[]>([]);
@@ -514,7 +518,7 @@ export default function DraftsPage() {
                 مستندات طلب محرِّروها اعتمادها، والمسندة إليك أو المفوَّضة إليك مؤقتًا.
               </p>
             </div>
-            <span className="pill">{inbox.count} مستند</span>
+            <span className="pill">{documentCount(inbox.count)}</span>
           </header>
 
           {user?.role === 'lawyer' && (
@@ -575,9 +579,9 @@ export default function DraftsPage() {
                 <tbody>
                   {inbox.items.map((row) => (
                     <tr key={row.id}>
-                      <td>{row.title}</td>
-                      <td>{row.case_number || row.client_name || '—'}</td>
-                      <td>{row.created_by_name || '—'}</td>
+                      <td data-no-translate>{row.title}</td>
+                      <td data-no-translate>{row.case_number || row.client_name || '—'}</td>
+                      <td data-no-translate>{row.created_by_name || '—'}</td>
                       <td className="muted small">{fmtDate(row.approval_requested_at)}</td>
                       <td className="row-actions">
                         <button className="btn ghost small" onClick={() => edit(row)}>
@@ -683,7 +687,7 @@ export default function DraftsPage() {
             >
               <option value="">— بلا قضية —</option>
               {cases.map((c) => (
-                <option key={c.id} value={c.id}>
+                <option data-no-translate key={c.id} value={c.id}>
                   {c.case_number} — {c.client_name || c.subject || 'قضية'}
                 </option>
               ))}
@@ -858,7 +862,7 @@ export default function DraftsPage() {
       <div className="card">
         <header className="module-head">
           <h3>المستندات المحرَّرة</h3>
-          <span className="muted small">{items.length} مستند</span>
+          <span className="muted small">{documentCount(items.length)}</span>
         </header>
         {items.length === 0 ? (
           <p className="muted">لا توجد عرائض أو مذكرات بعد. اكتب أول مستند أعلاه.</p>
@@ -879,9 +883,9 @@ export default function DraftsPage() {
               <tbody>
                 {items.map((row) => (
                   <tr key={row.id}>
-                    <td>{row.title}</td>
-                    <td>{row.kind}</td>
-                    <td>{row.case_number || row.client_name || '—'}</td>
+                    <td data-no-translate>{row.title}</td>
+                    <td data-no-translate>{row.kind}</td>
+                    <td data-no-translate>{row.case_number || row.client_name || '—'}</td>
                     <td className="muted small">v{row.version || 1}</td>
                     <td>
                       <span className={`pill${row.locked ? ' ok' : ''}`}>

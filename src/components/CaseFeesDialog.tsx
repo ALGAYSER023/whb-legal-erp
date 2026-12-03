@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, printUrl } from '../lib/api';
+import { api, printUrl, uiLocale } from '../lib/api';
 
 /**
  * لوحة الأتعاب المتشعبة لقضية قائمة:
@@ -9,7 +9,7 @@ import { api, printUrl } from '../lib/api';
 
 type Props = { caseRow: any; onClose: () => void; onChanged?: () => void };
 
-const fmt = (n: any) => new Intl.NumberFormat('ar-LY', { maximumFractionDigits: 2 }).format(Number(n) || 0);
+const fmt = (n: any) => new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(Number(n) || 0);
 
 export default function CaseFeesDialog({ caseRow, onClose, onChanged }: Props) {
   const [data, setData] = useState<any>(null);

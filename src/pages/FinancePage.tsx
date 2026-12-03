@@ -3,10 +3,12 @@ import ModulePanel from '../components/ModulePanel';
 import { api, fmtMoney } from '../lib/api';
 import { CURRENCIES } from '../../shared/modules.js';
 import { AgreementsPanel, VouchersPanel } from '../components/FinanceExtras';
+import { useI18n } from '../lib/i18n';
 
 type Rate = { code: string; name: string; rate: number; updated_at?: string | null };
 
 export default function FinancePage() {
+  const { t } = useI18n();
   const [summary, setSummary] = useState<any>(null);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
@@ -50,9 +52,9 @@ export default function FinancePage() {
   return (
     <div className="stack">
       <section className="page-intro">
-        <h2>المحاسب</h2>
+        <h2>{t('المحاسب')}</h2>
         <p className="muted">
-          حركات متعددة العملات مع أسعار الصرف، وأتعاب المكتب منفصلة تمامًا عن أمانات الموكلين.
+          {t('حركات متعددة العملات مع أسعار الصرف، وأتعاب المكتب منفصلة تمامًا عن أمانات الموكلين.')}
         </p>
       </section>
 
@@ -178,7 +180,7 @@ export default function FinancePage() {
               )}
               {(summary?.trust?.clients || []).map((c: any) => (
                 <tr key={`${c.client_id}-${c.currency}`}>
-                  <td>{c.client_name}</td>
+                  <td data-no-translate>{c.client_name}</td>
                   <td>{CURRENCIES.find((x) => x[0] === c.currency)?.[1] || c.currency}</td>
                   <td>{fmtMoney(c.balance)}</td>
                   <td className="muted">{c.balance_yer == null ? '— بلا سعر صرف' : fmtMoney(c.balance_yer)}</td>

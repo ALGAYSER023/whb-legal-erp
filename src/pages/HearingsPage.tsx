@@ -3,16 +3,18 @@ import ModulePanel from '../components/ModulePanel';
 import DeadlinePanel from '../components/DeadlinePanel';
 import SyncImportCard from '../components/SyncImportCard';
 import HearingBagPanel from '../components/HearingBagPanel';
+import { useI18n } from '../lib/i18n';
 
 export default function HearingsPage() {
   const [refreshKey, setRefreshKey] = useState(0);
+  const { t } = useI18n();
 
   return (
     <div className="stack">
       <section className="page-intro">
-        <h2>الجلسات</h2>
+        <h2>{t('الجلسات')}</h2>
         <p className="muted">
-          جدولة الجلسات مع منع تعارض المواعيد لنفس المحامي، ومتابعة المهل ومواعيد الطعون قبل انتهائها.
+          {t('جدولة الجلسات مع منع تعارض المواعيد لنفس المحامي، ومتابعة المهل ومواعيد الطعون قبل انتهائها.')}
         </p>
       </section>
       <DeadlinePanel compact title="تنبيهات قريبة: مهل الطعون والاستئناف" />

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fileUrl, fmtDate, fmtMoney, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
 import { Field } from '../components/FormField';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
@@ -200,6 +201,7 @@ function Countdown({ due, label }: { due?: string | null; label: string }) {
 /* ==================================================================== */
 export default function EstatesWorkspace() {
   const { perms } = useAuth();
+  const { t } = useI18n();
   const canEdit = perms?.canEdit !== false;
 
   const [cases, setCases] = useState<AnyRow[]>([]);
@@ -306,10 +308,9 @@ export default function EstatesWorkspace() {
     <div className="stack">
       <section className="page-intro est-intro">
         <div>
-          <h2>قضايا تركات</h2>
+          <h2>{t('قضايا تركات')}</h2>
           <p className="muted">
-            ملف تركة مستقل تمامًا: حصر الورثة، محرك الفروض، المسح الميداني بوحدات القسمة اليمنية، الجلسات المحمية بالقفل
-            التسلسلي، تراكيز وفروز القسمة، وسجل التسليم — بترويسة المكتب الديناميكية.
+            {t('ملف تركة مستقل تمامًا: حصر الورثة، محرك الفروض، المسح الميداني بوحدات القسمة اليمنية، الجلسات المحمية بالقفل التسلسلي، تراكيز وفروز القسمة، وسجل التسليم — بترويسة المكتب الديناميكية.')}
           </p>
         </div>
         <div className="module-tools">
@@ -365,8 +366,8 @@ export default function EstatesWorkspace() {
                     </button>
                     <div className="est-tree-group">📁 حوافظ مستندات الورثة</div>
                     {heirs.map((h) => (
-                      <button key={h.id} className={`est-tree-folder sub${focusHeir === h.id && tab === 'exhibits' ? ' active' : ''}`} onClick={() => openHeir(h.id)} title={`حوافظة ${h.name}`}>
-                        <span>
+                      <button key={h.id} className={`est-tree-folder sub${focusHeir === h.id && tab === 'exhibits' ? ' active' : ''}`} onClick={() => openHeir(h.id)} title={`حوافظة ${h.name}`} data-no-translate>
+                        <span data-no-translate>
                           H{h.heir_seq} — {h.name}
                         </span>
                         <span>{heirExhibits(h.id).length}</span>
@@ -1165,9 +1166,9 @@ function KrookiPreview({ fileKey, name }: { fileKey: string; name?: string }) {
       </div>
       <div className="est-map-canvas">
         {isImage ? (
-          <img src={fileUrl(fileKey)} alt={name || 'الكروكي الهندسي'} style={{ transform: `scale(${zoom})` }} />
+          <img src={fileUrl(fileKey)} alt={name || 'الكروكي الهندسي'} style={{ transform: `scale(${zoom})` }} data-no-translate />
         ) : (
-          <iframe title={name || 'الكروكي الهندسي'} src={fileUrl(fileKey)} style={{ width: `${100 * zoom}%`, height: 420 }} />
+          <iframe title={name || 'الكروكي الهندسي'} src={fileUrl(fileKey)} style={{ width: `${100 * zoom}%`, height: 420 }} data-no-translate />
         )}
       </div>
     </div>
@@ -1391,7 +1392,7 @@ function ExhibitsTab({
               <select value={form.heir_id} onChange={(e) => setForm({ ...form, heir_id: e.target.value })}>
                 <option value="">— بدون وارث —</option>
                 {(data.heirs || []).map((h: AnyRow) => (
-                  <option key={h.id} value={h.id}>
+                  <option data-no-translate key={h.id} value={h.id}>
                     H{h.heir_seq} — {h.name}
                   </option>
                 ))}
@@ -1465,7 +1466,7 @@ function ExhibitsTab({
           <div key={h.id} id={`est-heir-folder-${h.id}`} className={`card arb-card est-heir-folder${focusHeir === h.id ? ' focus' : ''}`}>
             <div className="module-head">
               <h3>
-                📁 H{h.heir_seq} — {h.name}
+                📁 <span data-no-translate>H{h.heir_seq} — {h.name}</span>
               </h3>
               <span className="pill">{docs.length} مستندًا</span>
             </div>
@@ -2328,7 +2329,7 @@ function NewEstateWizard({ onClose, onCreated }: { onClose: () => void; onCreate
                       <tbody>
                         {preview.rows.map((r: AnyRow, i: number) => (
                           <tr key={i}>
-                            <td>{r.name}</td>
+                            <td data-no-translate>{r.name}</td>
                             <td dir="ltr">{r.fraction}</td>
                             <td>{r.percent}%</td>
                             <td>{fmtMoney(r.amount)}</td>

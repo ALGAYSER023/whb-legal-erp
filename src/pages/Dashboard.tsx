@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fmtDate, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
 import { BarChart, CHART_COLORS, DonutChart } from '../components/Charts';
 
 export default function Dashboard() {
   const { user } = useAuth();
+  const { t } = useI18n();
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
   const [arbAlerts, setArbAlerts] = useState<any[]>([]);
@@ -32,7 +34,7 @@ export default function Dashboard() {
   return (
     <div className="stack">
       <section className="hello">
-        <h2>مرحبًا، {user?.full_name}</h2>
+        <h2>مرحبًا، <span data-no-translate>{user?.full_name}</span></h2>
         <p className="muted">ملخّص سريع لأعمال المكتب اليوم.</p>
       </section>
 
@@ -57,7 +59,10 @@ export default function Dashboard() {
             <span>صافي الشهر (موحّد بالريال اليمني)</span>
             <strong>{fmtMoney(net)}</strong>
             <small>
-              قبض {fmtMoney(finance.income)} · صرف {fmtMoney(finance.expense)}
+              {t('قبض {income} · صرف {expense}', {
+                income: fmtMoney(finance.income),
+                expense: fmtMoney(finance.expense),
+              })}
             </small>
           </div>
         )}

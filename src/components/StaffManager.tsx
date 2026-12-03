@@ -222,7 +222,7 @@ export default function StaffManager() {
       {credentials && (
         <div className="credential-card">
           <div>
-            <strong>بيانات دخول {credentials.name}</strong>
+            <strong>بيانات دخول <span data-no-translate>{credentials.name}</span></strong>
             <p className="muted small">تُعرض مرة واحدة. أرسلها للعضو ثم لن تُعرض كلمة المرور مرة أخرى.</p>
             <div className="credential-lines" dir="ltr">
               <span>{credentials.username}</span>
@@ -389,7 +389,7 @@ export default function StaffManager() {
             <div className="staff-card-main">
               <span className="staff-avatar">{ROLE_ICONS[row.role] || 'م'}</span>
               <div>
-                <strong>{row.name}</strong>
+                <strong data-no-translate>{row.name}</strong>
                 <span className="muted small" dir="ltr">
                   @{row.username}
                 </span>

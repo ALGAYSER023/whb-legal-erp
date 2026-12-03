@@ -205,7 +205,7 @@ export default function MobileSmartUpload({
             <div className="smart-file-list">
               {rows.map((r, i) => (
                 <div className="smart-file" key={r.key}>
-                  {r.preview ? <img src={r.preview} alt={r.name} /> : <span className="pill">PDF</span>}
+                  {r.preview ? <img src={r.preview} alt={r.name} data-no-translate /> : <span className="pill">PDF</span>}
                   <div className="smart-file-meta">
                     <span className="attach-name">{r.name}</span>
                     <input

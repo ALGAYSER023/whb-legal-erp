@@ -1,4 +1,5 @@
 import { getDeviceToken, getServerUrl } from './connection';
+import { getLanguage } from './language';
 
 export type Json = Record<string, any>;
 
@@ -126,8 +127,10 @@ export const printUrl = (path: string) => {
 export const fileUrl = (key: string) =>
   `${apiBase()}/files/${key.split('/').map(encodeURIComponent).join('/')}${getDeviceToken() ? `?access_token=${encodeURIComponent(getDeviceToken())}` : ''}`;
 
+export const uiLocale = () => (getLanguage() === 'en' ? 'en-GB' : 'ar-LY');
+
 export const fmtMoney = (n: number | string | null | undefined) =>
-  new Intl.NumberFormat('ar-LY', { maximumFractionDigits: 2 }).format(Number(n || 0));
+  new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(Number(n || 0));
 
 export const fmtDate = (v: string | null | undefined) => {
   if (!v) return '—';
@@ -136,5 +139,5 @@ export const fmtDate = (v: string | null | undefined) => {
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v).slice(0, 10));
   const d = iso ? new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])) : new Date(v);
   if (Number.isNaN(d.getTime())) return v;
-  return new Intl.DateTimeFormat('ar-LY', { dateStyle: 'medium' }).format(d);
+  return new Intl.DateTimeFormat(uiLocale(), { dateStyle: 'medium' }).format(d);
 };
