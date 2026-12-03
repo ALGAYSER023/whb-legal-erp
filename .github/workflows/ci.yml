@@ -50,11 +50,32 @@ jobs:
       - name: البناء (TypeScript + Vite)
         run: npm run build
 
-      # يشغّل كل ملفات الاختبار في مجلد tests (farz/arb/est/arc/الترخيص/الأمان/النسخ الاحتياطي/...)
+      # اختبار تبديل اللغة يفتح الواجهة فعليًا في Chromium؛ ثبّت المتصفح وتبعياته
+      # (على Windows لا يوجد apt، وChromium يُثبَّت بلا تبعيات نظام).
+      - name: تثبيت متصفح اختبار الواجهة (Linux)
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+
+      - name: تثبيت متصفح اختبار الواجهة (Windows)
+        if: runner.os == 'Windows'
+        run: npx playwright install chromium
+
+      # خطوة صريحة: لا تعتمد على glob العام وحده لإثبات تنفيذ فحص الترجمة.
+      # الاختبار يفشل الآن عند غياب Chromium بدل تخطيه.
+      - name: اختبار أمان الترجمة (Chromium فعلي)
+        run: npm run test:i18n
+
+      # بقية ملفات الاختبار (farz/arb/est/arc/الترخيص/الأمان/النسخ الاحتياطي/...)
       # shell: bash لضمان توسيع الأنماط (glob) كما في Linux — pwsh على ويندوز لا يوسّعها
-      - name: كل الاختبارات
+      # نبني القائمة صراحة ونستبعد اختبار الترجمة لأنه نُفّذ في الخطوة السابقة.
+      - name: بقية الاختبارات
         shell: bash
-        run: node --test tests/*.test.mjs tests/*.test.js
+        run: |
+          files=()
+          for file in tests/*.test.mjs tests/*.test.js; do
+            [[ "$file" == "tests/i18n-data-safety.test.mjs" ]] || files+=("$file")
+          done
+          node --test "${files[@]}"
 
       # يمنع عودة معلومات متقادمة إلى التوثيق: رقم وحدات قديم، معرّف CVE غير موجود،
       # أمر install.js يدوي، إصدارات Vite/react-router لا تطابق المثبّت، أو اسم قاعدة بيانات خاطئ.
