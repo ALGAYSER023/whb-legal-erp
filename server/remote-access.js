@@ -406,3 +406,14 @@ export function registerRemoteAccessRoutes(app, { db, env, port, serverInfo = nu
 export function stopRemoteAccess() {
   stopChild();
 }
+
+/** عنوان النفق النشط — يستخدمه تطبيق الجوال للربط الصامت من خارج الشبكة. */
+export function getRemoteAccessEndpoint() {
+  if (!active?.url) return null;
+  return {
+    mode: active.mode,
+    url: active.url,
+    mobile_url: `${active.url}/mobile`,
+    expires_at: active.expiresAt || null,
+  };
+}

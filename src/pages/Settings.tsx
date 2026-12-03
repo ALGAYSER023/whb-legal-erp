@@ -1,18 +1,24 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api, apiCredentials, apiUrl, authHeaders, fileUrl } from '../lib/api';
 import { LETTERHEAD_TEMPLATES, LETTERHEAD_FONTS, letterheadDocumentHtml } from '../../shared/letterhead-theme.js';
 import { useAuth } from '../lib/auth';
-import ModulePanel from '../components/ModulePanel';
+import StaffManager from '../components/StaffManager';
 import CloudBackups from '../components/CloudBackups';
 import { ROLE_LABELS } from '../../shared/modules.js';
 import BrandLogo, { SupportContact } from '../components/BrandLogo';
 import OfficeLinks from '../components/OfficeLinks';
 import { BRAND } from '../../shared/brand.js';
 
+const SETTINGS_TABS = ['office', 'staff', 'security', 'reminders', 'remote', 'db', 'about'] as const;
+type SettingsTab = (typeof SETTINGS_TABS)[number];
+
 export default function Settings() {
   const { user, refresh } = useAuth();
   const isAdmin = user?.role === 'admin';
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab') as SettingsTab | null;
   const [settings, setSettings] = useState<any>({});
   const [saved, setSaved] = useState('');
   const [error, setError] = useState('');
@@ -20,7 +26,13 @@ export default function Settings() {
   const [password, setPassword] = useState('');
   const [pwMsg, setPwMsg] = useState('');
   const [schema, setSchema] = useState<any>(null);
-  const [tab, setTab] = useState<'office' | 'staff' | 'security' | 'reminders' | 'remote' | 'db' | 'about'>('office');
+  const [tab, setTab] = useState<SettingsTab>(
+    requestedTab && SETTINGS_TABS.includes(requestedTab) ? requestedTab : 'office'
+  );
+
+  useEffect(() => {
+    if (requestedTab && SETTINGS_TABS.includes(requestedTab)) setTab(requestedTab);
+  }, [requestedTab]);
   const [smsToken, setSmsToken] = useState('');
   const [remote, setRemote] = useState<any>(null);
   const [remoteMode, setRemoteMode] = useState<'cloudflared' | 'tailscale'>('cloudflared');
@@ -667,7 +679,7 @@ export default function Settings() {
       {tab === 'staff' && (
         <div className="stack">
           {isAdmin ? (
-            <ModulePanel moduleKey="staff" title="المحامون والفريق" />
+            <StaffManager />
           ) : (
             <div className="card">
               <p className="muted">إدارة الفريق متاحة لمدير المكتب فقط.</p>

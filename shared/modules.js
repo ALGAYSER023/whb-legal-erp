@@ -539,7 +539,7 @@ export const MODULES = {
     fields: {
       name: ['text', 'الاسم الكامل'],
       username: ['text', 'اسم الدخول'],
-      role: ['select', 'الدور', [['admin', 'مدير المكتب'], ['lawyer', 'محامي'], ['trainee', 'متدرب'], ['accountant', 'محاسب'], ['clerk', 'موظف']]],
+      role: ['select', 'الصفة', [['admin', 'مدير المكتب'], ['lawyer', 'محامي'], ['trainee', 'متدرب'], ['clerk', 'أمين سر'], ['accountant', 'محاسب'], ['adel', 'عدل قسمة'], ['surveyor', 'مهندس مساح']]],
       email: ['text', 'البريد'],
       password: ['password', 'كلمة المرور'],
       active: ['select', 'الحساب', [['1', 'نشط'], ['0', 'موقوف']]],
@@ -571,8 +571,10 @@ export const ROLE_LABELS = {
   admin: 'مدير المكتب',
   lawyer: 'محامي',
   trainee: 'متدرب',
+  clerk: 'أمين سر',
   accountant: 'محاسب',
-  clerk: 'موظف',
+  adel: 'عدل قسمة',
+  surveyor: 'مهندس مساح',
 };
 
 export const ROLE_PERMS = {
@@ -582,6 +584,9 @@ export const ROLE_PERMS = {
   trainee: ['clients', 'cases', 'hearings', 'documents', 'library', 'tasks'],
   accountant: ['clients', 'finance'],
   clerk: ['clients', 'documents', 'archive', 'tasks', 'hearings'],
+  // الميدان: يرى ملف التركة المكلّف به فقط (يُحدَّد بمطابقة اسم الدخول في فريق الملف)
+  adel: ['estates', 'tasks'],
+  surveyor: ['estates', 'tasks'],
 };
 
 /** الصفحات العشر الأساسية + الإعدادات */

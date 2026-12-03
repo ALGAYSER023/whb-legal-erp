@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, isNetworkError } from './api';
-import { clearDeviceToken, getServerUrl, isNativeApp } from './connection';
+import { clearDeviceToken, getServerUrl, isNativeApp, isRememberLogin } from './connection';
+import { clearOfflineCredential, verifyOfflineCredential } from './offline-auth';
 
 export type Staff = {
   id: string;
@@ -44,6 +45,8 @@ type Ctx = {
   loading: boolean;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
+  /** دخول محلي بكلمة المرور نفسها عند انقطاع الاتصال بخادم المكتب. */
+  offlineLogin: (username: string, password: string) => Promise<void>;
 };
 
 /**
@@ -93,6 +96,9 @@ const AuthContext = createContext<Ctx>({
   loading: true,
   logout: async () => {},
   refresh: async () => {},
+  offlineLogin: async () => {
+    throw new Error('الدخول دون إنترنت غير متاح');
+  },
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -106,9 +112,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // داخل التطبيق وقبل ربط الخادم لا يوجد أصل خادم أصلًا: لا نُطلق طلبات إلى
     // https://localhost/api ونترك شاشة الربط تُعرض فورًا بدل تعليق شاشة التحميل.
     if (isNativeApp() && !getServerUrl()) {
-      setUser(null);
-      setPerms(null);
-      setLicense(null);
+      // لا نطلب من المستخدم عنوان خادم. إن سبق أن اختار «تذكرني» نفتح آخر جلسة
+      // محفوظة، وإلا تظهر شاشة الدخول مباشرة ويبدأ الاكتشاف التلقائي منها.
+      const cached = (await isRememberLogin()) ? readAuthCache() : null;
+      setUser(cached?.user || null);
+      setPerms(cached?.perms || null);
+      setLicense(cached?.license || null);
       setNeedsSetup(false);
       setLoading(false);
       return;
@@ -145,7 +154,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (e) {
       // دون اتصال: يُعرض آخر مستخدم/صلاحيات محفوظة محليًا (قراءة فقط فعليًا)
-      const cached = isNetworkError(e) ? readAuthCache() : null;
+      const remembered = !isNativeApp() || (await isRememberLogin());
+      const cached = isNetworkError(e) && remembered ? readAuthCache() : null;
       if (cached) {
         setUser(cached.user);
         setPerms(cached.perms);
@@ -168,13 +178,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     await api.post('/auth/logout').catch(() => undefined);
     await clearDeviceToken();
+    await clearOfflineCredential();
     clearAuthCache();
     setUser(null);
     setPerms(null);
   }, []);
 
+  /**
+   * دخول ميداني دون إنترنت: يتحقق من مشتقة كلمة المرور المحفوظة من آخر
+   * دخول ناجح، ثم يفتح آخر صلاحيات/بيانات مخزّنة. لا يمنح أي صلاحية جديدة.
+   */
+  const offlineLogin = useCallback(async (username: string, password: string) => {
+    const ok = await verifyOfflineCredential(username, password);
+    if (!ok) throw new Error('بيانات الدخول المحفوظة غير مطابقة — يلزم اتصال بالخادم أول مرة');
+    const cached = readAuthCache();
+    if (!cached) throw new Error('لا توجد جلسة محفوظة على هذا الجهاز — سجّل الدخول مرة واحدة مع اتصال');
+    setUser(cached.user);
+    setPerms(cached.perms);
+    setLicense(cached.license);
+    setNeedsSetup(false);
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ user, perms, needsSetup, license, loading, logout, refresh }}>
+    <AuthContext.Provider value={{ user, perms, needsSetup, license, loading, logout, refresh, offlineLogin }}>
       {children}
     </AuthContext.Provider>
   );

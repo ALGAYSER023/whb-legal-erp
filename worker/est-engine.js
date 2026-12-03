@@ -654,6 +654,23 @@ async function fileStoredProblem(env, key, required = true) {
 }
 
 const canEditEst = (perms) => Boolean(perms?.canEdit);
+/** عدل القسمة والمهندس المساح يرون فقط ملفات التركات المكلّفين بها. */
+const isEstateFieldUser = (user) => ['adel', 'surveyor'].includes(String(user?.role || ''));
+const estateFieldScope = `EXISTS (
+  SELECT 1 FROM est_experts e
+   WHERE e.case_id = c.id
+     AND (lower(COALESCE(e.username, '')) = lower(?) OR e.name = ?)
+)`;
+
+async function canOpenEstCase(env, user, caseId) {
+  if (!isEstateFieldUser(user)) return true;
+  const row = await env.DB.prepare(
+    'SELECT 1 AS ok FROM est_experts WHERE case_id = ? AND (lower(COALESCE(username, \'\')) = lower(?) OR name = ?) LIMIT 1'
+  )
+    .bind(caseId, user.username, user.name)
+    .first();
+  return Boolean(row?.ok);
+}
 
 /* ------------------------------------------------------------------ */
 /* قراءة المكتب — ترويسة ديناميكية                                      */
@@ -1788,7 +1805,10 @@ export async function handleEstRoutes(ctx) {
   if (!perms?.modules?.includes('estates')) return fail('لا تملك صلاحية الوصول إلى وحدة المواريث', 403);
   if (method !== 'GET' && !sameOrigin(request)) return fail('طلب غير مسموح', 403);
 
-  if (seg[2] === 'deadlines' && !seg[3] && method === 'GET') return ok(await estDeadlineAlerts(env));
+  if (seg[2] === 'deadlines' && !seg[3] && method === 'GET') {
+    if (isEstateFieldUser(user)) return ok({ alerts: [] });
+    return ok(await estDeadlineAlerts(env));
+  }
 
   /* معاينة فورية لحاسبة المواريث داخل شاشة الفتح (محاكي القسمة) */
   if (seg[2] === 'preview' && method === 'POST') {
@@ -1818,7 +1838,10 @@ export async function handleEstRoutes(ctx) {
               (SELECT COUNT(*) FROM est_assets a WHERE a.case_id = c.id) AS assets_count,
               (SELECT COUNT(*) FROM est_sessions s WHERE s.case_id = c.id) AS sessions_count,
               (SELECT COUNT(*) FROM est_exhibits x WHERE x.case_id = c.id) AS exhibits_count
-         FROM est_cases c ORDER BY c.created_at DESC`
+         FROM est_cases c
+         ${isEstateFieldUser(user) ? `WHERE ${estateFieldScope}` : ''}
+         ORDER BY c.created_at DESC`,
+      ...(isEstateFieldUser(user) ? [user.username, user.name] : [])
     );
     return ok({ cases: rows, total: rows.length, today: today() });
   }
@@ -1939,6 +1962,9 @@ export async function handleEstRoutes(ctx) {
   const caseId = seg[3];
   const row = await env.DB.prepare('SELECT * FROM est_cases WHERE id = ?').bind(caseId).first();
   if (!row) return fail('ملف التركة غير موجود', 404);
+  if (!(await canOpenEstCase(env, user, caseId))) {
+    return fail('هذا الملف غير مكلّف به لحسابك', 403);
+  }
   const resource = seg[4] || '';
   const lockedFor = (u) => Boolean(row.final_locked) && !isAdmin(u);
 

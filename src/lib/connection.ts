@@ -12,8 +12,20 @@ import { Preferences } from '@capacitor/preferences';
 
 const SERVER_KEY = 'whb.server.url';
 const TOKEN_KEY = 'whb.device.token';
+const TUNNEL_KEY = 'whb.office.tunnel.url';
+const REMEMBER_KEY = 'whb.login.remember';
+
+/** عنوان ثابت يُضمَّن وقت بناء APK — يكفي ليعمل التطبيق بلا أي إعداد من المستخدم. */
+export const BUILD_SERVER_URL = normalizeServer(
+  String((import.meta as any).env?.VITE_API_BASE_URL || '')
+);
+/** رابط نفق المكتب الثابت (اختياري) — يُستخدم عند العمل خارج شبكة المكتب. */
+export const BUILD_TUNNEL_URL = normalizeServer(
+  String((import.meta as any).env?.VITE_OFFICE_TUNNEL_URL || '')
+);
 
 let serverUrl = '';
+let officeTunnelUrl = '';
 let deviceToken = '';
 let initialized = false;
 
@@ -55,18 +67,23 @@ export async function initConnection(): Promise<void> {
   if (initialized) return;
   initialized = true;
   try {
-    const [savedServer, savedToken] = await Promise.all([
-      Preferences.get({ key: SERVER_KEY }),
-      Preferences.get({ key: TOKEN_KEY }),
+    const [savedServer, savedToken, savedTunnel] = await Promise.all([
+      withTimeout(Preferences.get({ key: SERVER_KEY })),
+      withTimeout(Preferences.get({ key: TOKEN_KEY })),
+      withTimeout(Preferences.get({ key: TUNNEL_KEY })),
     ]);
-    serverUrl = normalizeServer(savedServer.value || '');
+    serverUrl = normalizeServer(savedServer.value || '') || (isNativeApp() ? BUILD_SERVER_URL : '');
     deviceToken = savedToken.value || '';
+    officeTunnelUrl = normalizeServer(savedTunnel.value || '') || BUILD_TUNNEL_URL;
   } catch {
     try {
-      serverUrl = normalizeServer(localStorage.getItem(SERVER_KEY) || '');
+      serverUrl =
+        normalizeServer(localStorage.getItem(SERVER_KEY) || '') || (isNativeApp() ? BUILD_SERVER_URL : '');
       deviceToken = localStorage.getItem(TOKEN_KEY) || '';
+      officeTunnelUrl = normalizeServer(localStorage.getItem(TUNNEL_KEY) || '') || BUILD_TUNNEL_URL;
     } catch {
-      serverUrl = '';
+      serverUrl = isNativeApp() ? BUILD_SERVER_URL : '';
+      officeTunnelUrl = BUILD_TUNNEL_URL;
       deviceToken = '';
     }
   }
@@ -74,11 +91,19 @@ export async function initConnection(): Promise<void> {
 
 export const getServerUrl = () => serverUrl;
 export const getDeviceToken = () => deviceToken;
+export const getOfficeTunnelUrl = () => officeTunnelUrl;
+
+function withTimeout<T>(promise: Promise<T>, ms = 1500): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error('storage-timeout')), ms)),
+  ]);
+}
 
 async function persist(key: string, value: string) {
   try {
-    if (value) await Preferences.set({ key, value });
-    else await Preferences.remove({ key });
+    if (value) await withTimeout(Preferences.set({ key, value }));
+    else await withTimeout(Preferences.remove({ key }));
   } catch {
     try {
       if (value) localStorage.setItem(key, value);
@@ -95,9 +120,19 @@ export async function saveServerUrl(value: string): Promise<string> {
   return serverUrl;
 }
 
-export async function saveDeviceToken(token: string): Promise<void> {
+export async function saveOfficeTunnelUrl(value: string): Promise<string> {
+  officeTunnelUrl = normalizeServer(value);
+  await persist(TUNNEL_KEY, officeTunnelUrl);
+  return officeTunnelUrl;
+}
+
+/**
+ * يحفظ رمز جلسة الجهاز. عند إلغاء «تذكرني» يبقى الرمز لهذه الجلسة فقط
+ * ولا يُكتب في تخزين الجهاز، فلا تُستعاد الجلسة عند إعادة فتح التطبيق.
+ */
+export async function saveDeviceToken(token: string, remember = true): Promise<void> {
   deviceToken = String(token || '');
-  await persist(TOKEN_KEY, deviceToken);
+  await persist(TOKEN_KEY, remember ? deviceToken : '');
 }
 
 export async function clearDeviceToken(): Promise<void> {
@@ -105,7 +140,25 @@ export async function clearDeviceToken(): Promise<void> {
   await persist(TOKEN_KEY, '');
 }
 
+export async function setRememberLogin(remember: boolean): Promise<void> {
+  await persist(REMEMBER_KEY, remember ? '1' : '0');
+}
+
+export async function isRememberLogin(): Promise<boolean> {
+  try {
+    const stored = await withTimeout(Preferences.get({ key: REMEMBER_KEY }));
+    return stored.value !== '0';
+  } catch {
+    try {
+      return localStorage.getItem(REMEMBER_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  }
+}
+
 export async function disconnectServer(): Promise<void> {
   await saveServerUrl('');
+  await saveOfficeTunnelUrl('');
   await clearDeviceToken();
 }

@@ -195,7 +195,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 
 /** غلاف تطبيق أندرويد — رأس خفيف بدل الشريط الجانبي، ومسار الجوال فقط */
 function NativeShell({ children }: { children: React.ReactNode }) {
-  const { user, logout } = useAuth();
+  const { user, logout, license } = useAuth();
   const navigate = useNavigate();
   return (
     <div className="native-shell">
@@ -206,8 +206,8 @@ function NativeShell({ children }: { children: React.ReactNode }) {
             <strong>
               {BRAND.nameAr} <span className="native-brand-en">| {BRAND.nameEn}</span>
             </strong>
-            <span className="muted small" dir="ltr">
-              {getServerUrl().replace(/^https?:\/\//, '')}
+            <span className="muted small">
+              {license?.office || (getServerUrl() ? 'متصل بخادم المكتب' : 'اتصال تلقائي بخادم المكتب')}
             </span>
           </div>
         </div>
@@ -238,7 +238,7 @@ export default function App() {
 
   /* تطبيق أندرويد المستقل: يبدأ من /mobile، ويطلب ربط الخادم قبل أي شيء */
   if (isNativeApp()) {
-    if (!getServerUrl()) return <Connect />;
+    /* تطبيق الجوال يفتح دائمًا على شاشة الدخول؛ الاكتشاف يتم في الخلفية بلا QR. */
     if (license && !license.licensed && !license.read_only) return <Activate status={license} />;
     if (needsSetup) return <Setup />;
     if (!user) {
@@ -258,6 +258,7 @@ export default function App() {
         <Route path="/mobile" element={<NativeShell><MobileApp /></NativeShell>} />
         <Route path="/mobile/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
         <Route path="/mobile/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
+        <Route path="/settings" element={<NativeShell><Settings /></NativeShell>} />
         <Route path="*" element={<Navigate to="/mobile" replace />} />
       </Routes>
     );

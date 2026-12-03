@@ -10,11 +10,11 @@ import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import worker, { APP_ORIGINS, currentUser, ensureSchema, runHearingReminders } from '../worker/index.js';
+import worker, { APP_ORIGINS, EXTRA_ORIGINS, currentUser, ensureSchema, runHearingReminders } from '../worker/index.js';
 import { LocalD1 } from './d1.js';
 import { LocalBucket } from './files.js';
 import { registerLocalBackupRoutes, isRestoring } from './backup.js';
-import { registerRemoteAccessRoutes, stopRemoteAccess } from './remote-access.js';
+import { registerRemoteAccessRoutes, stopRemoteAccess, getRemoteAccessEndpoint } from './remote-access.js';
 import { CryptoBox } from './crypto.js';
 import { LicenseManager, readOnlyAllows } from './license.js';
 import { BRAND } from '../shared/brand.js';
@@ -103,7 +103,7 @@ const app = new Hono();
 app.use('/api/*', async (c, next) => {
   await next();
   const origin = c.req.header('Origin') || '';
-  if (APP_ORIGINS.has(origin)) {
+  if (APP_ORIGINS.has(origin) || EXTRA_ORIGINS.has(origin)) {
     c.header('Access-Control-Allow-Origin', origin);
     c.header(
       'Access-Control-Allow-Headers',
@@ -142,6 +142,32 @@ app.get('/api/server/info', async (c) => {
     mobile_urls: addresses.map((a) => `${a.url}/mobile`),
     data_dir: DATA,
     offline: true,
+    time: new Date().toISOString(),
+  });
+});
+
+/*
+ * إعداد تطبيق الجوال: بلا حساب ولا رمز QR. يعيد اسم المكتب وعناوين
+ * الشبكة المحلية ورابط النفق النشط (إن وُجد) ليكتشف التطبيق خادمه ويحفظه.
+ * لا يحتوي أي سر أو بيانات مستخدمين.
+ */
+app.get('/api/mobile/config', async (c) => {
+  const addresses = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const info of list || []) {
+      if (info.family === 'IPv4' && !info.internal) {
+        addresses.push({ interface: name, url: `http://${info.address}:${PORT}` });
+      }
+    }
+  }
+  const tunnel = getRemoteAccessEndpoint();
+  return c.json({
+    ok: true,
+    service: 'whb-lex',
+    version: 1,
+    office: licenseOfficeName || licenseStatus?.office || '',
+    local_urls: addresses.map((a) => a.url),
+    tunnel_url: tunnel?.url || null,
     time: new Date().toISOString(),
   });
 });

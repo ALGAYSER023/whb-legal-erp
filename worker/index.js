@@ -375,7 +375,7 @@ export const APP_ORIGINS = new Set([
 
 function appOrigin(request) {
   const origin = request.headers.get('Origin') || '';
-  return APP_ORIGINS.has(origin) ? origin : '';
+  return APP_ORIGINS.has(origin) || EXTRA_ORIGINS.has(origin) ? origin : '';
 }
 
 /** رؤوس CORS لتطبيق الجوال فقط — لا تُفتح للإنترنت */
@@ -458,6 +458,10 @@ function parsePermissions(raw) {
           out.canDelete = parseFlag(parsed[key]);
           break;
         }
+      }
+      if (Array.isArray(parsed.modules)) {
+        const allowed = new Set(Object.keys(MODULES));
+        out.modules = parsed.modules.filter((m) => typeof m === 'string' && (allowed.has(m) || m === 'tasks'));
       }
       return out;
     }
@@ -552,7 +556,11 @@ export function isScopedStaff(staff) {
 }
 
 export function permsFor(user) {
-  const modules = ROLE_PERMS[user.role] || [];
+  const custom = parsePermissions(user.permissions);
+  const modules =
+    !Array.isArray(custom) && Array.isArray(custom.modules) && user.role !== 'admin'
+      ? custom.modules
+      : ROLE_PERMS[user.role] || [];
   return {
     modules,
     canDelete: canDelete(user),
@@ -613,7 +621,7 @@ async function isAssignableStaff(env, id) {
  * تُضبط صراحةً في متغير البيئة WHB_ALLOWED_ORIGINS مفصولة بفواصل.
  * لا تُفعَّل افتراضيًا، ولا تُستنتج من ترويسات الطلب.
  */
-const EXTRA_ORIGINS = new Set(
+export const EXTRA_ORIGINS = new Set(
   (typeof process !== 'undefined' && process.env && process.env.WHB_ALLOWED_ORIGINS
     ? String(process.env.WHB_ALLOWED_ORIGINS)
     : ''
@@ -1977,7 +1985,7 @@ async function handleApi(request, env, url) {
   await ensureSchema(env);
 
   /* ---- عام ---- */
-  if (path === '/api/health') return json({ ok: true, at: nowIso() });
+  if (path === '/api/health') return json({ ok: true, service: 'whb-lex', at: nowIso() });
 
   if (path === '/api/settings/public' && method === 'GET') {
     const s = await readOfficeSettings(env);
@@ -2334,6 +2342,9 @@ async function handleApi(request, env, url) {
       }
     }
     const id = uuid();
+    const modules = Array.isArray(body.modules)
+      ? body.modules.filter((m) => typeof m === 'string' && (Object.keys(MODULES).includes(m) || m === 'tasks'))
+      : null;
     await env.DB.prepare(
       'INSERT INTO users (id, name, username, role, password_hash, active, created_at, email, permissions) VALUES (?,?,?,?,?,?,?,?,?)'
     )
@@ -2346,7 +2357,10 @@ async function handleApi(request, env, url) {
         Number(body.active) === 0 ? 0 : 1,
         nowIso(),
         email,
-        JSON.stringify({ canDelete: Number(body.can_delete) === 1 })
+        JSON.stringify({
+          canDelete: Number(body.can_delete) === 1,
+          ...(modules ? { modules } : {}),
+        })
       )
       .run();
     return json({ ok: true, id }, 201);
@@ -2412,17 +2426,24 @@ async function handleApi(request, env, url) {
       sets.push('password_hash = ?');
       params.push(await hashPassword(String(body.password)));
     }
-    if ('can_delete' in body) {
+    if ('can_delete' in body || 'modules' in body) {
       const current = parsePermissions(target.permissions);
       const merged = Array.isArray(current) ? current : { ...current };
       if (Array.isArray(merged)) {
-        const wanted = Number(body.can_delete) === 1;
-        const rest = merged.filter((x) => x !== 'delete');
-        merged.length = 0;
-        merged.push(...rest);
-        if (wanted) merged.push('delete');
+        if ('can_delete' in body) {
+          const wanted = Number(body.can_delete) === 1;
+          const rest = merged.filter((x) => x !== 'delete');
+          merged.length = 0;
+          merged.push(...rest);
+          if (wanted) merged.push('delete');
+        }
       } else {
-        merged.canDelete = Number(body.can_delete) === 1;
+        if ('can_delete' in body) merged.canDelete = Number(body.can_delete) === 1;
+        if ('modules' in body) {
+          merged.modules = Array.isArray(body.modules)
+            ? body.modules.filter((m) => typeof m === 'string' && (Object.keys(MODULES).includes(m) || m === 'tasks'))
+            : [];
+        }
       }
       sets.push('permissions = ?');
       params.push(JSON.stringify(merged));
@@ -2457,7 +2478,7 @@ async function handleApi(request, env, url) {
 
   /* ---- تطبيق المحامين / الجوال — حسب الدور ---- */
   if (path === '/api/mobile' && method === 'GET') {
-    if (!['admin', 'lawyer', 'trainee', 'accountant'].includes(user.role)) {
+    if (!['admin', 'lawyer', 'trainee', 'accountant', 'clerk', 'adel', 'surveyor'].includes(user.role)) {
       return err('تطبيق المحامين غير متاح لهذا الدور', 403);
     }
     const day = today();

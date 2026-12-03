@@ -2,8 +2,9 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 /**
  * تطبيق المحامي الميداني — WHB Lex Mobile
- * يبني نسخة أندرويد مستقلة من واجهة /mobile، مع تخزين محلي للبيانات،
- * وشاشة ربط بخادم المكتب (IP محلي أو رابط نفق) عبر الإدخال أو رمز QR.
+ * يبني نسخة أندرويد مستقلة من واجهة /mobile، مع تخزين محلي للبيانات.
+ * يفتح التطبيق مباشرة على شاشة الدخول، ويكتشف خادم المكتب تلقائيًا
+ * (عنوان ثابت وقت البناء أو مسح الشبكة المحلية أو نفق المكتب).
  */
 const config: CapacitorConfig = {
   appId: 'ly.whb.lexmobile',
@@ -19,7 +20,7 @@ const config: CapacitorConfig = {
   android: {
     // طلبات fetch من https://localhost إلى http://192.168.x.x تُعدّ mixed content
     allowMixedContent: true,
-    backgroundColor: '#0f3b33',
+    backgroundColor: '#0f172a',
   },
   plugins: {
     // CapacitorHttp يعترض window.fetch ويتجاوز CORS؛ نُبقيه معطّلًا ليمر كل طلب

@@ -1,40 +1,124 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Eye, EyeOff, Loader2, Settings2, Wifi, WifiOff } from 'lucide-react';
 import { api, isNetworkError } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { getServerUrl, isNativeApp, saveDeviceToken } from '../lib/connection';
+import {
+  getServerUrl,
+  isNativeApp,
+  saveDeviceToken,
+  setRememberLogin,
+} from '../lib/connection';
+import { ensureOfficeServer } from '../lib/discovery';
+import {
+  getOfflineProfile,
+  saveOfflineCredential,
+  clearOfflineCredential,
+  hasOfflineCredential,
+} from '../lib/offline-auth';
 import BrandLogo from '../components/BrandLogo';
 import { BRAND } from '../../shared/brand.js';
 
 export default function Login() {
-  const { refresh } = useAuth();
+  const { refresh, offlineLogin } = useAuth();
+  const native = isNativeApp();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  const [office, setOffice] = useState('');
   const [resetOpen, setResetOpen] = useState(false);
   const [resetCode, setResetCode] = useState('');
   const [resetPassword, setResetPassword] = useState('');
   const [resetMsg, setResetMsg] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
 
+  useEffect(() => {
+    if (!native) return;
+    let alive = true;
+    getOfflineProfile()
+      .then((profile) => {
+        if (!alive) return;
+        if (profile?.office) setOffice(profile.office);
+        if (profile?.username) setUsername(profile.username);
+      })
+      .catch(() => undefined);
+    // اكتشاف صامت في الخلفية: لا يمنع المستخدم من الكتابة أو الدخول المحلي.
+    setDiscovering(true);
+    ensureOfficeServer((text) => alive && setStatus(text))
+      .then((server) => {
+        if (!alive) return;
+        setStatus(server ? 'تم العثور على خادم المكتب — سجّل الدخول.' : '');
+      })
+      .catch(() => undefined)
+      .finally(() => alive && setDiscovering(false));
+    return () => {
+      alive = false;
+    };
+  }, [native]);
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const name = username.trim();
+    if (!name || !password) {
+      setError('أدخل اسم المستخدم وكلمة المرور');
+      return;
+    }
     setBusy(true);
     setError('');
+    setStatus('');
     try {
+      if (native) {
+        if (!getServerUrl()) {
+          setStatus('جارٍ البحث عن خادم المكتب…');
+          const offlineReady = await hasOfflineCredential();
+          // من سبق أن دخل على هذا الجهاز لا نُبطئه 12 ثانية في مسح الشبكة:
+          // نمنح الاكتشاف مهلة قصيرة ثم نكمل بالوضع الميداني المحفوظ.
+          await Promise.race([
+            ensureOfficeServer(setStatus),
+            new Promise<string>((resolve) => window.setTimeout(() => resolve(''), offlineReady ? 2200 : 10000)),
+          ]);
+        }
+        if (getServerUrl()) {
+          try {
+            const res = await api.post('/auth/login', { username: name, password, device: true });
+            if (res?.token) await saveDeviceToken(res.token, remember);
+            await setRememberLogin(remember);
+            await refresh();
+            if (remember) {
+              await saveOfflineCredential(name, password, office);
+            } else {
+              await clearOfflineCredential();
+            }
+            return;
+          } catch (e: any) {
+            if (!isNetworkError(e)) throw e;
+          }
+        }
+        // لا خادم أو انقطاع اتصال: نفس بيانات الدخول تفتح آخر جلسة محفوظة.
+        setStatus('لا يوجد اتصال بخادم المكتب — جارٍ الدخول بوضع العمل الميداني…');
+        await setRememberLogin(remember);
+        await offlineLogin(name, password);
+        return;
+      }
+
       const res = await api.post('/auth/login', {
-        username: username.trim(),
+        username: name,
         password,
-        ...(isNativeApp() ? { device: true } : {}),
       });
       if (res?.token) await saveDeviceToken(res.token);
       await refresh();
     } catch (e: any) {
-      const server = getServerUrl();
       if (isNetworkError(e)) {
         setError(
-          `تعذر الوصول إلى خادم المكتب${server ? ` (${server})` : ''} — تأكد أن الخادم يعمل وأن الهاتف على نفس الشبكة، أو امسح باركود الاستضافة من جديد.`
+          native
+            ? 'تعذر الاتصال بخادم المكتب. تحقق من الواي فاي، أو سجّل الدخول مرة واحدة مع اتصال لتفعيل وضع الميدان.'
+            : 'تعذر الوصول إلى خادم المكتب — تأكد أن الخادم يعمل وأن الجهاز على الشبكة.'
         );
       } else {
         setError(e.message || 'تعذر تسجيل الدخول');
@@ -45,31 +129,118 @@ export default function Login() {
   };
 
   return (
-    <div className="auth-wrap">
-      <form className="auth-card" onSubmit={submit}>
-        <BrandLogo size={78} />
+    <div className={`auth-wrap${native ? ' mobile-auth-wrap' : ''}`}>
+      <form className={`auth-card${native ? ' mobile-login-card' : ''}`} onSubmit={submit}>
+        <BrandLogo size={native ? 84 : 78} />
         <h1>{BRAND.full}</h1>
-        <p className="muted">{BRAND.tagline}</p>
-        <p className="muted small">سجّل الدخول باسم المستخدم وكلمة المرور التي أرسلها لك مدير المكتب.</p>
+        <p className="muted">{office || BRAND.tagline}</p>
+        {native ? (
+          <p className="muted small">
+            سجّل الدخول بحساب المكتب. يبحث التطبيق عن خادم المكتب ويتصل به تلقائيًا.
+          </p>
+        ) : (
+          <p className="muted small">سجّل الدخول باسم المستخدم وكلمة المرور التي أرسلها لك مدير المكتب.</p>
+        )}
+
         <label>
-          اسم الدخول أو البريد
-          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
+          اسم المستخدم
+          <input
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            dir="ltr"
+            required
+          />
         </label>
-        <label>
-          كلمة المرور
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
-        </label>
+        <div className="field">
+          <label htmlFor="login-password">كلمة المرور</label>
+          <span className="password-field">
+            <input
+              id="login-password"
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              dir="ltr"
+              required
+            />
+            <button
+              type="button"
+              className="password-toggle"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+              title={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+            >
+              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          </span>
+        </div>
+
+        {native && (
+          <label className="remember-line">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+            />
+            <span>تذكر بيانات دخولي على هذا الجهاز</span>
+          </label>
+        )}
+
+        {status && (
+          <div className="login-status muted small">
+            {discovering ? <Loader2 size={14} className="spin" /> : <Wifi size={14} />}
+            <span>{status}</span>
+          </div>
+        )}
         {error && <div className="alert">{error}</div>}
-        <button className="btn primary" disabled={busy}>
-          {busy ? 'جارٍ الدخول…' : 'تسجيل الدخول'}
+
+        <button className="btn primary wide login-submit" disabled={busy}>
+          {busy ? 'جارٍ تسجيل الدخول…' : 'تسجيل الدخول'}
         </button>
-        <button type="button" className="link like-link" onClick={() => setResetOpen((v) => !v)}>
-          نسيت كلمة المرور؟
-        </button>
-        <p className="muted small auth-field-link">
-          عدلٌ أو مهندس مساح؟ <Link className="link" to="/field">بوابة الميدان للعدول والمهندسين ←</Link>
-        </p>
-        {resetOpen && (
+
+        {!native && (
+          <>
+            <button type="button" className="link like-link" onClick={() => setResetOpen((v) => !v)}>
+              نسيت كلمة المرور؟
+            </button>
+            <p className="muted small auth-field-link">
+              عدلٌ أو مهندس مساح؟ <Link className="link" to="/field">بوابة الميدان للعدول والمهندسين ←</Link>
+            </p>
+          </>
+        )}
+
+        {native && (
+          <div className="native-login-advanced">
+            <button
+              type="button"
+              className="advanced-toggle"
+              onClick={() => setAdvanced((v) => !v)}
+              aria-expanded={advanced}
+            >
+              <Settings2 size={14} />
+              <span>إعدادات الاتصال المتقدمة</span>
+            </button>
+            {advanced && (
+              <div className="advanced-panel">
+                <p className="muted small">
+                  للطوارئ فقط. التطبيق يتصل تلقائيًا بخادم المكتب؛ لا تحتاج إلى مسح QR أو إدخال رابط.
+                </p>
+                <p className="muted small" dir="ltr">
+                  {getServerUrl() || 'لم يُعثر على خادم بعد'}
+                </p>
+                <Link className="btn ghost small" to="/connect">
+                  <WifiOff size={14} />
+                  فتح إعدادات الاتصال اليدوية
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!native && resetOpen && (
           <div className="card">
             <p className="muted small">
               اطلب من مدير المكتب رمز استعادة (صالح ٣٠ دقيقة)، ثم أدخل الرمز وكلمة المرور الجديدة.
@@ -125,16 +296,6 @@ export default function Login() {
               {resetBusy ? 'جارٍ التحقق…' : 'تعيين كلمة المرور'}
             </button>
           </div>
-        )}
-        {isNativeApp() && (
-          <>
-            <p className="muted small" dir="ltr">
-              {getServerUrl() || 'لم يُضبط خادم المكتب بعد'}
-            </p>
-            <Link className="link" to="/connect">
-              تغيير اتصال خادم المكتب أو مسح باركود الاستضافة
-            </Link>
-          </>
         )}
       </form>
     </div>

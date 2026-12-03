@@ -13,6 +13,7 @@ import BrandLogo from '../components/BrandLogo';
 import { BRAND } from '../../shared/brand.js';
 import { ROLE_LABELS } from '../../shared/modules.js';
 import { packSession, fileToJpegBase64, newPackageId, type SyncPackage, type SyncImage } from '../lib/whbsync';
+import { enqueueSyncPackage, flushSyncPackages, pendingSyncCount, OFFLINE_SYNC_EVENT } from '../lib/offline-sync';
 
 const CATEGORIES = ['محضر', 'صورة', 'لائحة', 'مذكرة', 'عقد', 'حكم', 'وكالة', 'إثبات', 'أخرى'];
 
@@ -60,15 +61,29 @@ export default function MobileApp() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  const [pendingSync, setPendingSync] = useState(0);
 
   useEffect(() => {
-    const up = () => setOnline(true);
+    const up = () => {
+      setOnline(true);
+      flushSyncPackages().then((r) => setPendingSync(r.pending)).catch(() => undefined);
+    };
     const down = () => setOnline(false);
+    const queued = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (typeof detail?.pending === 'number') setPendingSync(detail.pending);
+    };
     window.addEventListener('online', up);
     window.addEventListener('offline', down);
+    window.addEventListener(OFFLINE_SYNC_EVENT, queued);
+    pendingSyncCount().then(setPendingSync).catch(() => undefined);
+    if (navigator.onLine) {
+      flushSyncPackages().then((r) => setPendingSync(r.pending)).catch(() => undefined);
+    }
     return () => {
       window.removeEventListener('online', up);
       window.removeEventListener('offline', down);
+      window.removeEventListener(OFFLINE_SYNC_EVENT, queued);
     };
   }, []);
 
@@ -122,8 +137,27 @@ export default function MobileApp() {
 
       {!online && (
         <div className="offline-bar">
-          لا يوجد اتصال بالشبكة الآن — تُعرض آخر نسخة محفوظة، ولن تُحفظ أي تغييرات حتى يعود الاتصال.
+          لا يوجد اتصال بالشبكة الآن — تُعرض آخر نسخة محفوظة. المحاضر التي تحفظها تُخزَّن في الطابور وتُزامن تلقائيًا عند عودة الاتصال.
         </div>
+      )}
+      {pendingSync > 0 && (
+        <div className="offline-bar sync-pending-bar">
+          {pendingSync} حزمة جلسة محفوظة محليًا بانتظار المزامنة — ستُرسل تلقائيًا عند توفر الاتصال بخادم المكتب.
+        </div>
+      )}
+
+      {role === 'admin' && (
+        <section className="card mobile-staff-cta">
+          <div>
+            <h3>حسابات المحامين والخبراء</h3>
+            <p className="muted small">
+              أنشئ حساب دخول لكل محامٍ أو أمين سر أو عدل قسمة أو مهندس مساح، وولّد كلمة مرور وأرسلها عبر واتساب.
+            </p>
+          </div>
+          <button className="btn primary small" onClick={() => navigate('/settings?tab=staff')}>
+            إدارة الحسابات والصلاحيات
+          </button>
+        </section>
       )}
 
       <InstallCard />
@@ -859,8 +893,18 @@ function SessionPackageCard({ hearings, flash }: { hearings: any[]; flash: (t: s
         }`
       );
     } catch (e: any) {
-      setStatus('');
-      flash(e.message || 'تعذّر الحفظ المباشر — جرّب تصدير الحزمة.');
+      if (isNetworkError(e)) {
+        try {
+          const pending = await enqueueSyncPackage(pkg);
+          setStatus(`✓ لا يوجد اتصال الآن — حُفظت الجلسة محليًا (${pending} في الطابور) وستُزامن تلقائيًا.`);
+        } catch {
+          setStatus('');
+          flash('تعذّر حفظ الحزمة محليًا — صدّرها كملف مشفر للسلامة.');
+        }
+      } else {
+        setStatus('');
+        flash(e.message || 'تعذّر الحفظ المباشر — جرّب تصدير الحزمة.');
+      }
     } finally {
       setBusy('');
     }

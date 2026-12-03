@@ -1,0 +1,414 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, Copy, KeyRound, Pencil, RefreshCw, UserPlus, Users, X } from 'lucide-react';
+import { api } from '../lib/api';
+import { MODULES, ROLE_LABELS, ROLE_PERMS } from '../../shared/modules.js';
+
+type StaffRow = {
+  id: string;
+  name: string;
+  username: string;
+  email?: string | null;
+  role: string;
+  active: number;
+  can_delete: number;
+  permissions?: string | null;
+};
+
+type Form = {
+  id: string;
+  name: string;
+  username: string;
+  email: string;
+  role: string;
+  password: string;
+  active: boolean;
+  can_delete: boolean;
+  modules: string[];
+};
+
+const EMPTY: Form = {
+  id: '',
+  name: '',
+  username: '',
+  email: '',
+  role: 'lawyer',
+  password: '',
+  active: true,
+  can_delete: false,
+  modules: [...(ROLE_PERMS as any).lawyer],
+};
+
+const ROLE_ICONS: Record<string, string> = {
+  admin: 'م',
+  lawyer: 'ح',
+  trainee: 'ت',
+  clerk: 'س',
+  accountant: 'ق',
+  adel: 'ع',
+  surveyor: 'ه',
+};
+
+const MODULE_LABELS: Record<string, string> = {
+  clients: 'الموكلون',
+  cases: 'القضايا',
+  hearings: 'الجلسات',
+  documents: 'المستندات',
+  archive: 'الأرشيف',
+  finance: 'المالية',
+  arbitration: 'التحكيم',
+  estates: 'التركات',
+  library: 'المكتبة',
+  tasks: 'المهام',
+  staff: 'الفريق',
+  settings: 'الإعدادات',
+};
+
+function roleModules(role: string): string[] {
+  return [...(((ROLE_PERMS as any)[role] || []) as string[])];
+}
+
+function parseModules(row: StaffRow): string[] {
+  try {
+    const parsed = JSON.parse(row.permissions || '{}');
+    if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.modules)) return parsed.modules;
+  } catch {
+    /* fallback */
+  }
+  return roleModules(row.role);
+}
+
+function generatePassword(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%';
+  const bytes = crypto.getRandomValues(new Uint8Array(14));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+const roleLabel = (role: string) => (ROLE_LABELS as any)[role] || role;
+
+export default function StaffManager() {
+  const [rows, setRows] = useState<StaffRow[]>([]);
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [credentials, setCredentials] = useState<{ name: string; username: string; password: string } | null>(null);
+  const [copied, setCopied] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.get('/staff');
+      setRows(res.items || []);
+      setError('');
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const startCreate = () => {
+    setForm({ ...EMPTY, modules: roleModules('lawyer') });
+    setOpen(true);
+    setNotice('');
+    setError('');
+  };
+
+  const startEdit = (row: StaffRow) => {
+    setForm({
+      id: row.id,
+      name: row.name || '',
+      username: row.username || '',
+      email: row.email || '',
+      role: row.role || 'lawyer',
+      password: '',
+      active: Number(row.active) !== 0,
+      can_delete: Number(row.can_delete) === 1,
+      modules: parseModules(row),
+    });
+    setOpen(true);
+    setNotice('');
+    setError('');
+  };
+
+  const setRole = (role: string) => {
+    setForm((f) => ({ ...f, role, modules: roleModules(role) }));
+  };
+
+  const toggleModule = (key: string) => {
+    setForm((f) => ({
+      ...f,
+      modules: f.modules.includes(key) ? f.modules.filter((m) => m !== key) : [...f.modules, key],
+    }));
+  };
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const body: Record<string, any> = {
+        name: form.name.trim(),
+        username: form.username.trim(),
+        email: form.email.trim(),
+        role: form.role,
+        active: form.active ? 1 : 0,
+        can_delete: form.can_delete ? 1 : 0,
+        modules: form.modules,
+      };
+      if (form.password) body.password = form.password;
+      if (form.id) {
+        await api.patch(`/staff/${form.id}`, body);
+        setNotice('حُدّثت بيانات الحساب وصلاحياته.');
+      } else {
+        if (form.password.length < 8) throw new Error('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+        await api.post('/staff', body);
+        setNotice('أُنشئ حساب الدخول. أرسل بياناته للعضو عبر واتساب.');
+        setCredentials({ name: form.name.trim(), username: form.username.trim(), password: form.password });
+      }
+      setOpen(false);
+      setForm(EMPTY);
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(key);
+      window.setTimeout(() => setCopied(''), 2200);
+    } catch {
+      setError('تعذّر النسخ — يمكنك تحديد النص ونسخه يدويًا.');
+    }
+  };
+
+  const credentialMessage = useMemo(() => {
+    if (!credentials) return '';
+    return `بيانات الدخول إلى تطبيق وَهْب ليكس\nاسم المستخدم: ${credentials.username}\nكلمة المرور: ${credentials.password}`;
+  }, [credentials]);
+
+  const activeCount = rows.filter((r) => Number(r.active) !== 0).length;
+
+  return (
+    <section className="card staff-manager">
+      <header className="module-head">
+        <div>
+          <h3>
+            <Users size={18} /> المستخدمون والصلاحيات
+          </h3>
+          <p className="muted small">
+            أنشئ حسابًا لكل محامٍ أو أمين سر أو عدل قسمة أو مهندس مساح. يدخل الجميع من نفس شاشة التطبيق باسم
+            المستخدم وكلمة المرور فقط.
+          </p>
+        </div>
+        <div className="module-tools">
+          <span className="pill">{activeCount} نشط</span>
+          <button type="button" className="btn primary small" onClick={startCreate}>
+            <UserPlus size={15} /> حساب جديد
+          </button>
+        </div>
+      </header>
+
+      {notice && <div className="ok">{notice}</div>}
+      {error && <div className="alert">{error}</div>}
+
+      {credentials && (
+        <div className="credential-card">
+          <div>
+            <strong>بيانات دخول {credentials.name}</strong>
+            <p className="muted small">تُعرض مرة واحدة. أرسلها للعضو ثم لن تُعرض كلمة المرور مرة أخرى.</p>
+            <div className="credential-lines" dir="ltr">
+              <span>{credentials.username}</span>
+              <span>{credentials.password}</span>
+            </div>
+          </div>
+          <div className="credential-actions">
+            <button
+              type="button"
+              className="btn ghost small"
+              onClick={() => copyText(credentialMessage, 'message')}
+            >
+              {copied === 'message' ? <Check size={14} /> : <Copy size={14} />}
+              نسخ الرسالة
+            </button>
+            <a
+              className="btn success small"
+              href={`https://wa.me/?text=${encodeURIComponent(credentialMessage)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              إرسال عبر واتساب
+            </a>
+            <button type="button" className="btn ghost small" onClick={() => setCredentials(null)}>
+              <X size={14} /> إغلاق
+            </button>
+          </div>
+        </div>
+      )}
+
+      {open && (
+        <form className="staff-form" onSubmit={save}>
+          <div className="module-head">
+            <h3>{form.id ? 'تعديل حساب' : 'حساب دخول جديد'}</h3>
+            <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="إغلاق">
+              <X size={16} />
+            </button>
+          </div>
+          <div className="form-grid">
+            <label>
+              الاسم الكامل
+              <input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                required
+                minLength={3}
+              />
+            </label>
+            <label>
+              الصفة
+              <select value={form.role} onChange={(e) => setRole(e.target.value)}>
+                {Object.entries(ROLE_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label as string}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              اسم المستخدم
+              <input
+                value={form.username}
+                onChange={(e) => setForm({ ...form, username: e.target.value })}
+                dir="ltr"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                minLength={3}
+              />
+            </label>
+            <label>
+              البريد (اختياري)
+              <input
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                dir="ltr"
+              />
+            </label>
+            <label>
+              كلمة المرور {form.id ? '(اتركها فارغة لعدم التغيير)' : ''}
+              <span className="password-field">
+                <input
+                  type="text"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  dir="ltr"
+                  autoComplete="new-password"
+                  required={!form.id}
+                  minLength={form.id ? undefined : 8}
+                />
+                <button
+                  type="button"
+                  className="btn ghost small password-generate"
+                  onClick={() => setForm({ ...form, password: generatePassword() })}
+                >
+                  <KeyRound size={14} /> توليد
+                </button>
+              </span>
+            </label>
+            <div className="staff-toggles">
+              <label className="checkbox-line">
+                <input
+                  type="checkbox"
+                  checked={form.active}
+                  onChange={(e) => setForm({ ...form, active: e.target.checked })}
+                />
+                حساب نشط
+              </label>
+              <label className="checkbox-line">
+                <input
+                  type="checkbox"
+                  checked={form.can_delete}
+                  onChange={(e) => setForm({ ...form, can_delete: e.target.checked })}
+                />
+                يملك صلاحية الحذف
+              </label>
+            </div>
+          </div>
+
+          <div className="staff-perms">
+            <div className="staff-perms-head">
+              <strong>صلاحيات الوصول</strong>
+              <button type="button" className="link like-link" onClick={() => setForm({ ...form, modules: roleModules(form.role) })}>
+                <RefreshCw size={13} /> استعادة صلاحيات الصفة
+              </button>
+            </div>
+            <div className="staff-perm-grid">
+              {Object.keys(MODULES)
+                .filter((key) => !['staff'].includes(key))
+                .map((key) => (
+                  <label key={key} className="checkbox-line perm-check">
+                    <input
+                      type="checkbox"
+                      checked={form.modules.includes(key)}
+                      onChange={() => toggleModule(key)}
+                      disabled={form.role === 'admin'}
+                    />
+                    {MODULE_LABELS[key] || (MODULES as any)[key]?.label || key}
+                  </label>
+                ))}
+            </div>
+            {(form.role === 'adel' || form.role === 'surveyor') && (
+              <p className="muted small">
+                حساب الميدان يرى فقط ملفات التركات التي يطابق اسم دخوله اسمه في فريق الملف (العدل أو المهندس المساح).
+              </p>
+            )}
+          </div>
+
+          <footer className="modal-foot">
+            <button type="button" className="btn ghost" onClick={() => setOpen(false)}>
+              إلغاء
+            </button>
+            <button className="btn success" disabled={busy}>
+              {busy ? 'جارٍ الحفظ…' : form.id ? 'حفظ التعديلات' : 'إنشاء الحساب'}
+            </button>
+          </footer>
+        </form>
+      )}
+
+      <div className="staff-grid">
+        {rows.map((row) => (
+          <article key={row.id} className={`staff-card${Number(row.active) === 0 ? ' inactive' : ''}`}>
+            <div className="staff-card-main">
+              <span className="staff-avatar">{ROLE_ICONS[row.role] || 'م'}</span>
+              <div>
+                <strong>{row.name}</strong>
+                <span className="muted small" dir="ltr">
+                  @{row.username}
+                </span>
+              </div>
+              <span className="pill">{roleLabel(row.role)}</span>
+            </div>
+            <div className="staff-card-meta">
+              <span className={Number(row.active) === 0 ? 'staff-off' : 'staff-on'}>
+                {Number(row.active) === 0 ? 'موقوف' : 'نشط'}
+              </span>
+              <span>{parseModules(row).length} وحدة وصول</span>
+            </div>
+            <button type="button" className="btn ghost small wide" onClick={() => startEdit(row)}>
+              <Pencil size={14} /> تعديل الحساب والصلاحيات
+            </button>
+          </article>
+        ))}
+        {rows.length === 0 && <p className="muted small">لا توجد حسابات بعد.</p>}
+      </div>
+    </section>
+  );
+}
