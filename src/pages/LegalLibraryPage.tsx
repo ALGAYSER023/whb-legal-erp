@@ -18,6 +18,12 @@ const TABS = [
   ['favorites', 'المفضلة القانونية'],
 ];
 
+function localizedWeekday(date: string, fallback: string): string {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return fallback;
+  return new Intl.DateTimeFormat(uiLocale(), { weekday: 'long', timeZone: 'UTC' }).format(parsed);
+}
+
 export default function LegalLibraryPage() {
   const { user, perms } = useAuth();
   const { language } = useI18n();
@@ -491,9 +497,9 @@ function DeadlineCalculator() {
         <div className="lib-deadline-result">
           <strong>{result.due}</strong>
           <span>
-            {result.label} — {result.days} يومًا ({result.weekday})
+            {result.label} — {result.days} يومًا ({localizedWeekday(result.due, result.weekday)})
           </span>
-          <span className="muted small">{result.basis}</span>
+          <span className="muted small" data-no-translate>{result.basis}</span>
         </div>
       )}
     </section>
