@@ -55,7 +55,11 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
   } catch {
     data = { error: text };
   }
-  if (!res.ok) throw new Error(data?.error || `خطأ ${res.status}`);
+  if (!res.ok) {
+    const error: any = new Error(data?.error || `خطأ ${res.status}`);
+    error.status = res.status;
+    throw error;
+  }
   return data;
 }
 
@@ -78,10 +82,12 @@ export const api = {
   patch: (path: string, body: unknown) => request(path, { method: 'PATCH', body: JSON.stringify(body) }),
   put: (path: string, body: unknown) => request(path, { method: 'PUT', body: JSON.stringify(body) }),
   del: (path: string) => request(path, { method: 'DELETE' }),
-  upload: async (file: File) => {
+  /** رفع ملف؛ مفتاح idempotency يجعل إعادة المحاولة تعيد نفس مفتاح التخزين */
+  upload: async (file: File, idempotencyKey?: string) => {
     const form = new FormData();
     form.append('file', file);
-    return api.postForm('/files', form) as Promise<{ key: string; size: number; mime: string }>;
+    if (idempotencyKey) form.append('idempotency_key', idempotencyKey);
+    return api.postForm('/files', form) as Promise<{ key: string; size: number; mime: string; deduped?: boolean }>;
   },
   /** رفع نموذج (ملف) إلى مسار API — يستخدم عنوان خادم المكتب على الجوال */
   postForm: async (path: string, form: FormData): Promise<any> => {

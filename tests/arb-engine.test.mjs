@@ -31,7 +31,11 @@ const db = new LocalD1(path.join(tmp, 'arb.db'));
 const env = {
   DB: db,
   // مخزن وهمي: يكفي للتحقق من وجود مفتاح الرفع
-  FILES: { head: async (key) => (String(key).startsWith('uploads/') ? { key } : null) },
+  FILES: {
+    head: async (key) => (String(key).startsWith('uploads/') ? { key } : null),
+    delete: async (key) => env.deletedFiles.push(key),
+  },
+  deletedFiles: [],
 };
 
 async function call(method, url, body, { user = LAWYER, perms = PERMS } = {}) {
@@ -199,6 +203,8 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.equal(failedBatch.status, 500);
   const afterFail = await call('GET', `/api/arb/cases/${caseId}/exhibits`);
   assert.equal(afterFail.data.exhibits.filter((x) => x.side === 'RE').length, 0);
+  assert.ok(env.deletedFiles.includes('uploads/2026/02/f1.pdf'));
+  assert.ok(env.deletedFiles.includes('uploads/2026/02/f2.pdf'));
 
   /* --- رفع دفعة مستندات للطرف الثاني برقم واحد متسلسل --- */
   const batch = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
@@ -213,6 +219,21 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.equal(batch.status, 201);
   assert.deepEqual(batch.data.created_codes, ['ARB-2026-001-MIN1-RE-01', 'ARB-2026-001-MIN1-RE-02']);
   assert.equal(batch.data.exhibits.filter((x) => x.side === 'RE').length, 2);
+
+  /* --- إعادة الطلب نفسها (انقطاع بعد الرفع): لا تكرار --- */
+  const replay = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
+    session_id: session1.id,
+    side: 'RE',
+    doc_type: 'مذكرة',
+    items: [
+      { title: 'مذكرة الدفاع', file_key: 'uploads/2026/02/defense.pdf', file_name: 'دفاع.pdf' },
+      { title: 'مرفق المذكرة', file_key: 'uploads/2026/02/annex.pdf', file_name: 'مرفق.pdf' },
+    ],
+  });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.deduped, true);
+  assert.deepEqual(replay.data.created_codes, ['ARB-2026-001-MIN1-RE-01', 'ARB-2026-001-MIN1-RE-02']);
+  assert.equal(replay.data.exhibits.filter((x) => x.side === 'RE').length, 2);
 
   /* --- القفل التسلسلي: لا جلسة ثانية قبل أرشفة الأولى --- */
   const blocked = await call('POST', `/api/arb/cases/${caseId}/sessions`, { session_date: '2026-03-01' });

@@ -384,6 +384,21 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.deepEqual(batch.data.created_codes, ['EST-2026-001-MIN-1-H2-02', 'EST-2026-001-MIN-1-H2-03']);
   assert.equal(batch.data.exhibits.filter((x) => x.presented_by === 'الطرف الثاني').length, 2);
 
+  /* إعادة الطلب نفسها (انقطاع بعد الرفع): لا تكرار */
+  const replay = await call('POST', `/api/est/cases/${caseId}/exhibits`, {
+    session_id: sessionId,
+    heir_id: exhibit.data.heirs.find((h) => h.name === 'محمد').id,
+    presented_by: 'الطرف الثاني',
+    doc_type: 'صك',
+    items: [
+      { title: 'صك ملكية', file_key: 'uploads/2026/02/deed2.pdf', file_name: 'صك.pdf' },
+      { title: 'كروكي الأرض', file_key: 'uploads/2026/02/map.pdf', file_name: 'كروكي.pdf' },
+    ],
+  });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.deduped, true);
+  assert.equal(replay.data.exhibits.filter((x) => x.presented_by === 'الطرف الثاني').length, 2);
+
   /* إعادة حفظ الورثة لا تفقد مستندات حوافظهم (معرّفات ثابتة) */
   const keepHeirs = await call('PUT', `/api/est/cases/${caseId}/heirs`, { items: batch.data.heirs });
   assert.equal(keepHeirs.status, 200);

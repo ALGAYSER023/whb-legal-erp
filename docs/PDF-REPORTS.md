@@ -5,7 +5,7 @@
 ويحمل في خصائص PDF بصمة `status-manifest` بأرقام الحالة:
 
 ```
-status-manifest openRisks=16 tests=90 testFiles=13 high=3 mid=6 low=7 statusDate=2026-12-02
+status-manifest openRisks=16 tests=95 testFiles=13 high=3 mid=6 low=7 statusDate=2026-12-02
 ```
 
 يقرأها [`scripts/check-docs.mjs`](../scripts/check-docs.mjs) ويقارنها بـ`STATUS.md`، فأي تغيير
@@ -13,7 +13,7 @@ status-manifest openRisks=16 tests=90 testFiles=13 high=3 mid=6 low=7 statusDate
 
 | التقرير | المولّد | المحتوى |
 |---|---|---|
-| `AUDIT_REPORT.pdf` | [`scripts/build-audit-pdf.py`](../scripts/build-audit-pdf.py) | 3 صفحات: الحالة، المخاطر، القرارات وما ينتظر تحققًا |
+| `AUDIT_REPORT.pdf` | [`scripts/build-audit-pdf.py`](../scripts/build-audit-pdf.py) | 4 صفحات: الحالة، المخاطر، القرارات وما ينتظر تحققًا |
 | `FULL_SYSTEM_REPORT.pdf` | [`scripts/build-full-report.py`](../scripts/build-full-report.py) | 6 صفحات: البنية والتقنيات، الوحدات والميزات، الأمان، الاختبارات والخطوة التالية، المخاطر |
 
 يستورد مولّد التقرير الشامل محلّل `STATUS.md` وطابعة الصفحات من مولّد تقرير الحالة نفسه،

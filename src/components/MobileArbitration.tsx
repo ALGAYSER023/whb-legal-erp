@@ -22,9 +22,9 @@ function clock(due?: string | null) {
   };
 }
 
-async function pickAndUpload(file: File) {
+async function pickAndUpload(file: File, idempotencyKey?: string) {
   if (file.size > 25 * 1024 * 1024) throw new Error('الحد الأقصى 25 ميجابايت');
-  return api.upload(file);
+  return api.upload(file, idempotencyKey);
 }
 
 export default function MobileArbitration() {

@@ -18,6 +18,7 @@ import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlR
 import { minutesPrintHtml } from '../shared/minutes-print.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { runInsertBatch } from './batch.js';
+import { deleteOrphanUploads } from './uploads.js';
 import { BRAND } from '../shared/brand.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
 
@@ -2481,10 +2482,35 @@ export async function handleEstRoutes(ctx) {
         .bind(sessionId)
         .first();
       let docSeq = Number(count?.n || 0);
+      /* إعادة الطلب بعد انقطاع: لا نُدرج ملفًا مرتبطًا بالجلسة مسبقًا */
+      const incomingKeys = [...new Set(source.map((item) => text(item?.file_key, 500)).filter(Boolean))];
+      const priorCodes = new Map();
+      if (incomingKeys.length) {
+        const marks = incomingKeys.map(() => '?').join(',');
+        const prior = await env.DB.prepare(
+          `SELECT file_key, ref_code FROM est_exhibits WHERE session_id = ? AND file_key IN (${marks})`
+        )
+          .bind(sessionId, ...incomingKeys)
+          .all();
+        for (const r of prior.results || []) priorCodes.set(r.file_key, r.ref_code);
+      }
+      const fresh = source.filter((item) => !priorCodes.has(text(item?.file_key, 500)));
+      if (fresh.length === 0) {
+        const codes = [...priorCodes.values()];
+        return ok(
+          {
+            ...(await loadEstCase(env, caseId)),
+            created: codes.length === 1 ? codes[0] : codes,
+            created_codes: codes,
+            deduped: true,
+          },
+          200
+        );
+      }
       /* التحقق من كل عناصر الدفعة (بما فيها الورثة والملفات) قبل أي إدراج */
       const now = stamp();
       const rowsToInsert = [];
-      for (const item of source) {
+      for (const item of fresh) {
         const title = text(item?.title, 300);
         if (!title) return fail('عنوان كل مستند مطلوب', 400);
         const problem = await fileStoredProblem(env, item?.file_key, true);
@@ -2554,6 +2580,7 @@ export async function handleEstRoutes(ctx) {
       try {
         await runInsertBatch(env, statements, { table: 'est_exhibits', ids: rowsToInsert.map((r) => r.id) });
       } catch (e) {
+        await deleteOrphanUploads(env, rowsToInsert.map((r) => r.fileKey));
         return fail(`تعذّر إدراج الدفعة كاملة — لم يُحفظ أي مستند: ${e?.message || e}`, 500);
       }
       const created = rowsToInsert.map((r) => r.refCode);
@@ -2561,7 +2588,16 @@ export async function handleEstRoutes(ctx) {
         await auditEst(env, user, caseId, 'إضافة مستند جلسة', `${r.refCode} — ${r.title}`, 'est_exhibits');
       }
       const data = await loadEstCase(env, caseId);
-      return ok({ ...data, created: created.length === 1 ? created[0] : created, created_codes: created }, 201);
+      const allCodes = [...priorCodes.values(), ...created];
+      return ok(
+        {
+          ...data,
+          created: allCodes.length === 1 ? allCodes[0] : allCodes,
+          created_codes: allCodes,
+          ...(priorCodes.size ? { deduped: true } : {}),
+        },
+        201
+      );
     }
 
     const exhibitId = seg[5];
@@ -3006,6 +3042,7 @@ export async function handleEstFieldRoutes(ctx) {
       try {
         await runInsertBatch(env, statements, { table: 'est_exhibits', ids: rowsToInsert.map((r) => r.id) });
       } catch (e) {
+        await deleteOrphanUploads(env, rowsToInsert.map((r) => r.fileKey));
         return fail(`تعذّر إدراج الدفعة كاملة — لم يُحفظ أي مستند: ${e?.message || e}`, 500);
       }
       for (const r of rowsToInsert) {

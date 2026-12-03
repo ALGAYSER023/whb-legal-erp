@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { api, fileUrl } from '../lib/api';
 import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
+import { uploadBatchId, uploadFileKey } from '../../shared/upload-resume.js';
 
 /**
  * أدوات الجلسات على الجوال — تخطيط واحد لقضايا التحكيم والتركات:
@@ -43,7 +44,7 @@ type DocumentsConfig = {
   emptyError?: string;
   /** تعطيل زر الحفظ حين لا ملفات (افتراضي: نعم) */
   disableOnEmpty?: boolean;
-  upload?: (file: File) => Promise<any>;
+  upload?: (file: File, idempotencyKey?: string) => Promise<any>;
   onDone: (count: number) => void | Promise<void>;
   onError: (message: string) => void;
 };
@@ -75,6 +76,8 @@ export default function MobileSessionTools({
   documents?: DocumentsConfig;
 }) {
   const [files, setFiles] = useState<File[]>([]);
+  /** الملفات التي نجح رفعها — تبقى بعد فشل الشبكة لمتابعة الدفعة */
+  const [uploaded, setUploaded] = useState<Record<number, DocumentItem>>({});
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(!documents?.collapsibleLabel);
 
@@ -85,33 +88,53 @@ export default function MobileSessionTools({
       return;
     }
     setSaving(true);
+    const done = { ...uploaded };
     try {
-      const items: DocumentItem[] = [];
+      const batchId = uploadBatchId(documents.endpoint, files);
       const upload = documents.upload || api.upload;
-      for (const file of files) {
-        const up = await upload(file);
-        items.push({
-          title: file.name.replace(/\.[^.]+$/, '') || 'مستند',
-          file_key: up.key,
-          file_name: file.name,
-          mime: up.mime,
-          size: up.size,
-        });
+      const items: DocumentItem[] = [];
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        if (!done[i]) {
+          const up = await upload(file, uploadFileKey(batchId, i));
+          done[i] = {
+            title: file.name.replace(/\.[^.]+$/, '') || 'مستند',
+            file_key: up.key,
+            file_name: file.name,
+            mime: up.mime,
+            size: up.size,
+          };
+          setUploaded({ ...done });
+        }
+        items.push(done[i]);
       }
       await api.post(documents.endpoint, documents.buildBody(items));
       setFiles([]);
+      setUploaded({});
       if (documents.collapsibleLabel) setOpen(false);
       await documents.onDone(items.length);
     } catch (e: any) {
-      documents.onError(e?.message || 'تعذر رفع المستندات');
+      /* فشل من الخادم بعد الإدراج يعني أن ملفات الدفعة نُظّفت، فأعد رفعها.
+         انقطاع الشبكة لا يمسحها: الخادم يعيد نفس المفاتيح بـidempotency. */
+      if (Number(e?.status) >= 400) setUploaded({});
+      const resume = Number(e?.status) >= 400
+        ? ' — أعد المحاولة؛ ستُرفع الملفات غير المحفوظة فقط.'
+        : Object.keys(done).length
+          ? ' — أعد المحاولة لمتابعة الدفعة من حيث توقفت دون رفع الملفات المكتملة مرة أخرى.'
+          : '';
+      documents.onError(`${e?.message || 'تعذر رفع المستندات'}${resume}`);
     } finally {
       setSaving(false);
     }
   };
 
-  const submitText = documents?.submitLabel
-    ? documents.submitLabel(files.length)
-    : 'حفظ المستند';
+  const uploadedCount = Object.keys(uploaded).length;
+  const submitText =
+    uploadedCount > 0 && !saving
+      ? `متابعة الرفع (تم ${uploadedCount} من ${files.length})`
+      : documents?.submitLabel
+        ? documents.submitLabel(files.length)
+        : 'حفظ المستند';
 
   return (
     <>
@@ -169,7 +192,10 @@ export default function MobileSessionTools({
                 accept="application/pdf,image/*"
                 multiple
                 className="hidden-input"
-                onChange={(e) => setFiles(Array.from(e.target.files || []))}
+                onChange={(e) => {
+                  setFiles(Array.from(e.target.files || []));
+                  setUploaded({});
+                }}
               />
             </label>
             {files.length > 0 && (

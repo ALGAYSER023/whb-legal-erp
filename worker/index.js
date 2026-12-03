@@ -38,6 +38,7 @@ import { handleCaseLibraryRoutes } from './cases-library-extra.js';
 import { handleCaseExtraRoutes, nextCaseNumber, nextPoaNumber, nextClientCode } from './cases-extra.js';
 import { handleClientAgencyRoutes } from './client-agencies.js';
 import { handleSmartRoutes } from './smart-upload.js';
+import { idempotentUploadKey, uploadObjectName } from './uploads.js';
 import {
   COURT_DIRECTORY,
   GOVERNORATES,
@@ -3399,7 +3400,32 @@ async function handleApi(request, env, url) {
     if (!file || typeof file === 'string') return err('لم يتم إرسال ملف');
     if (file.size > 25 * 1024 * 1024) return err('الحد الأقصى للملف 25 ميجابايت', 413);
     const d = new Date();
-    const name = (file.name || 'file').replace(/[^\w.\-\u0600-\u06FF]+/g, '_').slice(-80);
+    const name = uploadObjectName(file.name);
+    const idempotencyKey = String(form.get('idempotency_key') || '').trim();
+    if (idempotencyKey) {
+      let deterministic = '';
+      try {
+        deterministic = await idempotentUploadKey(user.id, idempotencyKey, name, d);
+      } catch (e) {
+        return err(e?.message || 'مفتاح idempotency غير صالح', 400);
+      }
+      if (deterministic) {
+        const existing = await env.FILES.head(deterministic);
+        if (existing) {
+          return json({
+            key: deterministic,
+            size: existing.size,
+            mime: existing.httpMetadata?.contentType || file.type || 'application/octet-stream',
+            deduped: true,
+          });
+        }
+        await env.FILES.put(deterministic, await file.arrayBuffer(), {
+          httpMetadata: { contentType: file.type || 'application/octet-stream' },
+          customMetadata: { uploadedBy: user.id, originalName: file.name || '' },
+        });
+        return json({ key: deterministic, size: file.size, mime: file.type || 'application/octet-stream' });
+      }
+    }
     const key = `uploads/${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${uuid()}-${name}`;
     await env.FILES.put(key, await file.arrayBuffer(), {
       httpMetadata: { contentType: file.type || 'application/octet-stream' },
