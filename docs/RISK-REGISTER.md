@@ -28,12 +28,12 @@
 | R-02 | فحص تعارض المصالح يعيد 500 دائمًا | عالية | السبب الجذري نفسه (R-01)؛ والمسار ما زال قائمًا في `worker/index.js` | AUDIT F-02 · FULL 7.1(2) |
 | R-03 | القوائم بلا `limit` تعيد صفًا واحدًا | متوسطة | `worker/index.js:4270-4275` — الافتراضي 50 والمدى 1..100 مع `Number.isFinite` | AUDIT F-03 · FULL 7.1(3) |
 | R-04 | قضية بلا `type` تعيد 500 | متوسطة | `shared/modules.js:220` يعدّ `type` و`venue_type` مطلوبين، فيرجع `cleanBody` رسالة 400 عربية | AUDIT F-04 · FULL 7.1(4) |
-| R-05 | اختبارات الأمان تفشل بكاملها | عالية | 95/95 عند `node --test tests/*.test.mjs tests/*.test.js`، ومنها 14/14 في `tests/security-audit.test.js`؛ CI يشغّل الأمر نفسه على ubuntu وwindows | TECHNICAL 4.1 |
+| R-05 | اختبارات الأمان تفشل بكاملها | عالية | 100/100 عند `node --test tests/*.test.mjs tests/*.test.js`، ومنها 14/14 في `tests/security-audit.test.js`؛ CI يشغّل الأمر نفسه على ubuntu وwindows | TECHNICAL 4.1 |
 | R-06 | CI يشغّل ملفَي اختبار فقط | عالية | `.github/workflows/ci.yml` → `node --test tests/*.test.mjs tests/*.test.js` | TECHNICAL 4.1 · FULL 7.1(5) |
 | R-07 | ثغرة عالية في حزمة `tar` | عالية | `package.json` يثبّت 8.0.5، و`npm audit --audit-level=high` يعيد 0 ثغرات (2 ديسمبر 2026) | TECHNICAL 4.6 · Dependabot |
 | R-08 | عودة معلومات متقادمة إلى التوثيق | متوسطة | `scripts/check-docs.mjs` + خطوة CI «فحص معلومات التوثيق» (تشغيل 46932975321) | ملاحظة تشغيلية |
 | R-09 | اسم المثبّت لا يحمل الإصدار الصحيح | منخفضة | `electron-builder.yml` → `artifactName: WHB-Lex-Setup-${version}.${ext}`، والبناء المحلي أنتج `WHB-Lex-Setup-1.0.0.exe` | FINAL 5(12) |
-| R-10 | لا اختبارات آلية ولا CI إطلاقًا | متوسطة | 13 ملف اختبار في `tests/` تُشغَّل كلها في CI | FULL 7.1(5) · FINAL 5(5) |
+| R-10 | لا اختبارات آلية ولا CI إطلاقًا | متوسطة | 14 ملف اختبار في `tests/` تُشغَّل كلها في CI | FULL 7.1(5) · FINAL 5(5) |
 | R-11 | تقرير فقدان الكود (حادثة 23 نوفمبر) | عالية | الشجرة كاملة على `main` (الواجهة، `worker/`، `server/`، `android/`، `electron/`)، والوسم التاريخي في التقرير | RECOVERY 1–3 |
 | R-12 | التطبيق يفتح على شاشة بيضاء / لا يتصل بالخادم | عالية | `src/App.tsx` يربط قبل أي شيء، `src/lib/auth.tsx` لا يطلق طلبات بلا خادم، وCORS يقبل أصول Capacitor، وبناء APK نجح (تشغيل 46927985541) | ملاحظة أندرويد 2 ديسمبر |
 | R-31 | توثيق مبعثر في خمس وثائق متعارضة | متوسطة | `STATUS.md` مكتوب ومرتّب بالشدّة، والتقارير الخمسة نُقلت إلى `docs/archive/` بروابط محدّثة، وحارس الروابط في CI يمنع أي رابط مكسور | خطة الدمج 2 ديسمبر |

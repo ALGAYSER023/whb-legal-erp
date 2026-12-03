@@ -15,6 +15,7 @@ import { minutesPrintHtml } from '../shared/minutes-print.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
+import { signedMinutesProblem } from './minute-seal.js';
 import { BRAND } from '../shared/brand.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
@@ -1188,6 +1189,12 @@ export async function handleArbRoutes(ctx) {
         const body = await request.json().catch(() => ({}));
         const problem = await fileStoredProblem(env, body.file_key, true);
         if (problem) return fail(`نسخة المحضر الموقّع إلزامية — ${problem}`, 400);
+        const sealProblem = await signedMinutesProblem(env, {
+          key: text(body.file_key, 500),
+          fileName: text(body.file_name, 300),
+          ref: session.minute_no,
+        });
+        if (sealProblem) return fail(`لم تُؤرشف النسخة: ${sealProblem}`, 400);
         const now = stamp();
         await env.DB.prepare(
           `UPDATE arb_sessions SET status = 'archived_locked', minutes_file_key = ?, minutes_file_name = ?,

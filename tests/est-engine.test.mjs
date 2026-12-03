@@ -24,6 +24,8 @@ import {
   majorityDate,
 } from '../worker/est-engine.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
+import QRCode from 'qrcode';
+import { minuteQrPayload } from '../shared/minute-integrity.js';
 
 const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
 const ADMIN = { id: 'u-admin', name: 'مدير المكتب', username: 'admin', role: 'admin' };
@@ -40,7 +42,15 @@ const env = {
       files.set(key, bytes);
       return { key };
     },
-    get: async (key) => (files.has(key) ? { key } : null),
+    get: async (key) =>
+      files.has(key)
+        ? {
+            key,
+            body: files.get(key),
+            arrayBuffer: async () => files.get(key),
+            httpMetadata: { contentType: 'image/png' },
+          }
+        : null,
   },
 };
 
@@ -405,6 +415,10 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.equal(keepHeirs.data.exhibits.length, 3);
   assert.equal(keepHeirs.data.exhibits[0].ref_code, 'EST-2026-001-MIN-1-H2-01');
 
+  files.set(
+    'uploads/2026/02/minute1.pdf',
+    await QRCode.toBuffer(minuteQrPayload('EST-2026-001-MIN-1', 1, 1), { width: 480, margin: 4 })
+  );
   const archived = await call('POST', `/api/est/cases/${caseId}/sessions/${sessionId}/archive`, {
     file_key: 'uploads/2026/02/minute1.pdf',
     file_name: 'محضر1.pdf',
@@ -639,12 +653,12 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.ok(fs.existsSync(path.join(tmp, 'est.db')));
 });
 
-test('محضر التركات: ثلاثون وارثًا يظهرون كاملين على صفحات أطراف قبل الكتابة', () => {
+test('محضر التركات: ثلاثون وارثًا يظهرون كاملين على صفحات أطراف قبل الكتابة', async () => {
   const heirs = Array.from(
     { length: 30 },
     (_, i) => `وارث رقم ${i + 1} — أحمد عبدالله الصبري`
   );
-  const html = minutesPrintHtml({
+  const html = await minutesPrintHtml({
     office: { name: 'مكتب النور للمحاماة' },
     kind: 'محضر جلسة فرز وقسمة',
     title: 'محضر جلسة فرز رقم 1',

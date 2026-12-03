@@ -21,6 +21,8 @@ import {
 } from '../worker/arb-engine.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
 import { runInsertBatch } from '../worker/batch.js';
+import QRCode from 'qrcode';
+import { minuteQrPayload } from '../shared/minute-integrity.js';
 
 const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
 const ADMIN = { id: 'u-admin', name: 'مدير المكتب', username: 'admin', role: 'admin' };
@@ -33,9 +35,14 @@ const env = {
   // مخزن وهمي: يكفي للتحقق من وجود مفتاح الرفع
   FILES: {
     head: async (key) => (String(key).startsWith('uploads/') ? { key } : null),
+    get: async (key) => {
+      const bytes = env.signedFiles.get(key);
+      return bytes ? { arrayBuffer: async () => bytes, httpMetadata: { contentType: 'image/png' } } : null;
+    },
     delete: async (key) => env.deletedFiles.push(key),
   },
   deletedFiles: [],
+  signedFiles: new Map(),
 };
 
 async function call(method, url, body, { user = LAWYER, perms = PERMS } = {}) {
@@ -242,6 +249,21 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
 
   const archiveNoFile = await call('POST', `/api/arb/cases/${caseId}/sessions/${session1.id}/archive`, { decisions: 'استمعت' });
   assert.equal(archiveNoFile.status, 400);
+  /* نسخة تحمل بصمة محضر آخر: تُرفض ولا تُقفل الجلسة */
+  env.signedFiles.set(
+    'uploads/2026/02/wrong.pdf',
+    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-9', 1, 1), { width: 480, margin: 4 })
+  );
+  const wrongSeal = await call('POST', `/api/arb/cases/${caseId}/sessions/${session1.id}/archive`, {
+    file_key: 'uploads/2026/02/wrong.pdf',
+    file_name: 'محضر خاطئ.pdf',
+  });
+  assert.equal(wrongSeal.status, 400);
+  assert.match(wrongSeal.data.error, /مرجع محضر آخر/);
+  env.signedFiles.set(
+    'uploads/2026/02/min1.pdf',
+    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-1', 1, 1), { width: 480, margin: 4 })
+  );
   const archived1 = await call('POST', `/api/arb/cases/${caseId}/sessions/${session1.id}/archive`, {
     decisions: 'تقديم المستندات وتحديد جلسة خبرة',
     tags: 'خبرة، مستندات',
@@ -261,6 +283,10 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
 
   const beforeArchiveAward = await call('POST', `/api/arb/cases/${caseId}/award/generate`);
   assert.equal(beforeArchiveAward.status, 409);
+  env.signedFiles.set(
+    'uploads/2026/03/min2.pdf',
+    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-2', 1, 1), { width: 480, margin: 4 })
+  );
   const archived2 = await call('POST', `/api/arb/cases/${caseId}/sessions/${s2.data.sessions[1].id}/archive`, {
     decisions: 'ختام المرافعة وحجز القضية للحكم',
     file_key: 'uploads/2026/03/min2.pdf',
@@ -362,9 +388,10 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.match(minutePrint.data, /الأطراف الحاضرون/);
   assert.match(minutePrint.data, /أمين سر الجلسة/);
   assert.match(minutePrint.data, /الصفحة/);
+  assert.equal((minutePrint.data.match(/class="min-qr"/g) || []).length, 2);
 
   /* --- كثرة الأطراف: خانات التوقيع تنتقل إلى صفحات مستقلة بدل قصّها --- */
-  const crowded = minutesPrintHtml({
+  const crowded = await minutesPrintHtml({
     office: { name: 'مكتب النور للمحاماة' },
     kind: 'محضر جلسة تحكيم',
     title: 'محضر جلسة تحكيم رقم 1',
@@ -385,7 +412,7 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
 
   /* --- ستة موقّعين وأسماء طويلة: العدد المطلوب يبقى كليًا وكل الأسماء تظهر --- */
   const longNames = Array.from({ length: 20 }, (_, i) => `الموقّع رقم ${i + 1} — ${'اسم طويل '.repeat(3)}`);
-  const longMinute = minutesPrintHtml({
+  const longMinute = await minutesPrintHtml({
     office: { name: 'مكتب النور للمحاماة' },
     title: 'محضر جلسة تحكيم رقم 1',
     ref: 'ARB-2026-001-MIN-1',
@@ -493,6 +520,10 @@ test('حذف مسودة جلسة: متاح للمحامي ومسجَّل في س
   assert.equal(again.data.sessions[0].seq, 1);
 
   /* المحضر المؤرشف يبقى محميًا من الحذف */
+  env.signedFiles.set(
+    'uploads/2026/05/min3.pdf',
+    await QRCode.toBuffer(minuteQrPayload(again.data.sessions[0].minute_no, 1, 1), { width: 480, margin: 4 })
+  );
   const archived = await call(
     'POST',
     `/api/arb/cases/${caseId}/sessions/${again.data.sessions[0].id}/archive`,

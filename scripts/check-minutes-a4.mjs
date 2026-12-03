@@ -18,13 +18,15 @@ import { dirname, join } from 'node:path';
 import { chromium } from 'playwright';
 import * as mupdf from 'mupdf';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
+import { minuteSealProblem } from '../shared/minute-integrity.js';
+import { scanMinuteQrCodes } from '../worker/minute-qr-scan.js';
 
 const HEIRS = Array.from(
   { length: 30 },
   (_, i) => `الوارث ${i + 1}: عبدالله محمد أحمد عبدالرحمن الصبري الحسني الصنعاني`
 );
 
-const html = minutesPrintHtml({
+const html = await minutesPrintHtml({
   office: { name: 'مكتب النور للمحاماة', phone: '777000111', address: 'صنعاء' },
   kind: 'محضر جلسة فرز وقسمة',
   title: 'محضر جلسة فرز رقم 1',
@@ -172,6 +174,10 @@ const bounds = pdf.loadPage(0).getBounds();
 if (Math.abs(bounds[2] - 595) > 2 || Math.abs(bounds[3] - 842) > 2) {
   problems.push(`مقاس PDF ليس A4: ${Math.round(bounds[2])}×${Math.round(bounds[3])}pt`);
 }
+/* البصمة يجب أن تبقى قابلة للمسح من PDF المطبوع نفسه، لا من HTML فقط */
+const sealed = await scanMinuteQrCodes(readFileSync(pdfPath), 'application/pdf', 'minutes-30.pdf');
+const sealProblem = minuteSealProblem(sealed.codes, { ref: 'EST-2026-001-MIN-1', pageCount: pdfPages });
+if (sealProblem) problems.push(`بصمة الصفحات: ${sealProblem}`);
 rmSync(dirname(pdfPath), { recursive: true, force: true });
 
 if (problems.length) {
@@ -185,5 +191,5 @@ const worst = report.reduce(
   0
 );
 console.log(
-  `✔ فحص طباعة A4: ${report.length} صفحة، ${HEIRS.length} وارثًا، أقصى نهاية صف ${worst}px من أعلى الورقة، PDF مطابق لعدد الأوراق.`
+  `✔ فحص طباعة A4: ${report.length} صفحة، ${HEIRS.length} وارثًا، أقصى نهاية صف ${worst}px من أعلى الورقة، PDF مطابق لعدد الأوراق، وبصمات QR الـ${sealed.codes.length} مقروءة ومطابقة.`
 );

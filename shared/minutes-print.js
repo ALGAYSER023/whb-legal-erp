@@ -19,6 +19,7 @@ import {
   normalizeOffice,
 } from './letterhead-theme.js';
 import { normalizeMinutePages } from './minute-pages.js';
+import { minuteQrPayload, minuteQrSvg } from './minute-integrity.js';
 
 const esc = (v) =>
   String(v ?? '')
@@ -258,7 +259,7 @@ function paginateParties(sections) {
  * @param {string} opts.note        ملاحظة أسفل آخر صفحة
  * @param {number} opts.pages       عدد صفحات الكتابة والتوقيع المطلوب (تضاف صفحات الأطراف عند الحاجة)
  */
-export function minutesPrintHtml({
+export async function minutesPrintHtml({
   office: officeInput,
   kind = 'محضر جلسة',
   title = 'نموذج محضر جلسة',
@@ -292,7 +293,15 @@ export function minutesPrintHtml({
   const totalPages = writingPages + infoSheets + signatureSheetList.length;
   const htmlPages = [];
 
-  const renderWritingPage = (index) => {
+  /* بصمة كل صفحة: المرجع + رقمها + مجموع الصفحات، في رمز QR داخل الورقة */
+  const sealFor = async (pageNumber) => {
+    const svg = await minuteQrSvg(minuteQrPayload(ref, pageNumber, totalPages));
+    return `<div class="min-qr" title="بصمة الصفحة ${pageNumber} من ${totalPages}">
+      ${svg}<span dir="ltr">${esc(ref)} · ${pageNumber}/${totalPages}</span>
+    </div>`;
+  };
+
+  const renderWritingPage = async (index) => {
     const first = index === 0;
     const lastWriting = index === writingPages - 1;
     const pageNumber = first ? 1 : 1 + infoSheets + index;
@@ -306,6 +315,7 @@ export function minutesPrintHtml({
       : first && hasPartyPages
         ? Math.max(2, linesFor(0, writingPages) - Math.ceil(firstPartyRows / 2))
         : linesFor(index, writingPages);
+    const seal = await sealFor(pageNumber);
     const partiesContent = first
       ? hasPartyPages
         ? partyBlocksHtml(partyPages[0].blocks)
@@ -328,13 +338,15 @@ export function minutesPrintHtml({
       }
       ${ruled(lines)}
       ${showInlineSignatures ? `${signatureGrid(groups)}${note ? `<div class="min-note">${esc(note)}</div>` : ''}` : ''}
+      ${seal}
       ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
     </div>`);
   };
 
-  const renderPartyPage = (pageIndex) => {
+  const renderPartyPage = async (pageIndex) => {
     const pageNumber = 1 + pageIndex;
     const pageLabel = `${esc(title)} — صفحة ${pageNumber} من ${totalPages}`;
+    const seal = await sealFor(pageNumber);
     htmlPages.push(`<div class="sheet minute-sheet min-info-sheet">
       ${letterheadHeaderHtml(office)}
       <div class="min-band">
@@ -344,22 +356,25 @@ export function minutesPrintHtml({
       <div class="min-cont">بيانات الأطراف — تابع</div>
       <div class="min-ref">${esc(kind)}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>
       <div class="min-parties">${partyBlocksHtml(partyPages[pageIndex].blocks)}</div>
+      ${seal}
       ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
     </div>`);
   };
 
-  renderWritingPage(0);
+  await renderWritingPage(0);
   for (let pageIndex = 1; pageIndex < partyPages.length; pageIndex += 1) {
-    renderPartyPage(pageIndex);
+    await renderPartyPage(pageIndex);
   }
   for (let index = 1; index < writingPages; index += 1) {
-    renderWritingPage(index);
+    await renderWritingPage(index);
   }
 
-  signatureSheetList.forEach((sheet, index) => {
+  for (let index = 0; index < signatureSheetList.length; index += 1) {
+    const sheet = signatureSheetList[index];
     const pageNumber = writingPages + infoSheets + index + 1;
     const lastSignatureSheet = index === signatureSheetList.length - 1;
     const pageLabel = `${esc(title)} — صفحة ${pageNumber} من ${totalPages}`;
+    const seal = await sealFor(pageNumber);
     htmlPages.push(`<div class="sheet minute-sheet min-signature-sheet">
       ${letterheadHeaderHtml(office)}
       <div class="min-band">
@@ -370,9 +385,10 @@ export function minutesPrintHtml({
       <div class="min-ref">${esc(kind)}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>
       ${signatureGrid(sheet.groups)}
       ${lastSignatureSheet && note ? `<div class="min-note">${esc(note)}</div>` : ''}
+      ${seal}
       ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
     </div>`);
-  });
+  }
 
   return `<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
@@ -405,6 +421,10 @@ export function minutesPrintHtml({
   .min-signature-sheet .sig-group { padding: 1.4mm 2.4mm 2mm; }
   .min-signature-sheet .sig-space { height: 9mm; }
   .min-note { margin-top: 3mm; font-size: 8.6pt; color: #5b6577; text-align: center; }
+  .min-qr { position: absolute; right: 9mm; bottom: 5mm; width: 16mm; display: flex; flex-direction: column; align-items: center; gap: .4mm; background: #fff; padding: .5mm; z-index: 2; }
+  .minute-sheet .lh-foot-lines { padding-right: 18mm; }
+  .min-qr svg { width: 14mm; height: 14mm; display: block; }
+  .min-qr span { font-size: 4.6pt; color: #5b6577; white-space: nowrap; max-width: 17mm; overflow: hidden; }
   .actions { position: fixed; inset-inline-start: 16px; bottom: 16px; display: flex; gap: 10px; align-items: center; background: #fff; padding: 8px 12px; border-radius: 10px; box-shadow: 0 8px 24px rgba(13,31,66,.18); }
   .actions button { font-family: inherit; background: #0d1f42; color: #fff; border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer; }
   .actions .hint { font-size: 11px; color: #5b6577; max-width: 280px; }
