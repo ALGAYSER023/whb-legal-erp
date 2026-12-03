@@ -255,7 +255,7 @@ function PartiesTab({ id, parties, arbitrators, canEdit, run }: any) {
         />
         {canEdit && (
           <div className="modal-foot">
-            <button className="btn primary" onClick={() => run(() => api.put(`/arbitration/${id}/parties`, { items: partyRows }), 'حُفظ الأطراف.')}>
+            <button className="btn success" onClick={() => run(() => api.put(`/arbitration/${id}/parties`, { items: partyRows }), 'حُفظ الأطراف.')}>
               حفظ الأطراف
             </button>
           </div>
@@ -286,7 +286,7 @@ function PartiesTab({ id, parties, arbitrators, canEdit, run }: any) {
         />
         {canEdit && (
           <div className="modal-foot">
-            <button className="btn primary" onClick={() => run(() => api.put(`/arbitration/${id}/arbitrators`, { items: arbRows }), 'حُفظت الهيئة.')}>
+            <button className="btn success" onClick={() => run(() => api.put(`/arbitration/${id}/arbitrators`, { items: arbRows }), 'حُفظت الهيئة.')}>
               حفظ الهيئة
             </button>
           </div>
@@ -449,7 +449,7 @@ function MinuteDialog({ id, session, onClose, onSaved }: any) {
           <button type="button" className="btn ghost" onClick={onClose}>
             إلغاء
           </button>
-          <button className="btn primary">حفظ المحضر</button>
+          <button className="btn success">حفظ المحضر</button>
         </footer>
       </form>
     </div>
@@ -469,7 +469,7 @@ function DraftTab({ id, draft, sections, canEdit, run }: any) {
         <h3>مذكرة التحكيم</h3>
         <div className="actions">
           <span className="pill">{draft?.status || 'لم تُحرَّر'}</span>
-          <a className="btn ghost small" href={printUrl(`/arbitration/${id}/draft/print`)} target="_blank" rel="noreferrer">
+          <a className="btn gold small" href={printUrl(`/arbitration/${id}/draft/print`)} target="_blank" rel="noreferrer">
             طباعة على الترويسة
           </a>
         </div>
@@ -487,7 +487,7 @@ function DraftTab({ id, draft, sections, canEdit, run }: any) {
       {canEdit && (
         <div className="modal-foot">
           <button
-            className="btn primary"
+            className="btn success"
             onClick={() =>
               run(
                 () => api.put(`/arbitration/${id}/draft`, { sections: values, status: draft?.status === 'معتمدة' ? 'معتمدة' : 'مسودة' }),
@@ -518,7 +518,7 @@ function AgreementTab({ id, agreement, canEdit, run }: any) {
         <h3>اتفاقية التحكيم</h3>
         <div className="actions">
           <span className="pill">{agreement?.signed_key ? 'موقعة' : 'مسودة'}</span>
-          <a className="btn ghost small" href={printUrl(`/arbitration/${id}/agreement/print`)} target="_blank" rel="noreferrer">
+          <a className="btn gold small" href={printUrl(`/arbitration/${id}/agreement/print`)} target="_blank" rel="noreferrer">
             طباعة على الترويسة
           </a>
         </div>
@@ -547,7 +547,7 @@ function AgreementTab({ id, agreement, canEdit, run }: any) {
       )}
       {canEdit && (
         <div className="modal-foot">
-          <button className="btn primary" onClick={() => run(() => api.put(`/arbitration/${id}/agreement`, form), 'حُفظت الاتفاقية.')}>
+          <button className="btn success" onClick={() => run(() => api.put(`/arbitration/${id}/agreement`, form), 'حُفظت الاتفاقية.')}>
             حفظ الاتفاقية
           </button>
           <label className="btn ghost">
@@ -644,7 +644,7 @@ function AwardTab({ id, award, canEdit, run }: any) {
       )}
       {canEdit && (
         <div className="modal-foot">
-          <button className="btn primary" onClick={() => run(() => api.put(`/arbitration/${id}/award`, form), 'حُفظ الحكم.')}>
+          <button className="btn success" onClick={() => run(() => api.put(`/arbitration/${id}/award`, form), 'حُفظ الحكم.')}>
             حفظ الحكم
           </button>
           <label className="btn ghost">

@@ -52,7 +52,6 @@ let tray = null;
 let server = null;
 let isQuitting = false;
 let starting = false;
-let trayHintShown = false;
 
 /* ------------------------------------------------------------------ */
 /* أدوات مساعدة                                                        */
@@ -148,71 +147,10 @@ function showAbout() {
       `الخادم المحلي: http://127.0.0.1:${port}\n` +
       `مجلد البيانات: ${DATA_DIR}\n` +
       `سجل الخادم: ${LOG_FILE}\n\n` +
-      'يعمل النظام دون إنترنت على شبكة المكتب. الخادم يستمر بعد إغلاق النافذة.',
+      'يعمل النظام دون إنترنت على شبكة المكتب. إغلاق النافذة يوقف الخادم ويخرج من البرنامج بأمان.',
     buttons: ['حسنًا'],
     icon: iconImage(64) || undefined,
   });
-}
-
-function buildMenu() {
-  const template = [
-    {
-      label: 'ملف',
-      submenu: [
-        { label: 'طباعة…', accelerator: 'CmdOrCtrl+P', click: printCurrent },
-        { type: 'separator' },
-        {
-          label: 'فتح نسخة المتصفح',
-          accelerator: 'CmdOrCtrl+Shift+O',
-          click: () => server && shell.openExternal(server.url),
-        },
-        { label: 'فتح مجلد البيانات', click: () => shell.openPath(DATA_DIR) },
-        { type: 'separator' },
-        { label: 'إخفاء النافذة', accelerator: 'CmdOrCtrl+W', click: () => mainWindow && mainWindow.hide() },
-        {
-          label: 'إيقاف الخادم والخروج',
-          accelerator: 'CmdOrCtrl+Q',
-          click: () => quitApplication(),
-        },
-      ],
-    },
-    {
-      label: 'تحرير',
-      submenu: [
-        { role: 'undo', label: 'تراجع' },
-        { role: 'redo', label: 'إعادة' },
-        { type: 'separator' },
-        { role: 'cut', label: 'قص' },
-        { role: 'copy', label: 'نسخ' },
-        { role: 'paste', label: 'لصق' },
-        { role: 'selectAll', label: 'تحديد الكل' },
-      ],
-    },
-    {
-      label: 'عرض',
-      submenu: [
-        { role: 'reload', label: 'إعادة تحميل' },
-        { role: 'forceReload', label: 'إعادة تحميل كاملة' },
-        { type: 'separator' },
-        { role: 'resetZoom', label: 'الحجم الطبيعي' },
-        { role: 'zoomIn', label: 'تكبير' },
-        { role: 'zoomOut', label: 'تصغير' },
-        { type: 'separator' },
-        { role: 'togglefullscreen', label: 'ملء الشاشة' },
-        ...(IS_PACKAGED ? [] : [{ role: 'toggleDevTools', label: 'أدوات المطوّر' }]),
-      ],
-    },
-    {
-      label: 'مساعدة',
-      submenu: [
-        { label: 'نسخ عنوان الشبكة المحلية', click: copyLanAddress },
-        { label: 'فتح عنوان الشبكة في المتصفح', click: () => server && shell.openExternal(primaryLanUrl()) },
-        { type: 'separator' },
-        { label: 'حول البرنامج', click: showAbout },
-      ],
-    },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 /* ------------------------------------------------------------------ */
@@ -259,17 +197,6 @@ function createTray() {
   });
 }
 
-function notifyHidden() {
-  if (trayHintShown || !tray || process.platform !== 'win32') return;
-  trayHintShown = true;
-  tray.displayBalloon({
-    title: APP_TITLE,
-    content:
-      'النافذة مخفية الآن، والخادم يعمل في الخلفية لخدمة أجهزة المكتب. لإيقافه استخدم أيقونة شريط المهام ← إيقاف الخادم والخروج.',
-    iconType: 'info',
-  });
-}
-
 /* ------------------------------------------------------------------ */
 /* النافذة                                                             */
 /* ------------------------------------------------------------------ */
@@ -282,8 +209,12 @@ function createWindow() {
     title: APP_TITLE,
     icon: iconImage(256) || undefined,
     show: false,
-    backgroundColor: '#0f2a24',
-    autoHideMenuBar: false,
+    frame: false,
+    titleBarStyle: 'hidden',
+    backgroundColor: '#0f172a',
+    autoHideMenuBar: true,
+    thickFrame: true,
+    roundedCorners: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -301,12 +232,24 @@ function createWindow() {
     mainWindow.focus();
   });
 
+  /* زر الإغلاق المخصص يخرج من البرنامج ويوقف الخادم، ولا يترك النافذة مخفية. */
   mainWindow.on('close', (event) => {
     if (isQuitting) return;
     event.preventDefault();
-    mainWindow.hide();
-    notifyHidden();
+    quitApplication();
   });
+
+  const sendWindowState = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('whb:window-state', {
+      maximized: mainWindow.isMaximized(),
+      fullScreen: mainWindow.isFullScreen(),
+    });
+  };
+  mainWindow.on('maximize', sendWindowState);
+  mainWindow.on('unmaximize', sendWindowState);
+  mainWindow.on('enter-full-screen', sendWindowState);
+  mainWindow.on('leave-full-screen', sendWindowState);
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -421,9 +364,16 @@ async function restartServer() {
 }
 
 async function quitApplication() {
+  if (isQuitting) return;
   isQuitting = true;
   try {
-    if (server) await server.stop();
+    if (server) {
+      /* مهلة قصيرة: لا نُبقي البرنامج معلّقًا إن لم يستجب الخادم أثناء الإغلاق. */
+      await Promise.race([
+        server.stop(),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    }
   } catch {
     /* ignore */
   }
@@ -448,6 +398,28 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('activate', showWindow);
+
+  /* أزرار شريط العنوان المخصص — لا تُقبل إلا من نافذة التطبيق الرئيسية. */
+  const senderWindow = (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return win && win === mainWindow ? win : null;
+  };
+  ipcMain.on('whb:window-minimize', (event) => {
+    senderWindow(event)?.minimize();
+  });
+  ipcMain.on('whb:window-toggle-maximize', (event) => {
+    const win = senderWindow(event);
+    if (!win) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  });
+  ipcMain.on('whb:window-close', (event) => {
+    if (senderWindow(event)) quitApplication();
+  });
+  ipcMain.handle('whb:window-is-maximized', (event) => {
+    const win = senderWindow(event);
+    return Boolean(win && win.isMaximized());
+  });
 
   /* تصدير PDF من HTML عبر Chromium نفسه: حروف عربية متصلة، أكليشة كاملة */
   ipcMain.handle('whb:export-pdf', async (_event, payload = {}) => {
@@ -507,7 +479,7 @@ if (!app.requestSingleInstanceLock()) {
       starting = true;
       await startServer();
       starting = false;
-      buildMenu();
+      Menu.setApplicationMenu(null);
       createWindow();
       createTray();
     } catch (e) {

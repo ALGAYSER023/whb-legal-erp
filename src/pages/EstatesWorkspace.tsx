@@ -641,10 +641,10 @@ function FileTab({ data, id, canEdit, run }: { data: any; id: string; canEdit: b
           </Field>
         </div>
         <div className="module-tools" style={{ marginTop: 10 }}>
-          <button className="btn primary" disabled={!canEdit} onClick={save}>
+          <button className="btn success" disabled={!canEdit} onClick={save}>
             حفظ البيانات
           </button>
-          <a className="btn ghost small" href={printUrl(`/est/cases/${id}/print/case`)} target="_blank" rel="noreferrer">
+          <a className="btn gold small" href={printUrl(`/est/cases/${id}/print/case`)} target="_blank" rel="noreferrer">
             🖨 طباعة الغلاف
           </a>
         </div>
@@ -679,7 +679,7 @@ function FileTab({ data, id, canEdit, run }: { data: any; id: string; canEdit: b
         <p className={data.case.proof_file_key ? 'ok small' : 'muted small'}>
           {data.case.proof_file_key ? '✓ وثيقة إثبات صفة الورثة مؤرشفة — يمكن جدولة جلسات الفرز.' : '⚠ لا تُجدول جلسة فرز قبل رفع وثيقة إثبات صفة الورثة.'}
         </p>
-        <button className="btn primary" disabled={!canEdit} onClick={save}>
+        <button className="btn success" disabled={!canEdit} onClick={save}>
           حفظ الوثائق
         </button>
       </div>
@@ -705,7 +705,7 @@ function FileTab({ data, id, canEdit, run }: { data: any; id: string; canEdit: b
           />
         </div>
         <button
-          className="btn primary"
+          className="btn success"
           disabled={!canEdit}
           onClick={() => run(() => api.put(`/est/cases/${id}/draft`, draft), 'حُفظت كتل الصياغة.')}
         >
@@ -1614,7 +1614,7 @@ function DistributionsTab({ data, id, canEdit, run }: { data: any; id: string; c
                   </a>
                 </>
               ) : (
-                <a className="btn ghost small" href={printUrl(`/est/cases/${id}/print/${kind}`)} target="_blank" rel="noreferrer">
+                <a className="btn gold small" href={printUrl(`/est/cases/${id}/print/${kind}`)} target="_blank" rel="noreferrer">
                   🖨 طباعة
                 </a>
               )}

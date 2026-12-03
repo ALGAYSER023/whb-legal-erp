@@ -928,7 +928,7 @@ function MinuteDialog({ estateId, session, onClose, onSaved }: any) {
           <button type="button" className="btn ghost" onClick={onClose}>
             إلغاء
           </button>
-          <button className="btn primary" disabled={busy}>
+          <button className="btn success" disabled={busy}>
             {busy ? 'جارٍ الحفظ…' : 'حفظ المحضر'}
           </button>
         </footer>

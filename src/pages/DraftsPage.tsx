@@ -815,7 +815,7 @@ export default function DraftsPage() {
             إدراج قالب {form.kind}
           </button>
           {!locked && (
-            <button type="button" className="btn primary" onClick={save} disabled={busy}>
+            <button type="button" className="btn success" onClick={save} disabled={busy}>
               {busy ? 'جارٍ الحفظ…' : form.id ? 'حفظ التعديل' : 'حفظ المستند'}
             </button>
           )}
@@ -831,7 +831,7 @@ export default function DraftsPage() {
           )}
           <button
             type="button"
-            className="btn"
+            className="btn gold"
             disabled={!form.id}
             onClick={() => form.id && window.open(printUrl(`/drafts/${form.id}/print`), '_blank', 'noopener')}
             title={

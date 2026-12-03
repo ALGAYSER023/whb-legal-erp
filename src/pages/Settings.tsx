@@ -590,7 +590,7 @@ export default function Settings() {
           </div>
           {saved && <div className="ok">{saved}</div>}
           <footer className="modal-foot">
-            <button className="btn primary">حفظ التغييرات</button>
+            <button className="btn success">حفظ التغييرات</button>
           </footer>
         </form>
       )}
@@ -658,7 +658,7 @@ export default function Settings() {
             </div>
             {saved && <div className="ok">{saved}</div>}
             <footer className="modal-foot">
-              <button className="btn primary">حفظ الأكليشة</button>
+              <button className="btn success">حفظ الأكليشة</button>
             </footer>
           </form>
         </div>
@@ -858,7 +858,7 @@ export default function Settings() {
           </p>
           {saved && <div className="ok">{saved}</div>}
           <footer className="modal-foot">
-            <button className="btn primary">حفظ إعدادات التنبيهات</button>
+            <button className="btn success">حفظ إعدادات التنبيهات</button>
           </footer>
         </form>
       )}

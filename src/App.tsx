@@ -2,8 +2,11 @@ import { useState } from 'react';
 import { Route, Routes, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { api } from './lib/api';
-import { NAV, ROLE_LABELS, navLabel } from '../shared/modules.js';
+import { NAV, ROLE_LABELS } from '../shared/modules.js';
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronLeft, Home, Menu } from 'lucide-react';
 import NavIcon from './components/NavIcon';
+import DesktopTitlebar from './components/DesktopTitlebar';
+import Breadcrumbs from './components/Breadcrumbs';
 import BrandLogo, { BrandMark } from './components/BrandLogo';
 import LicenseNotice from './components/LicenseNotice';
 import NotificationBell from './components/NotificationBell';
@@ -31,6 +34,7 @@ import ClientPage from './pages/ClientPage';
 import DraftsPage from './pages/DraftsPage';
 import LegalLibraryPage from './pages/LegalLibraryPage';
 import { getServerUrl, isNativeApp } from './lib/connection';
+import { isElectronDesktop } from './lib/desktop';
 
 const PERM_OF: Record<string, string> = {
   '/': 'read',
@@ -67,8 +71,12 @@ function Shell({ children }: { children: React.ReactNode }) {
   const active = (path: string) =>
     location.pathname === path || (path !== '/' && location.pathname.startsWith(`${path}/`));
 
+  const desktop = isElectronDesktop();
+
   return (
-    <div className="app">
+    <div className={desktop ? 'desktop-shell' : undefined}>
+      {desktop && <DesktopTitlebar />}
+      <div className="app">
       <aside className={`sidebar${open ? ' open' : ''}`}>
         <div className="brand">
           <BrandLogo size={42} />
@@ -84,7 +92,9 @@ function Shell({ children }: { children: React.ReactNode }) {
                 >
                   <NavIcon name={item.icon} />
                   <span>{item.label}</span>
-                  <span className="nav-caret">{secretariatOpen ? '▾' : '◂'}</span>
+                  <span className="nav-caret">
+                    {secretariatOpen ? <ChevronDown size={14} /> : <ChevronLeft size={14} />}
+                  </span>
                 </button>
                 {secretariatOpen && (
                   <div className="nav-children">
@@ -135,18 +145,50 @@ function Shell({ children }: { children: React.ReactNode }) {
       <main className="main">
         <header className="topbar">
           <button className="icon-btn menu" onClick={() => setOpen((v) => !v)} aria-label="القائمة">
-            ☰
+            <Menu size={18} />
           </button>
-          <h1>{navLabel(location.pathname) || 'نظام المكتب'}</h1>
-          <GlobalSearchBar />
-          <NotificationBell />
-          <span className="today">{new Date().toLocaleDateString('ar-LY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+          <div className="topbar-nav" aria-label="أزرار التنقل">
+            <button
+              type="button"
+              className="topbar-icon"
+              title="الرئيسية / لوحة التحكم"
+              aria-label="الرئيسية / لوحة التحكم"
+              onClick={() => navigate('/')}
+            >
+              <Home size={17} />
+            </button>
+            <button
+              type="button"
+              className="topbar-icon"
+              title="رجوع للخلف"
+              aria-label="رجوع للخلف"
+              onClick={() => navigate(-1)}
+            >
+              <ArrowRight size={18} />
+            </button>
+            <button
+              type="button"
+              className="topbar-icon"
+              title="تقدم للأمام"
+              aria-label="تقدم للأمام"
+              onClick={() => navigate(1)}
+            >
+              <ArrowLeft size={18} />
+            </button>
+          </div>
+          <Breadcrumbs />
+          <div className="topbar-tools">
+            <GlobalSearchBar />
+            <NotificationBell />
+            <span className="today">{new Date().toLocaleDateString('ar-LY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+          </div>
         </header>
         <div className="content">
           <LicenseNotice />
           {children}
         </div>
       </main>
+      </div>
     </div>
   );
 }

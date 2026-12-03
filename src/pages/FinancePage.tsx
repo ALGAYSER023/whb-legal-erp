@@ -140,7 +140,7 @@ export default function FinancePage() {
             تُستخدم الأسعار لتحويل الحركات إلى الريال اليمني في الإجماليات، وتُحفظ مع كل حركة جديدة.
           </p>
           <div className="modal-foot">
-            <button className="btn primary" disabled={savingRates}>
+            <button className="btn success" disabled={savingRates}>
               {savingRates ? 'جارٍ الحفظ…' : 'حفظ الأسعار'}
             </button>
           </div>

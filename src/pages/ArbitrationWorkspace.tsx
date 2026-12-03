@@ -364,7 +364,7 @@ export default function ArbitrationWorkspace() {
                   </p>
                 </div>
                 <div className="arb-head-actions">
-                  <button className="btn ghost small" onClick={() => openPrint(selected.id, 'case')}>
+                  <button className="btn gold small" onClick={() => openPrint(selected.id, 'case')}>
                     🖨 طباعة الملف
                   </button>
                 </div>
@@ -740,7 +740,7 @@ function FileTab({ data, canEdit, run, id }: { data: AnyRow; canEdit: boolean; r
           </div>
         </div>
         {canEdit && !locked && (
-          <button className="btn primary" onClick={save} disabled={saving}>
+          <button className="btn success" onClick={save} disabled={saving}>
             {saving ? 'جارٍ الحفظ…' : 'حفظ بيانات الملف'}
           </button>
         )}
@@ -788,7 +788,7 @@ function PartiesEditor({ parties, canEdit, onSave }: { parties: AnyRow[]; canEdi
           <button className="btn ghost small" onClick={() => setItems((prev) => [...prev, { side: 'RE', name: '' }])}>
             ＋ إضافة طرف
           </button>
-          <button className="btn primary small" onClick={() => onSave(items.filter((p) => String(p.name || '').trim()))}>
+          <button className="btn success small" onClick={() => onSave(items.filter((p) => String(p.name || '').trim()))}>
             حفظ الأطراف
           </button>
         </div>
@@ -846,7 +846,7 @@ function TribunalEditor({ data, canEdit, onSave }: { data: AnyRow; canEdit: bool
             ＋ إضافة محكم
           </button>
           <button
-            className="btn primary small"
+            className="btn success small"
             onClick={() => onSave({ tribunal_type: type, secretary, arbitrators: rows.filter((r) => String(r.name || '').trim()) })}
           >
             حفظ الهيئة
@@ -947,7 +947,7 @@ function SessionsTab({
               </div>
               <div className="row-actions">
                 <span className={`pill ${archived ? 'ok' : 'warn'}`}>{archived ? 'مؤرشف ومقفل' : 'مسودة'}</span>
-                <button className="btn ghost small" onClick={() => openPrint(id, 'minutes', `?session=${s.id}&pages=${pages}`)}>
+                <button className="btn gold small" onClick={() => openPrint(id, 'minutes', `?session=${s.id}&pages=${pages}`)}>
                   🖨 طباعة المحضر ({pages} صفحات)
                 </button>
                 {!archived && canEdit && !locked && (
