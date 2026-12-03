@@ -12,6 +12,7 @@
 
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
+import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
@@ -532,6 +533,19 @@ function tribunalTable(arbitrators, secretary) {
   return `${list}${secretary ? `<p style="font-size:12px">أمين سر الجلسات: ${esc(secretary)}</p>` : ''}`;
 }
 
+/** أسماء خانات التوقيع المتوقعة — مصدر واحد للطباعة والتحقق عند الأرشفة */
+export function arbMinuteSignatureGroups(data) {
+  const parties = (data?.parties || []).filter((p) => p?.name);
+  const tribunal = (data?.tribunal?.arbitrators || []).filter((a) => a?.name);
+  const secretary = String(data?.case?.secretary || '').trim();
+  const partyNames = parties.map((p) => `${p.name}${p.representative ? ` (${p.representative})` : ''}`);
+  return [
+    { label: 'الأطراف الحاضرون', names: partyNames.length ? partyNames : ['الطرف الأول', 'الطرف الثاني'] },
+    { label: 'أعضاء هيئة التحكيم', names: tribunal.length ? tribunal.map((a) => `${a.name}${a.role ? ` — ${a.role}` : ''}`) : ['—'] },
+    { label: 'أمين سر الجلسة', names: [secretary || '—'] },
+  ];
+}
+
 async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
   const office = await arbOffice(env);
   const c = data.case;
@@ -563,12 +577,7 @@ async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
     },
   ];
 
-  const partyNames = parties.filter((p) => p?.name).map((p) => `${p.name}${p.representative ? ` (${p.representative})` : ''}`);
-  const signatureGroups = [
-    { label: 'الأطراف الحاضرون', names: partyNames.length ? partyNames : ['الطرف الأول', 'الطرف الثاني'] },
-    { label: 'أعضاء هيئة التحكيم', names: tribunal.length ? tribunal.map((a) => `${a.name}${a.role ? ` — ${a.role}` : ''}`) : ['—'] },
-    { label: 'أمين سر الجلسة', names: [secretary || '—'] },
-  ];
+  const signatureGroups = arbMinuteSignatureGroups(data);
 
   return minutesPrintHtml({
     office,
@@ -1189,10 +1198,12 @@ export async function handleArbRoutes(ctx) {
         const body = await request.json().catch(() => ({}));
         const problem = await fileStoredProblem(env, body.file_key, true);
         if (problem) return fail(`نسخة المحضر الموقّع إلزامية — ${problem}`, 400);
+        const expectedSeal = await signatureManifest(arbMinuteSignatureGroups(await loadCase(env, caseId)));
         const sealProblem = await signedMinutesProblem(env, {
           key: text(body.file_key, 500),
           fileName: text(body.file_name, 300),
           ref: session.minute_no,
+          expected: expectedSeal,
         });
         if (sealProblem) return fail(`لم تُؤرشف النسخة: ${sealProblem}`, 400);
         const now = stamp();

@@ -22,10 +22,11 @@ import {
   areaFromSqm,
   surveyObjectionDue,
   majorityDate,
+  estMinuteSignatureGroups,
 } from '../worker/est-engine.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
 import QRCode from 'qrcode';
-import { minuteQrPayload } from '../shared/minute-integrity.js';
+import { minuteQrPayload, signatureManifest } from '../shared/minute-integrity.js';
 
 const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
 const ADMIN = { id: 'u-admin', name: 'مدير المكتب', username: 'admin', role: 'admin' };
@@ -415,9 +416,11 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.equal(keepHeirs.data.exhibits.length, 3);
   assert.equal(keepHeirs.data.exhibits[0].ref_code, 'EST-2026-001-MIN-1-H2-01');
 
+  const estData = (await call('GET', `/api/est/cases/${caseId}`)).data;
+  const expectedSeal = await signatureManifest(estMinuteSignatureGroups(estData));
   files.set(
     'uploads/2026/02/minute1.pdf',
-    await QRCode.toBuffer(minuteQrPayload('EST-2026-001-MIN-1', 1, 1), { width: 480, margin: 4 })
+    await QRCode.toBuffer(minuteQrPayload('EST-2026-001-MIN-1', 1, 1, expectedSeal), { width: 480, margin: 4 })
   );
   const archived = await call('POST', `/api/est/cases/${caseId}/sessions/${sessionId}/archive`, {
     file_key: 'uploads/2026/02/minute1.pdf',

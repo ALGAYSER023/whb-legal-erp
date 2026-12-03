@@ -16,6 +16,7 @@ import { buildEstatePdf } from './pdf-estate.js';
 import { SIGNER_CAPACITIES, capacityGap, caseCapacityText, capacityBlockMessage } from '../shared/signer-capacity.js';
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
+import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
@@ -1084,6 +1085,18 @@ async function printInventory(env, data) {
   });
 }
 
+/** أسماء خانات التوقيع المتوقعة — مصدر واحد للطباعة والتحقق عند الأرشفة */
+export function estMinuteSignatureGroups(data) {
+  const experts = (data?.experts || []).filter((e) => e?.name);
+  const heirs = (data?.heirs || []).filter((h) => h?.name);
+  const secretary = experts.find((e) => /أمين سر/.test(String(e.role || '')))?.name || '';
+  return [
+    { label: 'الأطراف الحاضرون (الورثة)', names: heirs.length ? heirs.map((h) => `${h.name}${h.relation ? ` — ${h.relation}` : ''}`) : ['—'] },
+    { label: 'عدول القسمة والخبراء', names: experts.length ? experts.map((e) => `${e.name}${e.role ? ` — ${e.role}` : ''}`) : ['—'] },
+    { label: 'أمين سر الجلسة', names: [secretary || '—'] },
+  ];
+}
+
 async function printMinutes(env, data, session, { pages = 3 } = {}) {
   const office = await estOffice(env);
   const c = data.case;
@@ -1109,14 +1122,7 @@ async function printMinutes(env, data, session, { pages = 3 } = {}) {
     },
   ];
 
-  const signatureGroups = [
-    { label: 'الأطراف الحاضرون (الورثة)', names: heirs.length ? heirs.map((h) => `${h.name}${h.relation ? ` — ${h.relation}` : ''}`) : ['—'] },
-    {
-      label: 'عدول القسمة والخبراء',
-      names: experts.length ? experts.map((e) => `${e.name}${e.role ? ` — ${e.role}` : ''}`) : ['—'],
-    },
-    { label: 'أمين سر الجلسة', names: [secretary || '—'] },
-  ];
+  const signatureGroups = estMinuteSignatureGroups(data);
 
   return minutesPrintHtml({
     office,
@@ -2399,10 +2405,12 @@ export async function handleEstRoutes(ctx) {
         const body = await request.json().catch(() => ({}));
         const problem = await fileStoredProblem(env, body.file_key, true);
         if (problem) return fail(`نسخة المحضر الموقّع إلزامية — ${problem}`, 400);
+        const expectedSeal = await signatureManifest(estMinuteSignatureGroups(await loadEstCase(env, caseId)));
         const sealProblem = await signedMinutesProblem(env, {
           key: text(body.file_key, 500),
           fileName: text(body.file_name, 300),
           ref: session.minute_no,
+          expected: expectedSeal,
         });
         if (sealProblem) return fail(`لم تُؤرشف النسخة: ${sealProblem}`, 400);
         const now = stamp();

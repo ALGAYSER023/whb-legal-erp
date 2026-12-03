@@ -19,7 +19,7 @@ import {
   normalizeOffice,
 } from './letterhead-theme.js';
 import { normalizeMinutePages } from './minute-pages.js';
-import { minuteQrPayload, minuteQrSvg } from './minute-integrity.js';
+import { minuteQrPayload, minuteQrSvg, signatureManifest } from './minute-integrity.js';
 
 const esc = (v) =>
   String(v ?? '')
@@ -275,6 +275,7 @@ export async function minutesPrintHtml({
   const office = normalizeOffice(officeInput);
   const requestedPages = normalizeMinutePages(pages);
   const groups = cleanGroups(signatureGroups);
+  const manifest = await signatureManifest(groups);
   const signatureRows = groups.reduce((sum, g) => sum + g.names.length, 0);
   const signatureUnits = groups.reduce(
     (sum, g) => sum + g.names.reduce((rowSum, name) => rowSum + nameUnits(name), 0),
@@ -295,7 +296,7 @@ export async function minutesPrintHtml({
 
   /* بصمة كل صفحة: المرجع + رقمها + مجموع الصفحات، في رمز QR داخل الورقة */
   const sealFor = async (pageNumber) => {
-    const svg = await minuteQrSvg(minuteQrPayload(ref, pageNumber, totalPages));
+    const svg = await minuteQrSvg(minuteQrPayload(ref, pageNumber, totalPages, manifest));
     return `<div class="min-qr" title="بصمة الصفحة ${pageNumber} من ${totalPages}">
       ${svg}<span dir="ltr">${esc(ref)} · ${pageNumber}/${totalPages}</span>
     </div>`;

@@ -5,7 +5,7 @@
 ويحمل في خصائص PDF بصمة `status-manifest` بأرقام الحالة:
 
 ```
-status-manifest openRisks=16 tests=100 testFiles=14 high=3 mid=6 low=7 statusDate=2026-12-02
+status-manifest openRisks=16 tests=102 testFiles=14 high=3 mid=6 low=7 statusDate=2026-12-02
 ```
 
 يقرأها [`scripts/check-docs.mjs`](../scripts/check-docs.mjs) ويقارنها بـ`STATUS.md`، فأي تغيير

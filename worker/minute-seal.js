@@ -3,10 +3,10 @@
  * يقرأ الملف من التخزين (بلا إرساله لأي طرف خارجي)، يستخرج QR كل صفحة،
  * ويقارن المرجع والعدد والترقيم. أي فشل يمنع القفل ويُبقي الجلسة مسودة.
  */
-import { minuteSealProblem } from '../shared/minute-integrity.js';
+import { minuteSealProblem, missingMinuteNames } from '../shared/minute-integrity.js';
 import { scanMinuteQrCodes } from './minute-qr-scan.js';
 
-export async function signedMinutesProblem(env, { key, fileName, ref }) {
+export async function signedMinutesProblem(env, { key, fileName, ref, expected }) {
   if (!env?.FILES?.get) return 'تعذّر قراءة النسخة الموقّعة من مخزن الملفات';
   let object;
   try {
@@ -22,5 +22,13 @@ export async function signedMinutesProblem(env, { key, fileName, ref }) {
   } catch (e) {
     return `تعذّر فحص بصمات الصفحات: ${e?.message || e}`;
   }
-  return minuteSealProblem(scan.codes, { ref, pageCount: scan.pageCount });
+  const structural = minuteSealProblem(scan.codes, { ref, pageCount: scan.pageCount, expected });
+  if (structural) return structural;
+  /* في PDF الرقمي نتحقق أيضًا من ظهور الأسماء المطبوعة؛ الصور الممسوحة تعتمد على QR */
+  const missing = missingMinuteNames(scan.text, expected?.names || []);
+  if (missing.length) {
+    const sample = missing.slice(0, 3).map((name) => String(name).split(' — ')[0]).join('، ');
+    return `أسماء/توقيعات ناقصة في النسخة الموقّعة (${missing.length}): ${sample}${missing.length > 3 ? '…' : ''} — أعد الطباعة والتوقيع`;
+  }
+  return '';
 }

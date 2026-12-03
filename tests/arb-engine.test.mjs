@@ -18,11 +18,12 @@ import {
   formatExhibitCode,
   addMonths,
   annulmentDeadline,
+  arbMinuteSignatureGroups,
 } from '../worker/arb-engine.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
 import { runInsertBatch } from '../worker/batch.js';
 import QRCode from 'qrcode';
-import { minuteQrPayload } from '../shared/minute-integrity.js';
+import { minuteQrPayload, signatureManifest } from '../shared/minute-integrity.js';
 
 const LAWYER = { id: 'u-lawyer', name: 'محامي المكتب', username: 'lawyer', role: 'lawyer' };
 const ADMIN = { id: 'u-admin', name: 'مدير المكتب', username: 'admin', role: 'admin' };
@@ -250,9 +251,11 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   const archiveNoFile = await call('POST', `/api/arb/cases/${caseId}/sessions/${session1.id}/archive`, { decisions: 'استمعت' });
   assert.equal(archiveNoFile.status, 400);
   /* نسخة تحمل بصمة محضر آخر: تُرفض ولا تُقفل الجلسة */
+  const arbData = (await call('GET', `/api/arb/cases/${caseId}`)).data;
+  const expectedSeal = await signatureManifest(arbMinuteSignatureGroups(arbData));
   env.signedFiles.set(
     'uploads/2026/02/wrong.pdf',
-    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-9', 1, 1), { width: 480, margin: 4 })
+    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-9', 1, 1, expectedSeal), { width: 480, margin: 4 })
   );
   const wrongSeal = await call('POST', `/api/arb/cases/${caseId}/sessions/${session1.id}/archive`, {
     file_key: 'uploads/2026/02/wrong.pdf',
@@ -260,9 +263,21 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   });
   assert.equal(wrongSeal.status, 400);
   assert.match(wrongSeal.data.error, /مرجع محضر آخر/);
+  /* نسخة طُبعت قبل تغيّر الأسماء/التوقيعات: تُرفض ولا تُقفل */
+  const staleSeal = await signatureManifest([{ names: ['اسم قديم'] }]);
+  env.signedFiles.set(
+    'uploads/2026/02/stale.pdf',
+    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-1', 1, 1, staleSeal), { width: 480, margin: 4 })
+  );
+  const stale = await call('POST', `/api/arb/cases/${caseId}/sessions/${session1.id}/archive`, {
+    file_key: 'uploads/2026/02/stale.pdf',
+    file_name: 'محضر قديم.pdf',
+  });
+  assert.equal(stale.status, 400);
+  assert.match(stale.data.error, /تغيّرت بعد الطباعة/);
   env.signedFiles.set(
     'uploads/2026/02/min1.pdf',
-    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-1', 1, 1), { width: 480, margin: 4 })
+    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-1', 1, 1, expectedSeal), { width: 480, margin: 4 })
   );
   const archived1 = await call('POST', `/api/arb/cases/${caseId}/sessions/${session1.id}/archive`, {
     decisions: 'تقديم المستندات وتحديد جلسة خبرة',
@@ -285,7 +300,7 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.equal(beforeArchiveAward.status, 409);
   env.signedFiles.set(
     'uploads/2026/03/min2.pdf',
-    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-2', 1, 1), { width: 480, margin: 4 })
+    await QRCode.toBuffer(minuteQrPayload('ARB-2026-001-MIN-2', 1, 1, expectedSeal), { width: 480, margin: 4 })
   );
   const archived2 = await call('POST', `/api/arb/cases/${caseId}/sessions/${s2.data.sessions[1].id}/archive`, {
     decisions: 'ختام المرافعة وحجز القضية للحكم',
@@ -520,9 +535,11 @@ test('حذف مسودة جلسة: متاح للمحامي ومسجَّل في س
   assert.equal(again.data.sessions[0].seq, 1);
 
   /* المحضر المؤرشف يبقى محميًا من الحذف */
+  const reloaded = (await call('GET', `/api/arb/cases/${caseId}`)).data;
+  const expectedSeal = await signatureManifest(arbMinuteSignatureGroups(reloaded));
   env.signedFiles.set(
     'uploads/2026/05/min3.pdf',
-    await QRCode.toBuffer(minuteQrPayload(again.data.sessions[0].minute_no, 1, 1), { width: 480, margin: 4 })
+    await QRCode.toBuffer(minuteQrPayload(again.data.sessions[0].minute_no, 1, 1, expectedSeal), { width: 480, margin: 4 })
   );
   const archived = await call(
     'POST',

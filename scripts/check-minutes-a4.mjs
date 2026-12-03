@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { chromium } from 'playwright';
 import * as mupdf from 'mupdf';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
-import { minuteSealProblem } from '../shared/minute-integrity.js';
+import { minuteSealProblem, missingMinuteNames } from '../shared/minute-integrity.js';
 import { scanMinuteQrCodes } from '../worker/minute-qr-scan.js';
 
 const HEIRS = Array.from(
@@ -178,6 +178,14 @@ if (Math.abs(bounds[2] - 595) > 2 || Math.abs(bounds[3] - 842) > 2) {
 const sealed = await scanMinuteQrCodes(readFileSync(pdfPath), 'application/pdf', 'minutes-30.pdf');
 const sealProblem = minuteSealProblem(sealed.codes, { ref: 'EST-2026-001-MIN-1', pageCount: pdfPages });
 if (sealProblem) problems.push(`بصمة الصفحات: ${sealProblem}`);
+const missingPrinted = missingMinuteNames(sealed.text, [
+  ...HEIRS,
+  'سعيد عبدالله المقطري',
+  'محمد صالح الحداد',
+  'أحمد يحيى العريقي',
+  'سالم أحمد المقطري',
+]);
+if (missingPrinted.length) problems.push(`أسماء غير مقروءة من PDF: ${missingPrinted.slice(0, 3).join('، ')}`);
 rmSync(dirname(pdfPath), { recursive: true, force: true });
 
 if (problems.length) {
