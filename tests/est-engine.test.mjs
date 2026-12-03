@@ -562,11 +562,19 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.match(deliveryPrint.data, /الصفة: وكيل — سند التمثيل: وكالة رقم 55\/2026/);
 
   const minutesPrint = await call('GET', `/api/est/cases/${caseId}/print/minutes?session=${sessionId}&pages=3`);
-  assert.match(minutesPrint.data, /EST-2026-001-MIN-1/);
+  assert.equal(minutesPrint.status, 200);
+  assert.doesNotMatch(minutesPrint.data, /EST-2026-001-MIN-1/);
+  assert.doesNotMatch(minutesPrint.data, /فرز/);
+  assert.doesNotMatch(minutesPrint.data, /المرجع:/);
+  assert.doesNotMatch(minutesPrint.data, /وقت الجلسة|مكان انعقاد الجلسة|عدد الورثة/);
+  assert.match(minutesPrint.data, /محضر جلسة رقم \(  \)/);
   assert.equal((minutesPrint.data.match(/class="sheet minute-sheet/g) || []).length, 3);
   assert.match(minutesPrint.data, /عدول القسمة والخبراء/);
   assert.match(minutesPrint.data, /أمين سر الجلسة/);
   assert.match(minutesPrint.data, /مكتب البركة للمحاماة/);
+  /* أسماء الموقّعين لا تُطبع: خانات مسطّرة يكتب فيها أمين السر */
+  assert.doesNotMatch(minutesPrint.data, /<span class="sig-name">[^<]+<\/span>/);
+  assert.match(minutesPrint.data, /<span class="sig-name"><\/span><span class="sig-space"><\/span>/);
 
   /* البوابة الميدانية: دخول المهندس المساحي وتحديث المسح */
   const badLogin = await fieldCall('POST', '/api/est/field/login', { username: 'surveyor1', password: 'wrong' });

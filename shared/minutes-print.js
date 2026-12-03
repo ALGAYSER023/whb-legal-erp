@@ -77,7 +77,7 @@ function cleanGroups(groups) {
  * خانات التوقيع: كل مجموعة صفة + أسماء موقّعيها، ولكل اسم سطر توقيع مستقل.
  * groups = [{ label, names: [] }]
  */
-function signatureGrid(groups) {
+function signatureGrid(groups, hideNames = false) {
   const clean = cleanGroups(groups);
   if (!clean.length) return '';
   return `<div class="min-sign">${clean
@@ -85,7 +85,10 @@ function signatureGrid(groups) {
       (g) => `<div class="sig-group">
         <div class="sig-label">${esc(g.label)}</div>
         ${g.names
-          .map((name) => `<div class="sig-row"><span class="sig-name">${esc(name)}</span><span class="sig-space"></span></div>`)
+          .map(
+            (name) =>
+              `<div class="sig-row"><span class="sig-name">${hideNames ? '' : esc(name)}</span><span class="sig-space"></span></div>`
+          )
           .join('')}
       </div>`
     )
@@ -271,6 +274,8 @@ export async function minutesPrintHtml({
   signatureGroups = [],
   note = '',
   pages = 3,
+  hideReference = false,
+  hideSignatureNames = false,
 }) {
   const office = normalizeOffice(officeInput);
   const requestedPages = normalizeMinutePages(pages);
@@ -298,7 +303,7 @@ export async function minutesPrintHtml({
   const sealFor = async (pageNumber) => {
     const svg = await minuteQrSvg(minuteQrPayload(ref, pageNumber, totalPages, manifest));
     return `<div class="min-qr" title="بصمة الصفحة ${pageNumber} من ${totalPages}">
-      ${svg}<span dir="ltr">${esc(ref)} · ${pageNumber}/${totalPages}</span>
+      ${svg}<span dir="ltr">${hideReference ? `${pageNumber}/${totalPages}` : `${esc(ref)} · ${pageNumber}/${totalPages}`}</span>
     </div>`;
   };
 
@@ -325,7 +330,7 @@ export async function minutesPrintHtml({
     htmlPages.push(`<div class="sheet minute-sheet${first ? ' min-first' : ''}${lastWriting ? ' min-last' : ''}">
       ${letterheadHeaderHtml(office)}
       <div class="min-band">
-        <span>المرجع: <b dir="ltr">${esc(ref)}</b></span>
+        <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
         <span>${first ? `التاريخ: ${esc(dateText)}` : pageLabel}</span>
       </div>
       ${
@@ -335,10 +340,10 @@ export async function minutesPrintHtml({
              ${infoTable(infoRows)}
              ${partiesContent ? `<div class="min-parties">${partiesContent}</div>` : ''}`
           : `<div class="min-cont">${esc(kind)} — تابع</div>
-             <div class="min-ref">المرجع: <b dir="ltr">${esc(ref)}</b>${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>`
+             <div class="min-ref">${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>`
       }
       ${ruled(lines)}
-      ${showInlineSignatures ? `${signatureGrid(groups)}${note ? `<div class="min-note">${esc(note)}</div>` : ''}` : ''}
+      ${showInlineSignatures ? `${signatureGrid(groups, hideSignatureNames)}${note ? `<div class="min-note">${esc(note)}</div>` : ''}` : ''}
       ${seal}
       ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
     </div>`);
@@ -351,7 +356,7 @@ export async function minutesPrintHtml({
     htmlPages.push(`<div class="sheet minute-sheet min-info-sheet">
       ${letterheadHeaderHtml(office)}
       <div class="min-band">
-        <span>المرجع: <b dir="ltr">${esc(ref)}</b></span>
+        <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
         <span>${pageLabel}</span>
       </div>
       <div class="min-cont">بيانات الأطراف — تابع</div>
@@ -379,12 +384,12 @@ export async function minutesPrintHtml({
     htmlPages.push(`<div class="sheet minute-sheet min-signature-sheet">
       ${letterheadHeaderHtml(office)}
       <div class="min-band">
-        <span>المرجع: <b dir="ltr">${esc(ref)}</b></span>
+        <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
         <span>${pageLabel}</span>
       </div>
       <div class="min-cont">${index === 0 ? 'خانات التوقيع' : 'خانات التوقيع (تابع)'}</div>
       <div class="min-ref">${esc(kind)}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>
-      ${signatureGrid(sheet.groups)}
+      ${signatureGrid(sheet.groups, hideSignatureNames)}
       ${lastSignatureSheet && note ? `<div class="min-note">${esc(note)}</div>` : ''}
       ${seal}
       ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}

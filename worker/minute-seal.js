@@ -6,7 +6,7 @@
 import { minuteSealProblem, missingMinuteNames } from '../shared/minute-integrity.js';
 import { scanMinuteQrCodes } from './minute-qr-scan.js';
 
-export async function signedMinutesProblem(env, { key, fileName, ref, expected }) {
+export async function signedMinutesProblem(env, { key, fileName, ref, expected, checkTextNames = true }) {
   if (!env?.FILES?.get) return 'تعذّر قراءة النسخة الموقّعة من مخزن الملفات';
   let object;
   try {
@@ -25,7 +25,7 @@ export async function signedMinutesProblem(env, { key, fileName, ref, expected }
   const structural = minuteSealProblem(scan.codes, { ref, pageCount: scan.pageCount, expected });
   if (structural) return structural;
   /* في PDF الرقمي نتحقق أيضًا من ظهور الأسماء المطبوعة؛ الصور الممسوحة تعتمد على QR */
-  const missing = missingMinuteNames(scan.text, expected?.names || []);
+  const missing = checkTextNames ? missingMinuteNames(scan.text, expected?.names || []) : [];
   if (missing.length) {
     const sample = missing.slice(0, 3).map((name) => String(name).split(' — ')[0]).join('، ');
     return `أسماء/توقيعات ناقصة في النسخة الموقّعة (${missing.length}): ${sample}${missing.length > 3 ? '…' : ''} — أعد الطباعة والتوقيع`;

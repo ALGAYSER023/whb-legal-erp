@@ -1126,18 +1126,16 @@ async function printMinutes(env, data, session, { pages = 3 } = {}) {
 
   return minutesPrintHtml({
     office,
-    kind: 'محضر جلسة فرز وقسمة',
-    title: `محضر جلسة فرز رقم ${session.seq}`,
+    kind: 'محضر جلسة',
+    title: 'محضر جلسة رقم (  )',
     ref: session.minute_no,
+    hideReference: true,
+    hideSignatureNames: true,
     dateText: session.session_date || today(),
     infoRows: [
-      ['رقم المحضر المتسلسل', session.minute_no],
       ['رقم ملف التركة', c.case_no],
       ['المورث/ة', c.deceased_name],
       ['تاريخ الجلسة', session.session_date || ''],
-      ['وقت الجلسة', session.session_time || ''],
-      ['مكان انعقاد الجلسة', session.place || ''],
-      ['عدد الورثة', String(heirs.length)],
       ['أمين السر', secretary],
     ],
     partySections,
@@ -2411,6 +2409,7 @@ export async function handleEstRoutes(ctx) {
           fileName: text(body.file_name, 300),
           ref: session.minute_no,
           expected: expectedSeal,
+          checkTextNames: false,
         });
         if (sealProblem) return fail(`لم تُؤرشف النسخة: ${sealProblem}`, 400);
         const now = stamp();
