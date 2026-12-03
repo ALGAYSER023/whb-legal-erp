@@ -11,6 +11,8 @@ import BrandLogo, { BrandMark } from './components/BrandLogo';
 import LicenseNotice from './components/LicenseNotice';
 import NotificationBell from './components/NotificationBell';
 import OfficeLinks from './components/OfficeLinks';
+import LanguageSwitch from './components/LanguageSwitch';
+import { useI18n } from './lib/i18n';
 import { BRAND } from '../shared/brand.js';
 import Login from './pages/Login';
 import FieldPortal from './pages/FieldPortal';
@@ -56,6 +58,7 @@ const PERM_OF: Record<string, string> = {
 
 function Shell({ children }: { children: React.ReactNode }) {
   const { user, perms, logout } = useAuth();
+  const { language, t } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -138,7 +141,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             <span>{ROLE_LABELS[(user?.role || '') as keyof typeof ROLE_LABELS] || user?.role}</span>
           </div>
           <button className="btn ghost small" onClick={() => logout()}>
-            تسجيل الخروج
+            {t('تسجيل الخروج')}
           </button>
         </div>
       </aside>
@@ -180,7 +183,15 @@ function Shell({ children }: { children: React.ReactNode }) {
           <div className="topbar-tools">
             <GlobalSearchBar />
             <NotificationBell />
-            <span className="today">{new Date().toLocaleDateString('ar-LY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+            <LanguageSwitch compact />
+            <span className="today">
+              {new Date().toLocaleDateString(language === 'en' ? 'en-GB' : 'ar-LY', {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+              })}
+            </span>
           </div>
         </header>
         <div className="content">
@@ -197,14 +208,21 @@ function Shell({ children }: { children: React.ReactNode }) {
 function NativeShell({ children }: { children: React.ReactNode }) {
   const { user, logout, license } = useAuth();
   const navigate = useNavigate();
+  const { t, language } = useI18n();
   return (
     <div className="native-shell">
       <header className="native-bar">
         <div className="native-brand">
           <BrandMark size={30} />
           <div>
-            <strong>
-              {BRAND.nameAr} <span className="native-brand-en">| {BRAND.nameEn}</span>
+            <strong data-no-translate>
+              {language === 'en' ? (
+                BRAND.nameEn
+              ) : (
+                <>
+                  {BRAND.nameAr} <span className="native-brand-en">| {BRAND.nameEn}</span>
+                </>
+              )}
             </strong>
             <span className="muted small">
               {license?.office || (getServerUrl() ? 'متصل بخادم المكتب' : 'اتصال تلقائي بخادم المكتب')}
@@ -212,10 +230,11 @@ function NativeShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <div className="native-actions">
+          <LanguageSwitch compact />
           <button type="button" className="btn ghost small" onClick={() => navigate('/connect')}>
-            الاتصال
+            {t('الاتصال')}
           </button>
-          <button type="button" className="btn ghost small" onClick={() => logout()}> خروج </button>
+          <button type="button" className="btn ghost small" onClick={() => logout()}> {t('خروج')} </button>
         </div>
         {user?.full_name && <span className="native-user muted small">{user.full_name}</span>}
       </header>

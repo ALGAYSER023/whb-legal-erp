@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { useAuth, type LicenseStatus } from '../lib/auth';
 import BrandLogo, { SupportContact } from '../components/BrandLogo';
+import LanguageSwitch from '../components/LanguageSwitch';
 import { BRAND } from '../../shared/brand.js';
 
 const REASON_TEXT: Record<string, string> = {
@@ -45,6 +46,7 @@ export default function Activate({ status }: { status: LicenseStatus }) {
   return (
     <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit}>
+        <div className="auth-lang-row"><LanguageSwitch /></div>
         <BrandLogo size={72} />
         <h1>تفعيل {BRAND.full}</h1>
         <p className="muted">{REASON_TEXT[status.reason || 'NO_LICENSE'] || status.message || REASON_TEXT.NO_LICENSE}</p>

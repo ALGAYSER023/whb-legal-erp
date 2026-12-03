@@ -17,10 +17,12 @@ import {
   hasOfflineCredential,
 } from '../lib/offline-auth';
 import BrandLogo from '../components/BrandLogo';
-import { BRAND } from '../../shared/brand.js';
+import LanguageSwitch from '../components/LanguageSwitch';
+import { useI18n } from '../lib/i18n';
 
 export default function Login() {
   const { refresh, offlineLogin } = useAuth();
+  const { t } = useI18n();
   const native = isNativeApp();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -131,9 +133,12 @@ export default function Login() {
   return (
     <div className={`auth-wrap${native ? ' mobile-auth-wrap' : ''}`}>
       <form className={`auth-card${native ? ' mobile-login-card' : ''}`} onSubmit={submit}>
+        <div className="auth-lang-row">
+          <LanguageSwitch />
+        </div>
         <BrandLogo size={native ? 84 : 78} />
-        <h1>{BRAND.full}</h1>
-        <p className="muted">{office || BRAND.tagline}</p>
+        <h1>{t('دخول المكتب')}</h1>
+        {office && <p className="muted">{office}</p>}
         {native ? (
           <p className="muted small">
             سجّل الدخول بحساب المكتب. يبحث التطبيق عن خادم المكتب ويتصل به تلقائيًا.

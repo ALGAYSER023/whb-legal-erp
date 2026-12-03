@@ -5,6 +5,7 @@ import { api, apiCredentials, apiUrl, authHeaders, fileUrl } from '../lib/api';
 import { LETTERHEAD_TEMPLATES, LETTERHEAD_FONTS, letterheadDocumentHtml } from '../../shared/letterhead-theme.js';
 import { useAuth } from '../lib/auth';
 import StaffManager from '../components/StaffManager';
+import LanguageSwitch from '../components/LanguageSwitch';
 import CloudBackups from '../components/CloudBackups';
 import { ROLE_LABELS } from '../../shared/modules.js';
 import BrandLogo, { SupportContact } from '../components/BrandLogo';
@@ -1155,6 +1156,15 @@ export default function Settings() {
 
       {tab === 'about' && (
         <div className="stack">
+          <div className="card language-card">
+            <div>
+              <h3>لغة النظام / System Language</h3>
+              <p className="muted small">
+                اختر لغة الواجهة. يُحفظ الاختيار على هذا الجهاز ويعمل دون إنترنت، مع اتجاه الكتابة المناسب.
+              </p>
+            </div>
+            <LanguageSwitch />
+          </div>
           <div className="card about-card">
             <header className="module-head">
               <h3>حول النظام</h3>

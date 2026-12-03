@@ -1,4 +1,5 @@
 import { BRAND, supportWhatsApp } from '../../shared/brand.js';
+import { useI18n } from '../lib/i18n';
 
 /** شعار الميزان الذهبي — نسخة SVG مضمّنة تعمل دون إنترنت وفي التطبيق الأصلي */
 export function BrandMark({ size = 44, className = '' }: { size?: number; className?: string }) {
@@ -71,14 +72,24 @@ export default function BrandLogo({
   compact?: boolean;
   className?: string;
 }) {
+  const { language, t } = useI18n();
   return (
-    <div className={`brand-lockup${compact ? ' compact' : ''}${className ? ` ${className}` : ''}`}>
+    <div
+      className={`brand-lockup${compact ? ' compact' : ''}${className ? ` ${className}` : ''}`}
+      data-no-translate
+    >
       <BrandMark size={size} />
       <div className="brand-lockup-text">
         <strong>
-          {BRAND.nameAr} <span className="brand-lockup-en">| {BRAND.nameEn}</span>
+          {language === 'en' ? (
+            BRAND.nameEn
+          ) : (
+            <>
+              {BRAND.nameAr} <span className="brand-lockup-en">| {BRAND.nameEn}</span>
+            </>
+          )}
         </strong>
-        {!compact && <small>{BRAND.tagline}</small>}
+        {!compact && <small>{t(BRAND.tagline)}</small>}
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import LanguageSwitch from '../components/LanguageSwitch';
 
 export default function Setup() {
   const { refresh } = useAuth();
@@ -27,6 +28,7 @@ export default function Setup() {
   return (
     <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit}>
+        <div className="auth-lang-row"><LanguageSwitch /></div>
         <div className="brand-mark large">و</div>
         <h1>تهيئة النظام لأول مرة</h1>
         <p className="muted">أنشئ حساب مدير المكتب. تُنشأ الجداول الناقصة تلقائيًا دون المساس بأي بيانات موجودة.</p>

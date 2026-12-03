@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
+import LanguageSwitch from '../components/LanguageSwitch';
 import {
   disconnectServer,
   getDeviceToken,
@@ -217,6 +218,7 @@ export default function Connect() {
           save();
         }}
       >
+        <div className="auth-lang-row"><LanguageSwitch /></div>
         <div className="brand-mark large">و</div>
         <h1>ربط الهاتف بخادم المكتب</h1>
         <p className="muted">
