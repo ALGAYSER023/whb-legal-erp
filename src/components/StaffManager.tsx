@@ -24,6 +24,8 @@ type Form = {
   active: boolean;
   can_delete: boolean;
   modules: string[];
+  estate_case_ids: string[];
+  case_ids: string[];
 };
 
 const EMPTY: Form = {
@@ -36,6 +38,8 @@ const EMPTY: Form = {
   active: true,
   can_delete: false,
   modules: [...(ROLE_PERMS as any).lawyer],
+  estate_case_ids: [],
+  case_ids: [],
 };
 
 const ROLE_ICONS: Record<string, string> = {
@@ -44,8 +48,10 @@ const ROLE_ICONS: Record<string, string> = {
   trainee: 'ت',
   clerk: 'س',
   accountant: 'ق',
+  divider: 'ع',
   adel: 'ع',
   surveyor: 'ه',
+  appraiser: 'ث',
 };
 
 const MODULE_LABELS: Record<string, string> = {
@@ -94,6 +100,9 @@ export default function StaffManager() {
   const [notice, setNotice] = useState('');
   const [credentials, setCredentials] = useState<{ name: string; username: string; password: string } | null>(null);
   const [copied, setCopied] = useState('');
+  const [estateOptions, setEstateOptions] = useState<any[]>([]);
+  const [caseOptions, setCaseOptions] = useState<any[]>([]);
+
 
   const load = useCallback(async () => {
     try {
@@ -108,6 +117,19 @@ export default function StaffManager() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /* خيارات التكليف: ملفات التركة والقضايا العادية (للمدير فقط) */
+  useEffect(() => {
+    if (!open) return;
+    api
+      .get('/est/cases')
+      .then((res) => setEstateOptions(res.cases || []))
+      .catch(() => setEstateOptions([]));
+    api
+      .get('/cases?limit=300')
+      .then((res) => setCaseOptions(res.items || []))
+      .catch(() => setCaseOptions([]));
+  }, [open]);
 
   const startCreate = () => {
     setForm({ ...EMPTY, modules: roleModules('lawyer') });
@@ -127,10 +149,18 @@ export default function StaffManager() {
       active: Number(row.active) !== 0,
       can_delete: Number(row.can_delete) === 1,
       modules: parseModules(row),
+      estate_case_ids: [],
+      case_ids: [],
     });
     setOpen(true);
     setNotice('');
     setError('');
+    api
+      .get(`/staff-assignments?user=${encodeURIComponent(row.id)}`)
+      .then((res) =>
+        setForm((f) => ({ ...f, estate_case_ids: res.estate_case_ids || [], case_ids: res.case_ids || [] }))
+      )
+      .catch(() => undefined);
   };
 
   const setRole = (role: string) => {
@@ -158,6 +188,8 @@ export default function StaffManager() {
         active: form.active ? 1 : 0,
         can_delete: form.can_delete ? 1 : 0,
         modules: form.modules,
+        estate_case_ids: form.estate_case_ids,
+        case_ids: form.case_ids,
       };
       if (form.password) body.password = form.password;
       if (form.id) {
@@ -365,10 +397,70 @@ export default function StaffManager() {
                   </label>
                 ))}
             </div>
-            {(form.role === 'adel' || form.role === 'surveyor') && (
+            {['surveyor', 'appraiser', 'divider', 'adel', 'clerk'].includes(form.role) && (
               <p className="muted small">
-                حساب الميدان يرى فقط ملفات التركات التي يطابق اسم دخوله اسمه في فريق الملف (العدل أو المهندس المساح).
+                حساب الميدان لا يرى إلا ملفات التركة المحددة لك هنا (تكليف صريح) — لا قضايا المكتب ولا التحكيم ولا المحاسبة.
               </p>
+            )}
+          </div>
+
+          <div className="staff-perms">
+            <div className="staff-perms-head">
+              <strong>الملفات والقضايا المسندة</strong>
+              <span className="pill">{form.estate_case_ids.length + form.case_ids.length} مكلّف</span>
+            </div>
+            {['surveyor', 'appraiser', 'divider', 'adel', 'clerk'].includes(form.role) && (
+              <>
+                <p className="muted small">ملفات التركة (يُحدد الدور صفة التكليف: مسح/تثمين/قسمة/سكرتارية)</p>
+                <div className="staff-perm-grid">
+                  {estateOptions.map((c) => (
+                    <label key={c.id} className="checkbox-line perm-check">
+                      <input
+                        type="checkbox"
+                        checked={form.estate_case_ids.includes(c.id)}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            estate_case_ids: f.estate_case_ids.includes(c.id)
+                              ? f.estate_case_ids.filter((id) => id !== c.id)
+                              : [...f.estate_case_ids, c.id],
+                          }))
+                        }
+                      />
+                      {c.case_no} — {c.subject}
+                    </label>
+                  ))}
+                  {estateOptions.length === 0 && <p className="muted small">لا ملفات تركة بعد.</p>}
+                </div>
+              </>
+            )}
+            {['lawyer', 'trainee'].includes(form.role) && (
+              <>
+                <p className="muted small">القضايا المسندة للمحامي (الجلسات والمستندات والتقارير)</p>
+                <div className="staff-perm-grid">
+                  {caseOptions.map((c) => (
+                    <label key={c.id} className="checkbox-line perm-check">
+                      <input
+                        type="checkbox"
+                        checked={form.case_ids.includes(c.id)}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            case_ids: f.case_ids.includes(c.id)
+                              ? f.case_ids.filter((id) => id !== c.id)
+                              : [...f.case_ids, c.id],
+                          }))
+                        }
+                      />
+                      {c.case_number} — {c.subject}
+                    </label>
+                  ))}
+                  {caseOptions.length === 0 && <p className="muted small">لا قضايا بعد.</p>}
+                </div>
+              </>
+            )}
+            {!['surveyor', 'appraiser', 'divider', 'adel', 'clerk', 'lawyer', 'trainee'].includes(form.role) && (
+              <p className="muted small">هذا الدور لا يحتاج تكليف ملفات (المدير يرى الكل، والمحاسب مالي فقط).</p>
             )}
           </div>
 

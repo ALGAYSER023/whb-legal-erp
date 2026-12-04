@@ -23,6 +23,7 @@ import { deleteOrphanUploads } from './uploads.js';
 import { signedMinutesProblem } from './minute-seal.js';
 import { BRAND } from '../shared/brand.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
+import { LAND_UNITS, toSquareMeters } from '../shared/land-units.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -53,13 +54,11 @@ export const EXHIBIT_TYPES = ['بصيرة', 'صك', 'هوية', 'وكالة', '�
 export const DISTRIBUTION_KINDS = ['tarkeaz', 'farz', 'delivery'];
 export const DISTRIBUTION_LABELS = { tarkeaz: 'تراكيز القسمة', farz: 'فروز القسمة', delivery: 'استمارة تسليم الفروز' };
 
-/** وحدات القياس اليمنية المرجعية — القيم المتعارف عليها عند المساحين */
+/** وحدات القياس اليمنية المرجعية — مصدرها المشترك مع الجوال */
 export const SURVEY_UNITS = {
-  'قصبة هادوي': 29.16,
-  'قصبة عشاري': 20.25,
+  ...Object.fromEntries(LAND_UNITS.map((item) => [item.unit, item.factor])),
   // «الحبل» في محاضر القسمة اليمنية = القصبة الهادوي
   'حبل': 29.16,
-  'متر مربع': 1,
   // الجزاف: ثمن إجمالي بلا مساحة مقاسة (أعراض ومساقي وملحقات)
   'جزاف': 0,
 };
@@ -538,6 +537,30 @@ const EST_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_est_sessions_case ON est_sessions(case_id, seq)',
   'CREATE INDEX IF NOT EXISTS idx_est_exhibits_case ON est_exhibits(case_id, session_seq)',
   'CREATE INDEX IF NOT EXISTS idx_est_distributions_case ON est_distributions(case_id, kind)',
+  `CREATE TABLE IF NOT EXISTS est_case_assignments (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    duty TEXT NOT NULL,
+    assigned_by TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(case_id, user_id, duty)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_est_assign_user ON est_case_assignments(user_id, case_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_est_assign_case ON est_case_assignments(case_id)`,
+  /* تقرير المسح الميداني والتثمين: مسودة لكل (ملف، مستخدم، نوع) */
+  `CREATE TABLE IF NOT EXISTS est_field_reports (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'مسودة',
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(case_id, user_id, kind)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_est_reports_case ON est_field_reports(case_id, kind)`,
 ];
 
 const isAdmin = (user) => user?.role === 'admin';
@@ -654,22 +677,65 @@ async function fileStoredProblem(env, key, required = true) {
 }
 
 const canEditEst = (perms) => Boolean(perms?.canEdit);
-/** عدل القسمة والمهندس المساح يرون فقط ملفات التركات المكلّفين بها. */
-const isEstateFieldUser = (user) => ['adel', 'surveyor'].includes(String(user?.role || ''));
+
+/**
+ * الأدوار الميدانية وصفة التكليف المقابلة لها. لا يرى أي منها إلا ملفات
+ * التركة المكلّف بها صراحة (est_case_assignments) أو الواردة في فريق الملف
+ * القديم (est_experts) للتوافق مع الملفات السابقة.
+ */
+export const ESTATE_DUTIES_BY_ROLE = {
+  surveyor: 'survey',
+  appraiser: 'valuation',
+  divider: 'divider',
+  adel: 'divider',
+  clerk: 'clerk',
+};
+
+export const dutyForRole = (user) => ESTATE_DUTIES_BY_ROLE[String(user?.role || '')] || '';
+export const isEstateFieldUser = (user) => Boolean(dutyForRole(user));
+
+/** شرط SQL يحدّ قائمة الملفات بالتكليف الصريح أو فريق الملف القديم */
 const estateFieldScope = `EXISTS (
+  SELECT 1 FROM est_case_assignments a WHERE a.case_id = c.id AND a.user_id = ?
+) OR EXISTS (
   SELECT 1 FROM est_experts e
    WHERE e.case_id = c.id
      AND (lower(COALESCE(e.username, '')) = lower(?) OR e.name = ?)
 )`;
 
+/** صفة التكليف الفعلية للمستخدم في الملف — '' إن لم يكن مكلّفًا */
+async function assignedDuty(env, user, caseId) {
+  const direct = await env.DB.prepare(
+    'SELECT duty FROM est_case_assignments WHERE case_id = ? AND user_id = ? LIMIT 1'
+  )
+    .bind(caseId, user.id)
+    .first();
+  if (direct?.duty) return String(direct.duty);
+  const expert = await env.DB.prepare(
+    "SELECT role FROM est_experts WHERE case_id = ? AND (lower(COALESCE(username, '')) = lower(?) OR name = ?) LIMIT 1"
+  )
+    .bind(caseId, user.username || '', user.name || '')
+    .first();
+  const role = String(expert?.role || '');
+  if (role === 'مهندس مساح') return 'survey';
+  if (role === 'عدل' || role === 'قسّام') return 'divider';
+  if (role === 'أمين سر') return 'clerk';
+  return '';
+}
+
 async function canOpenEstCase(env, user, caseId) {
   if (!isEstateFieldUser(user)) return true;
-  const row = await env.DB.prepare(
-    'SELECT 1 AS ok FROM est_experts WHERE case_id = ? AND (lower(COALESCE(username, \'\')) = lower(?) OR name = ?) LIMIT 1'
-  )
-    .bind(caseId, user.username, user.name)
-    .first();
-  return Boolean(row?.ok);
+  return Boolean(await assignedDuty(env, user, caseId));
+}
+
+/** هل يملك هذا الدور حق التعديل في هذا النوع من بيانات الملف؟ */
+const canDuty = (user, duties) => isAdmin(user) || duties.includes(dutyForRole(user));
+
+/** حارس الكتابة الميداني: الأدوار المكتبية تُترك لصلاحيات canEdit كما كانت */
+function fieldWriteDenied(user, duties) {
+  if (!isEstateFieldUser(user)) return '';
+  if (canDuty(user, duties)) return '';
+  return 'هذا الإجراء ليس ضمن تكليفك في الملف';
 }
 
 /* ------------------------------------------------------------------ */
@@ -1800,6 +1866,129 @@ function caseFieldsFrom(body) {
 }
 
 /* ------------------------------------------------------------------ */
+/* تقريرا المسح والتثمين الميدانيين                                     */
+/* ------------------------------------------------------------------ */
+export const FIELD_REPORT_KINDS = {
+  'field-survey': { kind: 'survey', duties: ['survey', 'divider'], label: 'تقرير المسح الميداني والحصر المساحي' },
+  valuation: { kind: 'valuation', duties: ['valuation'], label: 'تقرير التثمين العقاري' },
+};
+
+const FIELD_REPORTS_SQL = {
+  survey: {
+    find: `SELECT * FROM est_field_reports WHERE case_id = ? AND kind = 'survey' ORDER BY updated_at DESC LIMIT 1`,
+  },
+  valuation: {
+    find: `SELECT * FROM est_field_reports WHERE case_id = ? AND kind = 'valuation' ORDER BY updated_at DESC LIMIT 1`,
+  },
+};
+
+async function loadFieldReport(env, caseId, kind) {
+  const row = await env.DB.prepare(FIELD_REPORTS_SQL[kind].find).bind(caseId).first();
+  if (!row) return null;
+  const by = row.user_id
+    ? await env.DB.prepare('SELECT name, role FROM users WHERE id = ?').bind(row.user_id).first()
+    : null;
+  return {
+    ...row,
+    data: parseJson(row.data, {}),
+    author: by?.name || '',
+    author_role: by?.role || '',
+  };
+}
+
+async function saveFieldReport(env, user, caseId, kind, body) {
+  const raw = body?.report ?? body ?? {};
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const checked = JSON.stringify(data);
+  if (checked.length > 400000) return { error: 'حجم التقرير كبير جدًا — اختصر الحقول أو ارفع الملفات كمرفقات' };
+  const now = stamp();
+  const existing = await loadFieldReport(env, caseId, kind);
+  if (existing && existing.user_id === user.id) {
+    await env.DB.prepare('UPDATE est_field_reports SET data = ?, status = ?, updated_at = ? WHERE id = ?')
+      .bind(checked, text(body?.status, 40) || existing.status || 'مسودة', now, existing.id)
+      .run();
+  } else if (existing) {
+    await env.DB.prepare('UPDATE est_field_reports SET data = ?, status = ?, user_id = ?, updated_at = ? WHERE id = ?')
+      .bind(checked, text(body?.status, 40) || 'مسودة', user.id, now, existing.id)
+      .run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO est_field_reports (id, case_id, user_id, kind, status, data, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?)`
+    )
+      .bind(uid(), caseId, user.id, kind, text(body?.status, 40) || 'مسودة', checked, now, now)
+      .run();
+  }
+  await auditEst(env, user, caseId, `حفظ ${FIELD_REPORT_KINDS[kind === 'survey' ? 'field-survey' : 'valuation'].label}`, checked.slice(0, 160));
+  return { report: await loadFieldReport(env, caseId, kind) };
+}
+
+const money = (v) => (Number(v) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+/** طباعة التقرير بمقاس A4 وبترويسة المكتب — يُحفظ PDF من المتصفح */
+async function printFieldReport(env, data, kind) {
+  const office = await estOffice(env);
+  const report = await loadFieldReport(env, data.case.id, kind);
+  if (!report) return htmlResponse(estSheet({ office, kind: 'تقرير', title: 'لا يوجد تقرير محفوظ بعد', ref: data.case.case_no, bodyHtml: '<p>لم يُحفظ التقرير بعد.</p>' }));
+  const d = report.data || {};
+  const rows = (items, columns) =>
+    `<table class="kv"><thead><tr>${columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${
+      (items || []).length
+        ? items.map((r) => `<tr>${columns.map((c) => `<td>${esc(r[c] ?? '—')}</td>`).join('')}</tr>`).join('')
+        : `<tr><td colspan="${columns.length}">— لا بيانات —</td></tr>`
+    }</tbody></table>`;
+  let body = '';
+  if (kind === 'survey') {
+    body = `
+      <div class="est-section"><h3>الحصر المساحي ومطابقة البصائر</h3>
+        <p>حالة المطابقة: ${esc(d.match?.status || '—')}${d.match?.notes ? ` — ${esc(d.match.notes)}` : ''}</p>
+        <p>المساحة: ${esc(String(d.area?.quantity ?? '—'))} ${esc(d.area?.unit || '')} = ${money(d.area?.sqm)} م²</p>
+      </div>
+      <div class="est-section"><h3>تصنيف جودة الأرض</h3><p>${esc(d.quality || '—')}</p></div>
+      <div class="est-section"><h3>قابلية القسمة وبدائل التجنيب</h3>
+        <p>${esc(d.divisibility?.verdict || '—')}</p>
+        ${rows(d.divisibility?.alternatives, ['text', 'share', 'amount'])}
+      </div>
+      <div class="est-section"><h3>الارتفاقات والمنافع المشتركة</h3>
+        <p>الممرات (المساقط): ${esc(d.easements?.passages || '—')}</p>
+        <p>مجاري السيول (المنازل): ${esc(d.easements?.floods || '—')}</p>
+        <p>حصص المياه (الشِرب): ${esc(d.easements?.water || '—')}</p>
+        <p>المسافات القانونية للنوافذ (المطلات): ${esc(d.easements?.windows || '—')}</p>
+      </div>
+      <div class="est-section"><h3>المواجهة والتسليم وغرس المعالم</h3>
+        <p>${esc(d.handover?.notes || 'لم تُرفع محاضر المواجهة والتسليم بعد.')}</p>
+      </div>`;
+  } else {
+    body = `
+      <div class="est-section"><h3>الفحص المستندي والقانوني</h3>
+        <p>الصك: ${esc(d.legal?.deed_no || '—')} · الترخيص: ${esc(d.legal?.license_no || '—')} · المخططات: ${esc(d.legal?.plans || '—')}</p>
+        <p>المخالفات/القيود: ${esc(d.legal?.violations || '—')}</p>
+      </div>
+      <div class="est-section"><h3>المعاينة الميدانية</h3>
+        <p>مساحة الأرض: ${money(d.field?.land_area)} م² · مساحة البناء: ${money(d.field?.building_area)} م²</p>
+        <p>حالة الهيكل والأساسات: ${esc(d.field?.structure || '—')}</p>
+        <p>التشطيبات والخدمات: ${esc(d.field?.finishes || '—')}</p>
+        <p>العمر الافتراضي: ${esc(String(d.field?.age ?? '—'))} سنة · الإهلاك: ${money(d.field?.depreciation_pct)}%</p>
+      </div>
+      <div class="est-section"><h3>أساليب التقييم</h3>
+        <p>التكلفة: إعادة البناء ${money(d.methods?.cost?.rebuild_cost)} − إهلاك ${money(d.methods?.cost?.depreciation)} + الأرض ${money(d.methods?.cost?.land_value)} = ${money(d.methods?.cost?.total)}</p>
+        <p>المقارنة: ${money(d.methods?.comparison?.adjusted)} · الدخل: ${money(d.methods?.income?.total)}</p>
+      </div>
+      <div class="est-section"><h3>القيمة السوقية النهائية</h3><p style="font-size:16px;font-weight:700">${money(d.final_value)} ${esc(d.currency || 'ريال يمني')}</p></div>`;
+  }
+  const title = kind === 'survey' ? 'تقرير المسح الميداني والحصر المساحي' : 'تقرير التثمين العقاري';
+  return htmlResponse(
+    await estSheet({
+      office,
+      kind: 'تقرير فني',
+      title,
+      ref: data.case.case_no,
+      bodyHtml: `<p class="muted small">الملف: ${esc(data.case.subject)} · التقرير: ${esc(report.status || 'مسودة')} · أعدّه: ${esc(report.author || '—')}</p>${body}`,
+    })
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* المسارات                                                            */
 /* ------------------------------------------------------------------ */
 export async function handleEstRoutes(ctx) {
@@ -1844,7 +2033,7 @@ export async function handleEstRoutes(ctx) {
          FROM est_cases c
          ${isEstateFieldUser(user) ? `WHERE ${estateFieldScope}` : ''}
          ORDER BY c.created_at DESC`,
-      ...(isEstateFieldUser(user) ? [user.username, user.name] : [])
+      ...(isEstateFieldUser(user) ? [user.id, user.username || '', user.name || ''] : [])
     );
     return ok({ cases: rows, total: rows.length, today: today() });
   }
@@ -1986,6 +2175,7 @@ export async function handleEstRoutes(ctx) {
       const pages = normalizeMinutePages(params.get('pages'));
       return htmlResponse(await printMinutes(env, data, session, { pages }));
     }
+    if (kind === 'survey' || kind === 'valuation') return printFieldReport(env, data, kind);
     if (kind === 'tarkeaz' || kind === 'farz' || kind === 'delivery') {
       const heirName = new URL(request.url).searchParams.get('heir') || '';
       return htmlResponse(await printDistribution(env, data, kind, heirName));
@@ -2215,8 +2405,27 @@ export async function handleEstRoutes(ctx) {
   }
 
   /* ---------------- الكتل الإلزامية للصياغة ---------------- */
+  /* ---------------- تقرير المسح الميداني / التثمين العقاري ---------------- */
+  if (FIELD_REPORT_KINDS[resource]) {
+    const spec = FIELD_REPORT_KINDS[resource];
+    if (method === 'GET') {
+      return ok({ report: await loadFieldReport(env, caseId, spec.kind), units: LAND_UNITS });
+    }
+    if (method === 'PUT' || method === 'POST') {
+      const denied = fieldWriteDenied(user, spec.duties);
+      if (denied) return fail(spec.kind === 'valuation' ? 'التثمين من عمل المهندس المثمّن' : 'المسح من عمل المهندس المساح أو عدل القسمة', 403);
+    }
+    if (method === 'POST' || method === 'PUT') {
+      const body = await request.json().catch(() => ({}));
+      const result = await saveFieldReport(env, user, caseId, spec.kind, body);
+      if (result.error) return fail(result.error, 400);
+      return ok(result.report);
+    }
+  }
+
   if (resource === 'draft' && (method === 'PUT' || method === 'POST')) {
     if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (fieldWriteDenied(user, [])) return fail('صياغة المحضر من عمل المكتب — لا يعدّلها حساب ميداني', 403);
     if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
     const body = await request.json().catch(() => ({}));
     await env.DB.prepare(
@@ -2238,6 +2447,7 @@ export async function handleEstRoutes(ctx) {
   /* ---------------- هيئة القسمة والخبراء ---------------- */
   if (resource === 'experts' && (method === 'PUT' || method === 'POST')) {
     if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (fieldWriteDenied(user, [])) return fail('تعديل فريق الملف من صلاحية المكتب', 403);
     if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
     const body = await request.json().catch(() => ({}));
     await replaceExperts(env, caseId, cleanExperts(body.items || body.experts));
@@ -2248,6 +2458,7 @@ export async function handleEstRoutes(ctx) {
   /* ---------------- الورثة ---------------- */
   if (resource === 'heirs' && (method === 'PUT' || method === 'POST')) {
     if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (fieldWriteDenied(user, [])) return fail('تعديل الورثة من صلاحية المكتب', 403);
     if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
     const body = await request.json().catch(() => ({}));
     const heirs = cleanHeirs(body.items || body.heirs, caseId);
@@ -2266,6 +2477,7 @@ export async function handleEstRoutes(ctx) {
   /* ---------------- الأصول والمسح ---------------- */
   if (resource === 'assets' && (method === 'PUT' || method === 'POST')) {
     if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (fieldWriteDenied(user, ['divider'])) return fail('حصر الأصول وجردها من عمل عدل القسمة', 403);
     if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
     const body = await request.json().catch(() => ({}));
     await replaceAssets(env, caseId, cleanAssets(body.items || body.assets));
@@ -2275,6 +2487,7 @@ export async function handleEstRoutes(ctx) {
 
   if (resource === 'survey' && seg[5] && (method === 'PUT' || method === 'PATCH')) {
     if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (fieldWriteDenied(user, ['survey', 'divider'])) return fail('إدخال المسح من عمل المهندس المساح أو عدل القسمة', 403);
     if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
     const assetId = seg[5];
     const asset = await env.DB.prepare('SELECT * FROM est_assets WHERE id = ? AND case_id = ?').bind(assetId, caseId).first();
@@ -2372,6 +2585,9 @@ export async function handleEstRoutes(ctx) {
   /* ---------------- الجلسات ---------------- */
   if (resource === 'sessions') {
     const sessionId = seg[5] || '';
+    if (method !== 'GET' && fieldWriteDenied(user, ['clerk', 'divider'])) {
+      return fail('رفع المحاضر من عمل أمين السر أو عدل القسمة', 403);
+    }
 
     if (method === 'GET') return ok({ sessions: (await loadEstCase(env, caseId)).sessions });
 
@@ -2502,6 +2718,7 @@ export async function handleEstRoutes(ctx) {
   if (resource === 'exhibits') {
     if (method === 'GET') return ok({ exhibits: (await loadEstCase(env, caseId)).exhibits });
     if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط', 403);
+    if (fieldWriteDenied(user, ['clerk', 'divider'])) return fail('مستندات الأطراف من عمل أمين السر أو عدل القسمة', 403);
 
     if (method === 'POST') {
       const body = await request.json().catch(() => ({}));

@@ -1632,6 +1632,49 @@ async function fileLink(env, key) {
   return null;
 }
 
+/** صفة التكليف في ملف التركة المقابلة لكل دور */
+const ESTATE_DUTY_BY_ROLE = {
+  surveyor: 'survey',
+  appraiser: 'valuation',
+  divider: 'divider',
+  adel: 'divider',
+  clerk: 'clerk',
+};
+
+/**
+ * استبدال تكليفات عضو الفريق: ملفات التركة (بدورتها) والقضايا العادية
+ * (بعمود assigned_lawyer_id). يُستدعى من إنشاء/تعديل الحساب ومن شاشة التكليفات.
+ */
+async function replaceStaffAssignments(env, actor, userId, role, body) {
+  const duty = ESTATE_DUTY_BY_ROLE[role] || '';
+  const estateIds = Array.isArray(body.estate_case_ids)
+    ? [...new Set(body.estate_case_ids.filter((id) => typeof id === 'string' && id))]
+    : null;
+  if (estateIds) {
+    await env.DB.prepare('DELETE FROM est_case_assignments WHERE user_id = ?').bind(userId).run();
+    for (const caseId of estateIds) {
+      const exists = await env.DB.prepare('SELECT id FROM est_cases WHERE id = ?').bind(caseId).first();
+      if (!exists) continue;
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO est_case_assignments (id, case_id, user_id, duty, assigned_by, created_at)
+         VALUES (?,?,?,?,?,?)`
+      )
+        .bind(uuid(), caseId, userId, duty || 'viewer', actor.id, nowIso())
+        .run();
+    }
+  }
+  const caseIds = Array.isArray(body.case_ids)
+    ? [...new Set(body.case_ids.filter((id) => typeof id === 'string' && id))]
+    : null;
+  if (caseIds) {
+    await env.DB.prepare('UPDATE cases SET assigned_lawyer_id = NULL WHERE assigned_lawyer_id = ?').bind(userId).run();
+    for (const caseId of caseIds) {
+      await env.DB.prepare('UPDATE cases SET assigned_lawyer_id = ? WHERE id = ?').bind(userId, caseId).run();
+    }
+  }
+  return { estate_case_ids: estateIds || [], case_ids: caseIds || [] };
+}
+
 async function canAccessCaseRecord(env, user, caseId) {
   if (!caseId) return false;
   if (!isScopedStaff(user)) return true;
@@ -2442,7 +2485,43 @@ async function handleApi(request, env, url) {
         })
       )
       .run();
+    if (body.estate_case_ids || body.case_ids) {
+      await replaceStaffAssignments(env, user, id, role, body);
+    }
     return json({ ok: true, id }, 201);
+  }
+
+  /* ---- تكليفات عضو الفريق: ملفات التركة والقضايا العادية ---- */
+  if (path === '/api/staff-assignments' && method === 'GET') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    const url = new URL(request.url);
+    const userId = url.searchParams.get('user') || '';
+    if (!userId) return err('حدّد المستخدم');
+    const estate = await env.DB.prepare(
+      'SELECT case_id, duty FROM est_case_assignments WHERE user_id = ? ORDER BY created_at DESC'
+    )
+      .bind(userId)
+      .all();
+    const cases = await env.DB.prepare('SELECT id, case_number, subject FROM cases WHERE assigned_lawyer_id = ? ORDER BY opened_at DESC')
+      .bind(userId)
+      .all();
+    return json({
+      estate_case_ids: (estate.results || []).map((r) => r.case_id),
+      duties: estate.results || [],
+      case_ids: (cases.results || []).map((r) => r.id),
+      cases: cases.results || [],
+    });
+  }
+
+  if (path === '/api/staff-assignments' && method === 'PUT') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const body = await request.json().catch(() => ({}));
+    const userId = String(body.user_id || '').trim();
+    const target = await env.DB.prepare('SELECT id, role FROM users WHERE id = ?').bind(userId).first();
+    if (!target) return err('المستخدم غير موجود', 404);
+    const saved = await replaceStaffAssignments(env, user, target.id, target.role, body);
+    return json({ ok: true, ...saved });
   }
 
   if (seg[0] === 'api' && seg[1] === 'staff' && seg[2] && (method === 'PATCH' || method === 'DELETE')) {
@@ -2458,6 +2537,7 @@ async function handleApi(request, env, url) {
         return err('لا يمكن حذف آخر مدير نشط في المكتب', 409);
       }
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
+      await env.DB.prepare('DELETE FROM est_case_assignments WHERE user_id = ?').bind(id).run();
       await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
       return json({ ok: true });
     }
@@ -2527,8 +2607,16 @@ async function handleApi(request, env, url) {
       sets.push('permissions = ?');
       params.push(JSON.stringify(merged));
     }
-    if (!sets.length) return err('لا يوجد ما يُحدَّث');
-    await env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).bind(...params, id).run();
+    if (!sets.length && !body.estate_case_ids && !body.case_ids) return err('لا يوجد ما يُحدَّث');
+    if (sets.length) {
+      await env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).bind(...params, id).run();
+    }
+    /* تغيير الصفة يغيّر طبيعة التكليف في ملفات التركة */
+    if (body.estate_case_ids || body.case_ids) {
+      await replaceStaffAssignments(env, user, id, nextRole || target.role, body);
+    } else if (nextRole && nextRole !== target.role) {
+      await env.DB.prepare('DELETE FROM est_case_assignments WHERE user_id = ?').bind(id).run();
+    }
     return json({ ok: true });
   }
 
@@ -2557,10 +2645,84 @@ async function handleApi(request, env, url) {
 
   /* ---- تطبيق المحامين / الجوال — حسب الدور ---- */
   if (path === '/api/mobile' && method === 'GET') {
-    if (!['admin', 'lawyer', 'trainee', 'accountant', 'clerk', 'adel', 'surveyor'].includes(user.role)) {
+    const MOBILE_ROLES = ['admin', 'lawyer', 'trainee', 'accountant', 'clerk', 'divider', 'adel', 'surveyor', 'appraiser'];
+    const MOBILE_FIELD_ROLES = ['clerk', 'divider', 'adel', 'surveyor', 'appraiser'];
+    if (!MOBILE_ROLES.includes(user.role)) {
       return err('تطبيق المحامين غير متاح لهذا الدور', 403);
     }
     const day = today();
+
+    /* المحاسب: المالية فقط — بلا وقائع قضايا أو تركات أو جلسات */
+    if (user.role === 'accountant') {
+      const charges = await env.DB.prepare('SELECT COALESCE(SUM(amount),0) AS due, COUNT(*) AS items FROM finance_charges').first();
+      const received = await env.DB.prepare(
+        "SELECT COALESCE(SUM(amount),0) AS total FROM finance_transactions WHERE direction = 'قبض'"
+      ).first();
+      const paid = await env.DB.prepare(
+        "SELECT COALESCE(SUM(amount),0) AS total FROM finance_transactions WHERE direction = 'صرف'"
+      ).first();
+      return json({
+        role: user.role,
+        today: day,
+        hearings: [],
+        upcoming: [],
+        cases: [],
+        clients: [],
+        tasks: [],
+        drafts: [],
+        finance: {
+          charges_due: charges?.due || 0,
+          charges_count: charges?.items || 0,
+          received: received?.total || 0,
+          paid: paid?.total || 0,
+        },
+        stats: { hearings_today: 0, open_cases: 0, tasks: 0, drafts: 0 },
+      });
+    }
+
+    /* الميدان (مساح/مثمّن/قسّام/أمين سر): ملفات التركة المكلّف بها فقط */
+    if (MOBILE_FIELD_ROLES.includes(user.role)) {
+      const cases = await env.DB.prepare(
+        `SELECT c.id, c.case_no, c.subject, c.status, c.deceased_name, c.court, c.opened_at,
+                (SELECT a.duty FROM est_case_assignments a
+                  WHERE a.case_id = c.id AND a.user_id = ? ORDER BY a.created_at DESC LIMIT 1) AS duty,
+                (SELECT r.status FROM est_field_reports r
+                  WHERE r.case_id = c.id AND r.kind = 'survey' ORDER BY r.updated_at DESC LIMIT 1) AS survey_status,
+                (SELECT r.status FROM est_field_reports r
+                  WHERE r.case_id = c.id AND r.kind = 'valuation' ORDER BY r.updated_at DESC LIMIT 1) AS valuation_status
+           FROM est_cases c
+          WHERE EXISTS (SELECT 1 FROM est_case_assignments a WHERE a.case_id = c.id AND a.user_id = ?)
+             OR EXISTS (SELECT 1 FROM est_experts e WHERE e.case_id = c.id
+                         AND (lower(COALESCE(e.username,'')) = lower(?) OR e.name = ?))
+          ORDER BY c.opened_at DESC LIMIT 50`
+      )
+        .bind(user.id, user.id, user.username || '', user.name || '')
+        .all();
+      const tasks = await env.DB.prepare(
+        `SELECT id, title, due, priority, done, case_ref FROM tasks
+          WHERE done = 0 AND (assignee = ? OR assignee IS NULL)
+          ORDER BY (due IS NULL), due ASC LIMIT 40`
+      )
+        .bind(user.id)
+        .all();
+      return json({
+        role: user.role,
+        today: day,
+        hearings: [],
+        upcoming: [],
+        cases: [],
+        clients: [],
+        tasks: tasks.results || [],
+        drafts: [],
+        estate_cases: cases.results || [],
+        stats: {
+          hearings_today: 0,
+          open_cases: (cases.results || []).length,
+          tasks: (tasks.results || []).length,
+          drafts: 0,
+        },
+      });
+    }
     // المدير فقط يرى كل القضايا؛ المحامي والمتدرب والمحاسب محصورون بما أُسند إليهم
     const elevatedRole = user.role === 'admin';
     const lawyerScope = elevatedRole ? '' : ' AND c.assigned_lawyer_id = ?';

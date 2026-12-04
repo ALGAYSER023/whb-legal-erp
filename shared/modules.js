@@ -539,7 +539,7 @@ export const MODULES = {
     fields: {
       name: ['text', 'الاسم الكامل'],
       username: ['text', 'اسم الدخول'],
-      role: ['select', 'الصفة', [['admin', 'مدير المكتب'], ['lawyer', 'محامي'], ['trainee', 'متدرب'], ['clerk', 'أمين سر'], ['accountant', 'محاسب'], ['adel', 'عدل قسمة'], ['surveyor', 'مهندس مساح']]],
+      role: ['select', 'الصفة', [['admin', 'مدير المكتب'], ['lawyer', 'محامي'], ['trainee', 'متدرب'], ['clerk', 'أمين سر'], ['accountant', 'محاسب'], ['divider', 'عدل قسمة / قسّام'], ['adel', 'عدل قسمة (حساب قديم)'], ['surveyor', 'مهندس مساح'], ['appraiser', 'مهندس مثمّن']]],
       email: ['text', 'البريد'],
       password: ['password', 'كلمة المرور'],
       active: ['select', 'الحساب', [['1', 'نشط'], ['0', 'موقوف']]],
@@ -573,8 +573,22 @@ export const ROLE_LABELS = {
   trainee: 'متدرب',
   clerk: 'أمين سر',
   accountant: 'محاسب',
-  adel: 'عدل قسمة',
+  divider: 'عدل قسمة / قسّام',
+  adel: 'عدل قسمة (حساب قديم)',
   surveyor: 'مهندس مساح',
+  appraiser: 'مهندس مثمّن',
+};
+
+/** الأدوار السبعة الرسمية بالترتيب — القائمة القديمة تبقى مقبولة للتوافق */
+export const ROLE_ORDER = ['admin', 'lawyer', 'clerk', 'accountant', 'surveyor', 'appraiser', 'divider'];
+
+/** صفة ملف التركة المقابلة لكل دور ميداني */
+export const ESTATE_DUTIES = {
+  surveyor: 'survey',
+  appraiser: 'valuation',
+  divider: 'divider',
+  adel: 'divider',
+  clerk: 'clerk',
 };
 
 export const ROLE_PERMS = {
@@ -583,10 +597,12 @@ export const ROLE_PERMS = {
   lawyer: ['clients', 'cases', 'hearings', 'documents', 'archive', 'arbitration', 'estates', 'library', 'tasks'],
   trainee: ['clients', 'cases', 'hearings', 'documents', 'library', 'tasks'],
   accountant: ['clients', 'finance'],
-  clerk: ['clients', 'documents', 'archive', 'tasks', 'hearings'],
-  // الميدان: يرى ملف التركة المكلّف به فقط (يُحدَّد بمطابقة اسم الدخول في فريق الملف)
+  clerk: ['clients', 'documents', 'archive', 'tasks', 'hearings', 'estates'],
+  // الميدان: يرى ملفات التركة المكلّف بها فقط (تكليف صريح في est_case_assignments)
+  divider: ['estates', 'tasks'],
   adel: ['estates', 'tasks'],
   surveyor: ['estates', 'tasks'],
+  appraiser: ['estates', 'tasks'],
 };
 
 /** الصفحات العشر الأساسية + الإعدادات */

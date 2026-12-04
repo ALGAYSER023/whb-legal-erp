@@ -10,6 +10,7 @@ import MobileArbitration from '../components/MobileArbitration';
 import MobileEstatesSecretariat from '../components/MobileEstatesSecretariat';
 import MobileArchive from '../components/MobileArchive';
 import MobileSmartUpload from '../components/MobileSmartUpload';
+import MobileFieldWorkspace from '../components/MobileFieldWorkspace';
 import BrandLogo from '../components/BrandLogo';
 import { BRAND } from '../../shared/brand.js';
 import { ROLE_LABELS } from '../../shared/modules.js';
@@ -49,6 +50,13 @@ type MobileData = {
   upcoming?: any[];
   cases: any[];
   clients?: any[];
+  estate_cases?: any[];
+  finance?: {
+    charges_due: number;
+    charges_count: number;
+    received: number;
+    paid: number;
+  };
   tasks: any[];
   drafts: any[];
   stats: { hearings_today: number; open_cases: number; tasks: number; drafts: number };
@@ -116,8 +124,13 @@ export default function MobileApp() {
   useEffect(load, [load]);
 
   const role = data?.role || user?.role || '';
-  const isLawyerView = role === 'admin' || role === 'lawyer' || role === 'accountant';
-  const isTraineeView = role === 'trainee' || role === 'clerk';
+  /* عزل صارم: كل دور يرى قسمه فقط — لا يرى الميدان قضايا المكتب ولا مالية،
+     ولا يرى المحاسب وقائع التركات والقضايا. */
+  const isFieldRole = ['surveyor', 'appraiser', 'divider', 'adel'].includes(role);
+  const isClerk = role === 'clerk';
+  const isAccountant = role === 'accountant';
+  const isLawyerView = role === 'admin' || role === 'lawyer';
+  const isTraineeView = role === 'trainee';
 
   const flash = (text: string) => {
     setMessage(text);
@@ -153,7 +166,8 @@ export default function MobileApp() {
           <div>
             <h3>حسابات المحامين والخبراء</h3>
             <p className="muted small">
-              أنشئ حساب دخول لكل محامٍ أو أمين سر أو عدل قسمة أو مهندس مساح، وولّد كلمة مرور وأرسلها عبر واتساب.
+              أنشئ حسابًا لكل محامٍ أو أمين سر أو عدل قسمة أو مهندس مساح أو مهندس مثمّن، وحدّد الملفات المسندة إليه، ثم ولّد
+              كلمة مرور وأرسلها عبر واتساب.
             </p>
           </div>
           <button className="btn primary small" onClick={() => navigate('/settings?tab=staff')}>
@@ -188,19 +202,25 @@ export default function MobileApp() {
         <>
           <section className="kpis three">
             <div className="kpi">
-              <span>جلسات اليوم</span>
-              <strong>{data.stats.hearings_today}</strong>
+              <span>{isFieldRole ? 'ملفاتي المكلّف بها' : 'جلسات اليوم'}</span>
+              <strong>{isFieldRole ? (data.estate_cases || []).length : data.stats.hearings_today}</strong>
               <small>{fmtDate(data.today)}</small>
             </div>
             <div className="kpi">
-              <span>قضاياي المسندة</span>
-              <strong>{data.stats.open_cases}</strong>
-              <small>آخر 50 قضية في نطاق صلاحيتك</small>
+              <span>{isFieldRole ? 'ملفات التركة' : isAccountant ? 'مستحقات الأتعاب' : 'قضاياي المسندة'}</span>
+              <strong>
+                {isFieldRole
+                  ? (data.estate_cases || []).length
+                  : isAccountant
+                    ? Math.round(data.finance?.charges_due || 0).toLocaleString('en-US')
+                    : data.stats.open_cases}
+              </strong>
+              <small>{isFieldRole ? 'لا ملفات أخرى في نطاقك' : 'آخر 50 في نطاق صلاحيتك'}</small>
             </div>
             <div className="kpi">
-              <span>{isLawyerView ? 'مسودات بانتظار الاعتماد' : 'مهامي المفتوحة'}</span>
-              <strong>{isLawyerView ? data.stats.drafts : data.stats.tasks}</strong>
-              <small>{isLawyerView ? 'من المتدربين' : 'مهام ميدانية'}</small>
+              <span>{isLawyerView ? 'مسودات بانتظار الاعتماد' : isAccountant ? 'المقبوض هذا الشهر' : 'مهامي المفتوحة'}</span>
+              <strong>{isLawyerView ? data.stats.drafts : isAccountant ? Math.round(data.finance?.received || 0).toLocaleString('en-US') : data.stats.tasks}</strong>
+              <small>{isLawyerView ? 'من المتدربين' : isAccountant ? 'سندات قبض' : 'مهام ميدانية'}</small>
             </div>
           </section>
 
@@ -218,22 +238,69 @@ export default function MobileApp() {
             </>
           )}
 
-          <MobileHearingBag hearings={data.hearings} upcoming={data.upcoming} />
+          {isFieldRole && (
+            <>
+              <MobileFieldWorkspace role={role} cases={data.estate_cases || []} flash={flash} />
+              <FieldTasks tasks={data.tasks} onRefresh={load} flash={flash} />
+            </>
+          )}
 
-          {perms?.modules?.includes('arbitration') && <MobileArbitration />}
+          {isClerk && (
+            <>
+              <HearingsToday hearings={data.hearings} onRefresh={load} flash={flash} busy={busy} setBusy={setBusy} />
+              <MobileEstatesSecretariat />
+            </>
+          )}
 
-          {perms?.modules?.includes('estates') && <MobileEstatesSecretariat />}
+          {isAccountant && data.finance && (
+            <section className="card">
+              <h3>المالية والمحاسبة</h3>
+              <p className="muted small">
+                لا تُعرض لك وقائع القضايا أو التركات — الأتعاب وسندات القبض والصرف فقط.
+              </p>
+              <ul className="list">
+                <li>
+                  <strong>مستحقات مسجّلة</strong>
+                  <span className="pill">{Math.round(data.finance.charges_due).toLocaleString('en-US')}</span>
+                </li>
+                <li>
+                  <strong>عدد المستحقات</strong>
+                  <span className="pill">{data.finance.charges_count}</span>
+                </li>
+                <li>
+                  <strong>إجمالي المقبوض</strong>
+                  <span className="pill">{Math.round(data.finance.received).toLocaleString('en-US')}</span>
+                </li>
+                <li>
+                  <strong>إجمالي المصروف</strong>
+                  <span className="pill">{Math.round(data.finance.paid).toLocaleString('en-US')}</span>
+                </li>
+              </ul>
+              <a className="btn primary wide" href="/finance">
+                فتح قسم المحاسبة
+              </a>
+            </section>
+          )}
 
-          {perms?.modules?.includes('archive') && <MobileArchive cases={data.cases} flash={flash} />}
+          {!isFieldRole && !isAccountant && <MobileHearingBag hearings={data.hearings} upcoming={data.upcoming} />}
 
-          <MobileSmartUpload
-            onRefresh={load}
-            flash={flash}
-            defaultCategory={isTraineeView ? 'محضر' : 'صورة'}
-          />
+          {!isFieldRole && !isAccountant && !isClerk && perms?.modules?.includes('arbitration') && <MobileArbitration />}
 
-          <SessionPackageCard hearings={data.hearings} flash={flash} />
+          {!isFieldRole && !isAccountant && !isClerk && perms?.modules?.includes('estates') && <MobileEstatesSecretariat />}
 
+          {!isFieldRole && !isAccountant && perms?.modules?.includes('archive') && <MobileArchive cases={data.cases} flash={flash} />}
+
+          {!isFieldRole && !isAccountant && (
+            <MobileSmartUpload
+              onRefresh={load}
+              flash={flash}
+              defaultCategory={isTraineeView ? 'محضر' : 'صورة'}
+            />
+          )}
+
+          {!isFieldRole && !isAccountant && <SessionPackageCard hearings={data.hearings} flash={flash} />}
+
+          {!isFieldRole && !isAccountant && (
           <section className="card">
             <h3>{isTraineeView ? 'قضايا المكتب في نطاقي' : 'قضاياي المسندة'}</h3>
             {data.cases.length === 0 && <p className="muted">لا توجد قضايا مسندة إليك بعد.</p>}
@@ -267,7 +334,9 @@ export default function MobileApp() {
               ))}
             </ul>
           </section>
+          )}
 
+          {!isFieldRole && !isAccountant && (
           <section className="card">
             <h3>الموكلون والوكالات</h3>
             {(data.clients || []).length === 0 && <p className="muted">لا موكلون في نطاق صلاحيتك.</p>}
@@ -288,6 +357,7 @@ export default function MobileApp() {
               ))}
             </ul>
           </section>
+          )}
         </>
       )}
     </div>
