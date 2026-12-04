@@ -139,6 +139,13 @@ function fallbackId(dataDir) {
  */
 export function getHardwareId(options = {}) {
   if (cached && !options.force) return cached;
+  /* في الحاويات وأجهزة الاختبار تُثبَّت البصمة عبر البيئة بدل استعلام العتاد،
+     الذي قد يختلف بين عمليتين على الجهاز نفسه (مهلة PowerShell مثلًا). */
+  const override = String(process.env.WHB_HARDWARE_ID || '').trim().toUpperCase();
+  if (isHardwareId(override)) {
+    cached = { id: override, sources: { board: false, cpu: false, mac: false, fallback: false, override: true } };
+    return cached;
+  }
   const parts = platformParts().filter(Boolean);
   const macs = macAddresses();
   const material = [...parts.map((p) => `id=${p}`), ...macs.map((m) => `mac=${m}`)].join('\n');

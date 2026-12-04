@@ -15,11 +15,13 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { LocalD1 } from '../server/d1.js';
-import { getHardwareId } from '../server/hardware-id.js';
 import { encodeLicense } from '../server/license-format.js';
 import { ensureLibSchema, upsertArticle, upsertDocument } from '../worker/library-engine.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/* بصمة ثابتة: استعلام العتاد على Windows قد يختلف بين العملية الأم والخادم
+   (مهلة PowerShell مثلًا) فيُرفض ترخيص الاختبار زورًا. */
+const TEST_HARDWARE_ID = 'WHB-1111-2222-3333-4444-5555';
 const DIST = path.join(ROOT, 'dist');
 const ARABIC = /[\u0600-\u06FF]/;
 
@@ -58,14 +60,13 @@ function makeLicense(dataDir) {
   const publicKeyFile = path.join(dataDir, 'test-license-public.pem');
   const licenseFile = path.join(dataDir, 'license.key');
   fs.writeFileSync(publicKeyFile, publicKey, { mode: 0o600 });
-  const hardware = getHardwareId({ dataDir }).id;
   const key = encodeLicense(
     {
       v: 1,
       key_id: 'whb-legal-v1',
       license_id: 'LIC-I18N-E2E',
       office: 'I18n Test Office',
-      hardware_id: hardware,
+      hardware_id: TEST_HARDWARE_ID,
       issued_at: '2026-01-01',
       expires_at: null,
       max_users: 5,
@@ -162,6 +163,7 @@ test('التبديل للإنجليزية لا يترجم بيانات المو�
       env: {
         ...process.env,
         WHB_DATA_DIR: dataDir,
+        WHB_HARDWARE_ID: TEST_HARDWARE_ID,
         WHB_DIST_DIR: DIST,
         WHB_LICENSE_FILE: licenseFile,
         WHB_LICENSE_PUBLIC_KEY_FILE: publicKeyFile,
