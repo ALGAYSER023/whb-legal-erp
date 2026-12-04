@@ -6,9 +6,9 @@ on:
       - main
   workflow_dispatch:
 
-# بناء فقط: لا حاجة لأي صلاحية كتابة
+# نحتاج كتابة المحتوى فقط لخطوة الرفع المؤقتة إلى Draft Release
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-windows-${{ github.ref }}
@@ -67,6 +67,17 @@ jobs:
           "APP_VERSION=$version" >> $env:GITHUB_ENV
           "BUILD_SHA=$sha" >> $env:GITHUB_ENV
           Get-ChildItem -Path release -Filter *.exe | Format-Table Name, Length
+
+      # مؤقت: حصة Artifacts ممتلئة حتى تُعاد تسوية الاستخدام (كل 6-12 ساعة)،
+      # وRelease Assets لها حصة منفصلة، فنرفع المثبّت كمسودة قابلة للتنزيل.
+      - name: رفع المثبّت إلى Draft Release
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-${{ env.BUILD_SHA }}
+          name: WHB Lex ${{ env.APP_VERSION }} (${{ env.BUILD_SHA }})
+          draft: true
+          files: release/WHB-Lex-Setup-${{ env.APP_VERSION }}-${{ env.BUILD_SHA }}.exe
 
       - name: رفع مثبّت الويندوز إلى Artifacts
         uses: actions/upload-artifact@v4
