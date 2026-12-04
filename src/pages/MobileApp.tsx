@@ -157,7 +157,19 @@ export default function MobileApp() {
         <p className="muted">{t(BRAND.tagline)}</p>
         <p className="muted">
           {t('واجهة حسب دورك:')} <span className="role-badge">{ROLE_LABELS[role as keyof typeof ROLE_LABELS] || role}</span>{' '}
-          {t('— جلسات اليوم، المحاضر، مسودات المتدربين ورمز الحضور.')}
+          {t(
+            isAccountant
+              ? '— المالية والأتعاب وسندات القبض والصرف فقط.'
+              : isClerk
+                ? '— أمانة السر: جلسات التركة وجلسات التحكيم المكلّف بها.'
+                : role === 'surveyor'
+                  ? '— تقرير المسح الميداني للملفات المكلّف بها.'
+                  : role === 'appraiser'
+                    ? '— تقرير التثمين العقاري للملفات المكلّف بها.'
+                    : role === 'divider' || role === 'adel'
+                      ? '— الجرد والقسمة للملفات المكلّف بها.'
+                      : '— جلسات اليوم، المحاضر، مسودات المتدربين ورمز الحضور.'
+          )}
         </p>
       </section>
 

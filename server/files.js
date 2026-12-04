@@ -131,13 +131,17 @@ export class LocalBucket {
     const body = encrypted
       ? fs.createReadStream(target).pipe(this.cryptoBox.decryptStream())
       : fs.createReadStream(target);
+    const webBody = Readable.toWeb(body);
     return {
       key,
       size: Number.isFinite(Number(meta.size)) ? Number(meta.size) : stat.size,
       httpEtag: etag,
       customMetadata: meta.customMetadata || {},
       httpMetadata,
-      body: Readable.toWeb(body),
+      body: webBody,
+      /* مطابقة R2ObjectBody: مسارات الطباعة تقرأ البايتات مباشرة */
+      arrayBuffer: async () => new Response(webBody).arrayBuffer(),
+      text: async () => new Response(webBody).text(),
       writeHttpMetadata(headers) {
         if (httpMetadata.contentType) headers.set('Content-Type', httpMetadata.contentType);
       },

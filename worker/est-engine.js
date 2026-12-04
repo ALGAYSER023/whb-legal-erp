@@ -32,6 +32,11 @@ const uid = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
 const today = () => stamp().slice(0, 10);
 const text = (v, max = 500) => String(v ?? '').trim().slice(0, max);
+/* R2ObjectBody وبديله المحلي: بعض المخازن تعيد body فقط بلا arrayBuffer */
+const objectBytes = async (object) =>
+  new Uint8Array(
+    object.arrayBuffer ? await object.arrayBuffer() : await new Response(object.body).arrayBuffer()
+  );
 const num = (v, fallback = 0) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
@@ -2502,14 +2507,14 @@ export async function handleEstRoutes(ctx) {
     let bytes = null;
     if (report.pdf_key && env?.FILES?.get) {
       const object = await env.FILES.get(report.pdf_key).catch(() => null);
-      if (object) bytes = new Uint8Array(await object.arrayBuffer());
+      if (object) bytes = await objectBytes(object);
     }
     if (!bytes) {
       const pdf = await attachFieldReportPdf(env, user, caseId, kind);
       if (pdf.error) return fail(pdf.error, 400);
       report = pdf.report;
       const object = await env.FILES.get(report.pdf_key).catch(() => null);
-      bytes = object ? new Uint8Array(await object.arrayBuffer()) : null;
+      bytes = object ? await objectBytes(object) : null;
     }
     if (!bytes) return fail('ملف PDF غير متوفر — أعد توليده', 409);
     const fileName = `WHB-${row.case_no}-${kind}-v${report.pdf_version || 1}.pdf`;
@@ -3094,7 +3099,7 @@ export async function handleEstRoutes(ctx) {
       let signedSha = null;
       try {
         const stored = env?.FILES?.get ? await env.FILES.get(text(body.file_key, 500)) : null;
-        if (stored) signedSha = await sha256Hex(new Uint8Array(await stored.arrayBuffer()));
+        if (stored) signedSha = await sha256Hex(await objectBytes(stored));
       } catch {
         /* الملف غير قابل للقراءة الآن — تُسجّل البصمة عند التحقق */
       }
