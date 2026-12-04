@@ -301,8 +301,13 @@ export async function minutesPrintHtml({
     (sum, g) => sum + g.names.reduce((rowSum, name) => rowSum + nameUnits(name), 0),
     0
   );
-  /* التوقيعات تبقى في آخر صفحة كتابة فقط إذا كانت صغيرة ومضمونة الارتفاع */
-  const inlineSignatures = signatureRows <= INLINE_SIGNATURE_ROWS && signatureUnits <= INLINE_SIGNATURE_UNITS;
+  /* التوقيعات تبقى في آخر صفحة كتابة فقط إذا كانت صغيرة ومضمونة الارتفاع.
+     وعند طلب صفحة واحدة لا يبقى متسع لخانات التوقيع بعد بيانات الجلسة
+     والأطراف، فتُنقل إلى ورقة توقيع مستقلة بدل قصّها أسفل الورقة. */
+  const inlineSignatures =
+    requestedPages > 1 &&
+    signatureRows <= INLINE_SIGNATURE_ROWS &&
+    signatureUnits <= INLINE_SIGNATURE_UNITS;
   const signatureSheetList = inlineSignatures ? [] : signaturePages(groups);
   /* عدد الصفحات المطلوب يبقى للكتابة والتوقيع، وتُضاف صفحات الأطراف قبلهما عند الحاجة. */
   const writingPages = inlineSignatures

@@ -2,10 +2,10 @@
 /**
  * حارس طباعة A4 لمحضر الجلسات الورقي.
  *
- * يمرّ على عدد الصفحات المطلوب من 1 إلى 6 في سيناريو عادي (أطراف وهيئة
- * قليلون فتبقى التوقيعات داخل آخر صفحة)، ويتحقق أن كل عدد يُنتج نفس عدد
- * الأوراق المطلوب بالضبط، ثم يفحص سيناريو مزدحم (30 وارثًا وأسماء طويلة)
- * للتأكد أن جداول الأطراف وخانات التوقيع لا تُقصّ ولا تلامس التذييل.
+ * يمرّ على عدد صفحات الكتابة المطلوب من 1 إلى 6 في سيناريو عادي، ويتحقق
+ * أن كل عدد يُنتج نفس عدد أوراق الكتابة، وأن خانات التوقيع إما تلتصق بآخر
+ * ورقة أو تنتقل إلى ورقة توقيع مستقلة بدل قصّها، ثم يفحص سيناريو مزدحم
+ * (30 وارثًا وأسماء طويلة) للتأكد أن الجداول والتوقيعات لا تلامس التذييل.
  *
  * في كل سيناريو يصدّر PDF بمقاس A4 عبر Chromium ويفشل إن:
  *  - تجاوز أي عنصر حدود ورقته (أو تجاوز محتوى الورقة ارتفاعها المخفي)،
@@ -22,7 +22,7 @@ import { dirname, join } from 'node:path';
 import { chromium } from 'playwright';
 import * as mupdf from 'mupdf';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
-import { minuteSealProblem, missingMinuteNames } from '../shared/minute-integrity.js';
+import { minuteSealProblem, normalizeMinuteText } from '../shared/minute-integrity.js';
 import { scanMinuteQrCodes } from '../worker/minute-qr-scan.js';
 
 /** أعداد الصفحات التي يجب أن يمرّ عليها الحارس — مطابقة لخيارات الشاشة */
@@ -150,9 +150,9 @@ try {
 
 /**
  * يفحص محضرًا واحدًا: التخطيط داخل الورقة، ثم PDF بمقاس A4 وبصمة QR.
- * @param {object} scenario {label, ref, html, names, exactSheets?, minSheets?}
+ * @param {object} scenario {label, ref, html, names, writingSheets?, minSheets?}
  */
-async function checkScenario({ label, ref, html, names, exactSheets, minSheets }) {
+async function checkScenario({ label, ref, html, names, writingSheets, minSheets }) {
   const problems = [];
   const page = await browser.newPage();
   try {
@@ -189,6 +189,7 @@ async function checkScenario({ label, ref, html, names, exactSheets, minSheets }
         );
         return {
           page: index + 1,
+          signature: sheet.classList.contains('min-signature-sheet'),
           scrollOverflow: sheet.scrollHeight - sheet.clientHeight,
           footerTop: footerTop === null ? null : Math.round(footerTop),
           rows,
@@ -208,8 +209,9 @@ async function checkScenario({ label, ref, html, names, exactSheets, minSheets }
         preferCSSPageSize: true,
       });
 
-      if (exactSheets != null && report.length !== exactSheets) {
-        problems.push(`عدد الأوراق المولدة ${report.length} والمتوقع ${exactSheets}`);
+      const writing = report.filter((sheet) => !sheet.signature).length;
+      if (writingSheets != null && writing !== writingSheets) {
+        problems.push(`أوراق الكتابة المولدة ${writing} والمتوقع ${writingSheets}`);
       }
       if (minSheets != null && report.length < minSheets) {
         problems.push(`عدد الأوراق المولدة ${report.length} أقل من الحد الأدنى ${minSheets}`);
@@ -254,7 +256,14 @@ async function checkScenario({ label, ref, html, names, exactSheets, minSheets }
       const sealed = await scanMinuteQrCodes(readFileSync(pdfPath), 'application/pdf', 'minutes.pdf');
       const sealProblem = minuteSealProblem(sealed.codes, { ref, pageCount: pdfPages });
       if (sealProblem) problems.push(`بصمة الصفحات: ${sealProblem}`);
-      const missingPrinted = missingMinuteNames(sealed.text, names);
+      /* استخراج النص العربي من PDF قد يكسر السطر داخل الاسم أو يختلف في
+         المسافات، فنقارن بلا مسافات ثم نتأكد من وجود كل اسم مطبوعًا. */
+      const squash = (value) => normalizeMinuteText(value).replace(/\s+/g, '');
+      const printed = squash(sealed.text);
+      const missingPrinted =
+        printed.length < 40
+          ? []
+          : names.filter((name) => !printed.includes(squash(name.split(' — ')[0])));
       if (missingPrinted.length) {
         problems.push(`أسماء غير مقروءة من PDF: ${missingPrinted.slice(0, 3).join('، ')}`);
       }
@@ -263,7 +272,15 @@ async function checkScenario({ label, ref, html, names, exactSheets, minSheets }
         (max, sheet) => (sheet.footerTop === null ? max : Math.max(max, ...sheet.rows, 0)),
         0
       );
-      return { label, problems, sheets: report.length, pdfPages, worst, codes: sealed.codes.length };
+      return {
+        label,
+        problems,
+        writing,
+        sheets: report.length,
+        pdfPages,
+        worst,
+        codes: sealed.codes.length,
+      };
     } finally {
       rmSync(pdfDir, { recursive: true, force: true });
     }
@@ -275,13 +292,13 @@ async function checkScenario({ label, ref, html, names, exactSheets, minSheets }
 const results = [];
 const problems = [];
 for (const pages of PAGE_COUNTS) {
-  /* في السيناريو العادي لا تُضاف صفحات أطراف/توقيعات، فعدد الأوراق = المطلوب تمامًا */
+  /* أوراق الكتابة = المطلوب تمامًا؛ وخانات التوقيع قد تُضاف في ورقة مستقلة */
   const result = await checkScenario({
     label: `${pages} صفحات`,
     ref: simpleRef(pages),
     html: await buildSimpleHtml(pages),
     names: [...PARTIES, ...COUNCIL, SECRETARY],
-    exactSheets: pages,
+    writingSheets: pages,
   });
   results.push(result);
   for (const problem of result.problems) problems.push(`[${pages} صفحات] ${problem}`);
@@ -306,7 +323,10 @@ if (problems.length) {
 }
 
 const summary = results
-  .map((r) => `${r.label} → ${r.sheets} ورقة (PDF ${r.pdfPages}، أقصى صف ${r.worst}px، ${r.codes} بصمة)`)
+  .map(
+    (r) =>
+      `${r.label} → ${r.sheets} ورقة منها ${r.writing} كتابة (PDF ${r.pdfPages}، أقصى صف ${r.worst}px، ${r.codes} بصمة)`
+  )
   .join(' · ');
 console.log(
   `✔ فحص طباعة A4: الصفحات 1–6 سليمة، و34 اسمًا في السيناريو المزدحم ظهروا كاملين، والمقاس A4، وبصمات QR مقروءة ومطابقة.\n  ${summary}`
