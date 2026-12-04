@@ -17,7 +17,7 @@
 npm ci
 ```
 
-> ملف `.npmrc` يضبط `ignore-scripts=true` عمدًا: `tar@8.0.5` (مُثبَّت عبر `overrides` لإغلاق `GHSA-7c32-79xj-j3jp` و`GHSA-25mm-r35j-6hgm`) لم يعد يدعم استخراج البث الذي يستخدمه node-gyp. لا يحتاج المشروع أي سكربت تثبيت: `better-sqlite3` يشحن prebuilds Node-API، و`esbuild` يأتي كحزمة منصة، و`electron-builder` ينزّل Electron بنفسه. التفاصيل في تعليقات الملف نفسه.
+> ملف `.npmrc` يضبط `ignore-scripts=true` عمدًا، و`overrides` ترفع `tar` إلى `8.0.5` لإغلاق `GHSA-7c32-79xj-j3jp` و`GHSA-25mm-r35j-6hgm`. ولأن `tar@8` لم يعد يدعم استخراج البث الذي يستخدمه node-gyp، تمنح `overrides` شجرة `node-gyp` وحدها `tar@7.5.24` لتعمل `@electron/rebuild`. لا يحتاج المشروع أي سكربت تثبيت: `better-sqlite3` يشحن prebuilds Node-API، و`esbuild` يأتي كحزمة منصة، و`electron-builder` ينزّل Electron بنفسه. التفاصيل في تعليقات الملف نفسه.
 
 ## التشغيل
 
