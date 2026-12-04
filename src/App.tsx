@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Route, Routes, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { api } from './lib/api';
@@ -13,6 +13,7 @@ import NotificationBell from './components/NotificationBell';
 import OfficeLinks from './components/OfficeLinks';
 import LanguageSwitch from './components/LanguageSwitch';
 import { useI18n } from './lib/i18n';
+import { DocumentViewerProvider } from './lib/document-viewer';
 import { BRAND } from '../shared/brand.js';
 import Login from './pages/Login';
 import FieldPortal from './pages/FieldPortal';
@@ -89,7 +90,33 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const desktop = isElectronDesktop();
 
+  /* اختصارات الرجوع: Alt + السهم الأيمن (RTL)، وزر الرجوع في الفأرة */
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.altKey) return;
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        navigate(-1);
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        navigate(1);
+      }
+    };
+    const onMouseUp = (event: MouseEvent) => {
+      if (event.button !== 3) return;
+      event.preventDefault();
+      navigate(-1);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [navigate]);
+
   return (
+    <DocumentViewerProvider>
     <div className={desktop ? 'desktop-shell' : undefined}>
       {desktop && <DesktopTitlebar />}
       <div className="app">
@@ -166,21 +193,23 @@ function Shell({ children }: { children: React.ReactNode }) {
           <div className="topbar-nav" aria-label="أزرار التنقل">
             <button
               type="button"
-              className="topbar-icon"
+              className="topbar-icon labeled"
               title="الرئيسية / لوحة التحكم"
               aria-label="الرئيسية / لوحة التحكم"
               onClick={() => navigate('/')}
             >
-              <Home size={17} />
+              <Home size={16} />
+              <span>الرئيسية</span>
             </button>
             <button
               type="button"
-              className="topbar-icon"
-              title="رجوع للخلف"
-              aria-label="رجوع للخلف"
+              className="topbar-icon labeled back"
+              title="رجوع للصفحة السابقة (Alt + السهم الأيمن)"
+              aria-label="رجوع للصفحة السابقة"
               onClick={() => navigate(-1)}
             >
-              <ArrowRight size={18} />
+              <ArrowRight size={17} />
+              <span>رجوع للصفحة السابقة</span>
             </button>
             <button
               type="button"
@@ -214,6 +243,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       </main>
       </div>
     </div>
+    </DocumentViewerProvider>
   );
 }
 
@@ -223,6 +253,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const { t, language } = useI18n();
   return (
+    <DocumentViewerProvider>
     <div className="native-shell">
       <header className="native-bar">
         <div className="native-brand">
@@ -260,6 +291,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
         <OfficeLinks />
       </footer>
     </div>
+    </DocumentViewerProvider>
   );
 }
 

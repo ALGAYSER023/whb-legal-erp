@@ -1,4 +1,5 @@
 import { fileUrl } from '../lib/api';
+import DocumentPreviewModal from './DocumentPreviewModal';
 
 export function previewKind(mime?: string | null, name?: string | null) {
   const type = String(mime || '').toLowerCase();
@@ -8,7 +9,10 @@ export function previewKind(mime?: string | null, name?: string | null) {
   return 'other';
 }
 
-/** معاينة داخلية فورية للصور وملفات PDF دون مغادرة النظام */
+/**
+ * معاينة داخلية فورية للصور وملفات PDF دون مغادرة النظام.
+ * بقيت هذه الواجهة للتوافق مع الشاشات القائمة، وتستخدم العارض المدمج الموحّد.
+ */
 export default function FilePreview({
   fileKey,
   fileName,
@@ -22,33 +26,13 @@ export default function FilePreview({
   title?: string | null;
   onClose: () => void;
 }) {
+  const url = fileUrl(fileKey);
   const kind = previewKind(mime, fileName);
-  const src = fileUrl(fileKey);
   return (
-    <div className="modal-back" onClick={onClose}>
-      <div className="modal preview-modal" onClick={(e) => e.stopPropagation()}>
-        <header className="module-head">
-          <h3 data-no-translate={Boolean(title || fileName)}>{title || fileName || 'معاينة الملف'}</h3>
-          <div className="module-tools">
-            <a className="btn ghost small" href={src} target="_blank" rel="noreferrer">
-              فتح في تبويب
-            </a>
-            <button className="btn small" onClick={onClose}>
-              إغلاق
-            </button>
-          </div>
-        </header>
-        {kind === 'image' && <img className="preview-image" src={src} alt={title || fileName || 'معاينة'} data-no-translate />}
-        {kind === 'pdf' && <iframe className="preview-frame" src={src} title={title || fileName || 'PDF'} data-no-translate />}
-        {kind === 'other' && (
-          <div className="preview-other">
-            <p className="muted">لا تتوفر معاينة داخلية لهذا النوع من الملفات.</p>
-            <a className="btn primary small" href={src} target="_blank" rel="noreferrer">
-              تنزيل / فتح الملف
-            </a>
-          </div>
-        )}
-      </div>
-    </div>
+    <DocumentPreviewModal
+      target={{ url, title: String(title || fileName || 'معاينة الملف') }}
+      kindHint={kind === 'other' ? undefined : kind}
+      onClose={onClose}
+    />
   );
 }

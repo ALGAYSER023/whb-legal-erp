@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>عارض المستند — وَهْب ليكس</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: 'Segoe UI', Tahoma, 'Sakkal Majalla', 'Amiri', sans-serif; background: #eef2f8; color: #0d1f42; }
+  body { display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 9px 14px; background: #f8fafd; border-bottom: 1px solid #dbe2ef; flex-wrap: wrap; }
+  .title { flex: 1 1 220px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: 13.5px; }
+  .actions { display: flex; gap: 6px; align-items: center; margin-inline-start: auto; flex-wrap: wrap; }
+  button, a.btn { font: inherit; font-size: 12.5px; border-radius: 8px; padding: 7px 12px; cursor: pointer; text-decoration: none; border: 1px solid #cbd5e1; background: #fff; color: #0d1f42; }
+  .primary { background: #0d1f42; border-color: #0d1f42; color: #fff; font-weight: 600; }
+  .close { background: #b3261e; border-color: #b3261e; color: #fff; font-weight: 700; }
+  .frame-wrap { flex: 1; min-height: 0; padding: 10px; }
+  iframe { width: 100%; height: 100%; border: 0; border-radius: 8px; background: #fff; }
+  .empty { margin: 40px auto; background: #fff; border-radius: 10px; padding: 20px 26px; font-size: 13px; color: #b3261e; }
+  @media print {
+    .bar { display: none; }
+    .frame-wrap { padding: 0; }
+    iframe { border-radius: 0; }
+    @page { margin: 0; }
+  }
+</style>
+</head>
+<body>
+  <header class="bar">
+    <strong class="title" id="title">عارض المستند</strong>
+    <div class="actions">
+      <button id="back" title="رجوع للصفحة السابقة">→ رجوع</button>
+      <button id="print" class="primary">🖨 طباعة المستند</button>
+      <a id="save" class="btn" href="#" download>⤓ حفظ نسخة</a>
+      <button id="close" class="close">✕ إغلاق والعودة للملف</button>
+    </div>
+  </header>
+  <div class="frame-wrap" id="wrap"></div>
+  <script>
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var raw = params.get('url') || '';
+      var title = params.get('title') || '';
+      var target = null;
+      try {
+        var parsed = new URL(raw, location.href);
+        /* لا نعرض إلا مستندات من أصل خادم المكتب نفسه */
+        if (parsed.origin === location.origin) target = parsed.toString();
+      } catch (e) { target = null; }
+
+      var titleEl = document.getElementById('title');
+      if (title) { titleEl.textContent = title; document.title = title; }
+
+      if (!target) {
+        document.getElementById('wrap').innerHTML = '<div class="empty">رابط المستند غير صالح.</div>';
+        return;
+      }
+
+      var frame = document.createElement('iframe');
+      frame.src = target;
+      frame.title = title || 'مستند';
+      document.getElementById('wrap').appendChild(frame);
+
+      document.getElementById('save').href = target;
+      if (title) document.getElementById('save').setAttribute('download', title);
+
+      document.getElementById('back').addEventListener('click', function () {
+        try { frame.contentWindow.history.back(); } catch (e) { /* لا سجل داخل الإطار */ }
+      });
+      document.getElementById('print').addEventListener('click', function () {
+        try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+        catch (e) { window.open(target, '_blank'); }
+      });
+      document.getElementById('close').addEventListener('click', function () {
+        if (window.whbViewer && window.whbViewer.close) window.whbViewer.close();
+        else window.close();
+      });
+    })();
+  </script>
+</body>
+</html>

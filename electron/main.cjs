@@ -48,6 +48,8 @@ const ICON_PATH = IS_PACKAGED
   : path.join(APP_PATH, 'build', 'icon.png');
 
 let mainWindow = null;
+/* نوافذ المستندات الفرعية — تُغلق مع التطبيق ولا تستبدل النافذة الرئيسية */
+const viewerWindows = new Set();
 let tray = null;
 let server = null;
 let isQuitting = false;
@@ -98,6 +100,68 @@ function isSameAppOrigin(target) {
   } catch {
     return false;
   }
+}
+
+/** رابط ملف خام (PDF/صورة/مسار API) لا يجوز أن يحل محل واجهة النظام */
+function isRawDocumentUrl(target) {
+  try {
+    const url = new URL(target);
+    if (url.pathname.startsWith('/api/')) return true;
+    return /\.(pdf|png|jpe?g|gif|webp|bmp|svg)$/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * فتح المستند في نافذة فرعية مستقلة (عارض بأزرار رجوع/طباعة/إغلاق)،
+ * بدل تحميله في نافذة النظام الرئيسية وإفقاد المستخدم مكانه.
+ */
+function openDocumentWindow(target, title) {
+  if (!server) return null;
+  if (!isSameAppOrigin(target)) {
+    if (/^https?:/i.test(target)) shell.openExternal(target);
+    return null;
+  }
+  const viewer = new BrowserWindow({
+    width: 1180,
+    height: 860,
+    minWidth: 820,
+    minHeight: 560,
+    parent: mainWindow || undefined,
+    title: title || 'عارض المستند',
+    autoHideMenuBar: true,
+    backgroundColor: '#eef2f8',
+    webPreferences: {
+      preload: path.join(__dirname, 'viewer-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      plugins: true,
+      spellcheck: false,
+      devTools: !IS_PACKAGED,
+    },
+  });
+  viewer.setMenu(null);
+  viewerWindows.add(viewer);
+  viewer.on('closed', () => viewerWindows.delete(viewer));
+
+  /* نافذة العرض نفسها لا تفتح نوافذ أخرى ولا تغادر خادم المكتب */
+  viewer.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  viewer.webContents.on('will-navigate', (event, url) => {
+    if (isSameAppOrigin(url)) return;
+    event.preventDefault();
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+  });
+
+  const viewerUrl = new URL('/viewer.html', server.url);
+  viewerUrl.searchParams.set('url', target);
+  if (title) viewerUrl.searchParams.set('title', title);
+  viewer.loadURL(viewerUrl.toString());
+  return viewer;
 }
 
 function showWindow() {
@@ -255,19 +319,22 @@ function createWindow() {
     mainWindow = null;
   });
 
+  /* target="_blank" أو window.open: نافذة فرعية مستقلة، ولا نستبدل نافذة النظام أبدًا */
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isSameAppOrigin(url)) {
-      mainWindow.loadURL(url);
+      openDocumentWindow(url, '');
     } else if (/^https?:/i.test(url)) {
       shell.openExternal(url);
     }
     return { action: 'deny' };
   });
 
+  /* التنقل المباشر: مسارات الواجهة تُترك لـReact Router، والملفات الخامة تُفتح في نافذة فرعية */
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (isSameAppOrigin(url)) return;
+    if (isSameAppOrigin(url) && !isRawDocumentUrl(url)) return;
     event.preventDefault();
-    if (/^https?:/i.test(url)) shell.openExternal(url);
+    if (isSameAppOrigin(url)) openDocumentWindow(url, '');
+    else if (/^https?:/i.test(url)) shell.openExternal(url);
   });
 
   // تأكيد إضافي للاختصارات داخل الصفحة (حتى لو أُخفيت القائمة)
@@ -419,6 +486,12 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('whb:window-is-maximized', (event) => {
     const win = senderWindow(event);
     return Boolean(win && win.isMaximized());
+  });
+
+  /* زر الإغلاق داخل نافذة المستند الفرعية — لا يُقبل إلا من نافذة عارض */
+  ipcMain.on('whb:viewer-close', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && viewerWindows.has(win)) win.close();
   });
 
   /* تصدير PDF من HTML عبر Chromium نفسه: حروف عربية متصلة، أكليشة كاملة */
