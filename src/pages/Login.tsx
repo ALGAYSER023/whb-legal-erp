@@ -16,6 +16,7 @@ import {
   clearOfflineCredential,
   hasOfflineCredential,
 } from '../lib/offline-auth';
+import { handleInviteUrl } from '../lib/invite';
 import BrandLogo from '../components/BrandLogo';
 import LanguageSwitch from '../components/LanguageSwitch';
 import { useI18n } from '../lib/i18n';
@@ -119,7 +120,7 @@ export default function Login() {
       if (isNetworkError(e)) {
         setError(
           native
-            ? 'تعذر الاتصال بخادم المكتب. تحقق من الواي فاي، أو سجّل الدخول مرة واحدة مع اتصال لتفعيل وضع الميدان.'
+            ? 'تعذر الاتصال بخادم المكتب. إن وصلتك دعوة من المكتب فافتح رابطها أولًا؛ وبعد أول دخول ناجح يعمل التطبيق دون إنترنت.'
             : 'تعذر الوصول إلى خادم المكتب — تأكد أن الخادم يعمل وأن الجهاز على الشبكة.'
         );
       } else {
@@ -141,7 +142,8 @@ export default function Login() {
         {office && <p className="muted">{office}</p>}
         {native ? (
           <p className="muted small">
-            سجّل الدخول بحساب المكتب. يبحث التطبيق عن خادم المكتب ويتصل به تلقائيًا.
+            أدخل اسم المستخدم وكلمة المرور. إن وصلتك دعوة المكتب من واتساب فسيكون الاتصال محفوظًا تلقائيًا، ويعمل
+            الدخول من المنزل أو المحكمة حتى لو كان خادم المكتب مغلقًا.
           </p>
         ) : (
           <p className="muted small">سجّل الدخول باسم المستخدم وكلمة المرور التي أرسلها لك مدير المكتب.</p>
@@ -240,6 +242,23 @@ export default function Login() {
                   <WifiOff size={14} />
                   فتح إعدادات الاتصال اليدوية
                 </Link>
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  onClick={async () => {
+                    setError('');
+                    try {
+                      const text = await navigator.clipboard.readText();
+                      const applied = await handleInviteUrl(text);
+                      if (!applied) throw new Error('الحافظة لا تحتوي رابط دعوة صالحًا');
+                      setStatus('حُفظ اتصال المكتب من الدعوة — سجّل الدخول الآن.');
+                    } catch (e: any) {
+                      setError(e?.message || 'تعذرت قراءة رابط الدعوة من الحافظة');
+                    }
+                  }}
+                >
+                  لصق رابط الدعوة من الحافظة
+                </button>
               </div>
             )}
           </div>

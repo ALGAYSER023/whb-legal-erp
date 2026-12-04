@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Copy, KeyRound, Pencil, RefreshCw, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
+import { getOfficeTunnelUrl } from '../lib/connection';
 import { MODULES, ROLE_LABELS, ROLE_PERMS } from '../../shared/modules.js';
 
 type StaffRow = {
@@ -100,6 +101,8 @@ export default function StaffManager() {
   const [notice, setNotice] = useState('');
   const [credentials, setCredentials] = useState<{ name: string; username: string; password: string } | null>(null);
   const [copied, setCopied] = useState('');
+  const [invite, setInvite] = useState<{ name: string; message: string; deep_link: string; web_link: string; username: string; password: string } | null>(null);
+  const [inviteBusy, setInviteBusy] = useState('');
   const [estateOptions, setEstateOptions] = useState<any[]>([]);
   const [caseOptions, setCaseOptions] = useState<any[]>([]);
 
@@ -218,6 +221,39 @@ export default function StaffManager() {
       window.setTimeout(() => setCopied(''), 2200);
     } catch {
       setError('تعذّر النسخ — يمكنك تحديد النص ونسخه يدويًا.');
+    }
+  };
+
+  /** ينشئ رسالة دعوة واتساب: بيانات الدخول + رابط عميق يربط التطبيق بالخادم. */
+  const createInvite = async (row: StaffRow, password?: string) => {
+    setInviteBusy(row.id);
+    setError('');
+    try {
+      // عنوان الشبكة المحلية والنفق من خادم المكتب نفسه (إن توفرا)
+      let server = window.location.origin;
+      let tunnel = getOfficeTunnelUrl();
+      let office = '';
+      try {
+        const cfg = await api.get('/mobile/config');
+        if (cfg && cfg.service === 'whb-lex') {
+          server = Array.isArray(cfg.local_urls) && cfg.local_urls[0] ? cfg.local_urls[0] : server;
+          tunnel = cfg.tunnel_url || tunnel;
+          office = cfg.office || '';
+        }
+      } catch {
+        /* خادم مستضاف بلا مسار الشبكة — نكمل بعنوان الصفحة */
+      }
+      const res = await api.post(`/staff/${row.id}/invite`, {
+        server,
+        tunnel,
+        office,
+        ...(password ? { password } : {}),
+      });
+      setInvite({ ...res, name: row.name });
+    } catch (e: any) {
+      setError(e.message || 'تعذر إنشاء رسالة الدعوة');
+    } finally {
+      setInviteBusy('');
     }
   };
 
@@ -475,6 +511,41 @@ export default function StaffManager() {
         </form>
       )}
 
+      {invite && (
+        <div className="modal-back" role="dialog" aria-modal="true" aria-label="رسالة الدعوة" onClick={() => setInvite(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>رسالة الدعوة — <span data-no-translate>{invite.name}</span></h3>
+            <p className="muted small">
+              انسخ الرسالة وأرسلها عبر واتساب. زر الرابط يفتح التطبيق ويربطه بخادم المكتب تلقائيًا، ثم يدخل العضو باسم
+              المستخدم وكلمة المرور. إن كانت هذه دعوة لحساب قائم فقد تولّدت كلمة مرور جديدة بدل القديمة.
+            </p>
+            <textarea className="staff-invite-text" readOnly rows={10} value={invite.message} dir="rtl" />
+            <div className="credential-actions">
+              <button
+                type="button"
+                className="btn ghost small"
+                onClick={() => copyText(invite.message, 'invite')}
+              >
+                {copied === 'invite' ? <Check size={14} /> : <Copy size={14} />} نسخ الرسالة
+              </button>
+              <a
+                className="btn success small"
+                href={`https://wa.me/?text=${encodeURIComponent(invite.message)}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                إرسال عبر واتساب
+              </a>
+            </div>
+            <footer className="modal-foot">
+              <button type="button" className="btn ghost" onClick={() => setInvite(null)}>
+                إغلاق
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
       <div className="staff-grid">
         {rows.map((row) => (
           <article key={row.id} className={`staff-card${Number(row.active) === 0 ? ' inactive' : ''}`}>
@@ -496,6 +567,15 @@ export default function StaffManager() {
             </div>
             <button type="button" className="btn ghost small wide" onClick={() => startEdit(row)}>
               <Pencil size={14} /> تعديل الحساب والصلاحيات
+            </button>
+            <button
+              type="button"
+              className="btn primary small wide"
+              disabled={Number(row.active) === 0 || inviteBusy === row.id}
+              onClick={() => createInvite(row)}
+              title="يفتح التطبيق من واتساب ويحفظ الاتصال تلقائيًا (يولّد كلمة مرور جديدة للحساب القائم)"
+            >
+              {inviteBusy === row.id ? 'جارٍ التحضير…' : 'نسخ رسالة الدعوة والدخول السريع (واتساب)'}
             </button>
           </article>
         ))}

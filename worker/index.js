@@ -20,6 +20,13 @@ import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
 import { handleArbRoutes, ensureArbSchema } from './arb-engine.js';
 import { queryTokenAllowed } from '../shared/print-access.js';
+import {
+  sealInvite,
+  inviteDeepLink,
+  inviteWebLink,
+  inviteMessage,
+  normalizeInviteServer,
+} from '../shared/invite-code.js';
 import { handleEstRoutes, handleEstFieldRoutes, ensureEstSchema } from './est-engine.js';
 import {
   handleArcRoutes,
@@ -2522,6 +2529,70 @@ async function handleApi(request, env, url) {
     if (!target) return err('المستخدم غير موجود', 404);
     const saved = await replaceStaffAssignments(env, user, target.id, target.role, body);
     return json({ ok: true, ...saved });
+  }
+
+  /* ---- دعوة تطبيق الجوال: رابط واتساب عميق + بديل ويب ---- */
+  if (seg[0] === 'api' && seg[1] === 'staff' && seg[2] && seg[3] === 'invite' && method === 'POST') {
+    if (user.role !== 'admin') return err('للمدير فقط', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const target = await env.DB.prepare(
+      'SELECT id, name, username, role, active, permissions FROM users WHERE id = ?'
+    )
+      .bind(seg[2])
+      .first();
+    if (!target) return err('المستخدم غير موجود', 404);
+    if (Number(target.active) === 0) return err('الحساب موقوف — نشّطه قبل إرسال الدعوة', 409);
+    const body = await request.json().catch(() => ({}));
+    let password = String(body.password || '');
+    if (password && password.length < 8) return err('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+    if (!password) {
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+      const bytes = crypto.getRandomValues(new Uint8Array(10));
+      password = 'Whb-' + Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+      await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+        .bind(await hashPassword(password), target.id)
+        .run();
+    }
+    let modules = ROLE_PERMS[target.role] || [];
+    try {
+      const parsed = JSON.parse(target.permissions || '{}');
+      if (Array.isArray(parsed?.modules)) modules = parsed.modules;
+    } catch {
+      /* صلاحيات الصفة الافتراضية */
+    }
+    const requested = new URL(request.url).origin;
+    const server =
+      normalizeInviteServer(body.server) || normalizeInviteServer(requested);
+    if (!server) return err('تعذر تحديد عنوان خادم المكتب', 400);
+    const tunnel = normalizeInviteServer(body.tunnel);
+    const office = String(body.office || env.LICENSE?.office || '').trim();
+    const code = await sealInvite({
+      s: server,
+      t: tunnel || '',
+      u: target.username,
+      p: password,
+      n: target.name,
+      r: target.role,
+      m: Array.isArray(modules) ? modules : [],
+      o: office,
+    });
+    return json({
+      ok: true,
+      username: target.username,
+      password,
+      role: target.role,
+      deep_link: inviteDeepLink(code),
+      web_link: inviteWebLink(server, code),
+      message: inviteMessage({
+        name: target.name,
+        username: target.username,
+        password,
+        roleLabel: ROLE_LABELS[target.role] || target.role,
+        office,
+        server,
+        code,
+      }),
+    });
   }
 
   if (seg[0] === 'api' && seg[1] === 'staff' && seg[2] && (method === 'PATCH' || method === 'DELETE')) {

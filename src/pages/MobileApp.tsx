@@ -15,7 +15,14 @@ import BrandLogo from '../components/BrandLogo';
 import { BRAND } from '../../shared/brand.js';
 import { ROLE_LABELS } from '../../shared/modules.js';
 import { packSession, fileToJpegBase64, newPackageId, type SyncPackage, type SyncImage } from '../lib/whbsync';
-import { enqueueSyncPackage, flushSyncPackages, pendingSyncCount, OFFLINE_SYNC_EVENT } from '../lib/offline-sync';
+import {
+  enqueueSyncPackage,
+  flushSyncPackages,
+  pendingSyncCount,
+  pendingRequestCount,
+  OFFLINE_SYNC_EVENT,
+} from '../lib/offline-sync';
+import { isNativeApp } from '../lib/connection';
 
 const CATEGORIES = ['محضر', 'صورة', 'لائحة', 'مذكرة', 'عقد', 'حكم', 'وكالة', 'إثبات', 'أخرى'];
 
@@ -86,7 +93,9 @@ export default function MobileApp() {
     window.addEventListener('online', up);
     window.addEventListener('offline', down);
     window.addEventListener(OFFLINE_SYNC_EVENT, queued);
-    pendingSyncCount().then(setPendingSync).catch(() => undefined);
+    pendingSyncCount()
+      .then(async (packages) => setPendingSync(packages + (await pendingRequestCount().catch(() => 0))))
+      .catch(() => undefined);
     if (navigator.onLine) {
       flushSyncPackages().then((r) => setPendingSync(r.pending)).catch(() => undefined);
     }
@@ -157,7 +166,13 @@ export default function MobileApp() {
       )}
       {pendingSync > 0 && (
         <div className="offline-bar sync-pending-bar">
-          {pendingSync} حزمة جلسة محفوظة محليًا بانتظار المزامنة — ستُرسل تلقائيًا عند توفر الاتصال بخادم المكتب.
+          {pendingSync} عنصر محفوظ محليًا بانتظار المزامنة — يُرسل تلقائيًا عند توفر الاتصال بخادم المكتب.
+        </div>
+      )}
+      {error && isNativeApp() && (
+        <div className="offline-bar">
+          وضع العمل الميداني دون إنترنت — صلاحيات دورك محفوظة على الجهاز، وكل ما تحفظه هنا يُرسل تلقائيًا عندما يعود
+          الاتصال بخادم المكتب.
         </div>
       )}
 

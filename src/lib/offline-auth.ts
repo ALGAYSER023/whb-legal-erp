@@ -8,7 +8,20 @@
 import { Preferences } from '@capacitor/preferences';
 
 const KEY = 'whb.offline.credentials.v1';
+const INVITE_KEY = 'whb.invite.profile.v1';
 const ITERATIONS = 120000;
+
+/** ملف الدور المحفوظ من رابط الدعوة — يتيح أول دخول ميداني قبل أي جلسة ناجحة */
+export type InviteProfile = {
+  v: 1;
+  username: string;
+  name: string;
+  role: string;
+  modules: string[];
+  office: string;
+  server: string;
+  saved_at: string;
+};
 
 type OfflineRecord = {
   v: 1;
@@ -53,31 +66,34 @@ function withTimeout<T>(promise: Promise<T>, ms = 1500): Promise<T> {
   ]);
 }
 
-async function readRaw(): Promise<string> {
+async function readKey(key: string): Promise<string> {
   try {
-    return (await withTimeout(Preferences.get({ key: KEY }))).value || '';
+    return (await withTimeout(Preferences.get({ key }))).value || '';
   } catch {
     try {
-      return localStorage.getItem(KEY) || '';
+      return localStorage.getItem(key) || '';
     } catch {
       return '';
     }
   }
 }
 
-async function writeRaw(value: string): Promise<void> {
+async function writeKey(key: string, value: string): Promise<void> {
   try {
-    if (value) await withTimeout(Preferences.set({ key: KEY, value }));
-    else await withTimeout(Preferences.remove({ key: KEY }));
+    if (value) await withTimeout(Preferences.set({ key, value }));
+    else await withTimeout(Preferences.remove({ key }));
   } catch {
     try {
-      if (value) localStorage.setItem(KEY, value);
-      else localStorage.removeItem(KEY);
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
     } catch {
       /* لا تخزين متاح */
     }
   }
 }
+
+const readRaw = () => readKey(KEY);
+const writeRaw = (value: string) => writeKey(KEY, value);
 
 function parse(raw: string): OfflineRecord | null {
   try {
@@ -114,6 +130,40 @@ export async function saveOfflineCredential(
 
 export async function clearOfflineCredential(): Promise<void> {
   await writeRaw('');
+  await writeKey(INVITE_KEY, '');
+}
+
+export async function saveInviteProfile(input: {
+  username: string;
+  name: string;
+  role: string;
+  modules: string[];
+  office?: string;
+  server: string;
+}): Promise<void> {
+  const profile: InviteProfile = {
+    v: 1,
+    username: String(input.username || '').trim(),
+    name: String(input.name || input.username || '').trim(),
+    role: String(input.role || ''),
+    modules: Array.isArray(input.modules) ? input.modules.filter((m) => typeof m === 'string') : [],
+    office: String(input.office || '').trim(),
+    server: String(input.server || ''),
+    saved_at: new Date().toISOString(),
+  };
+  if (!profile.username) return;
+  await writeKey(INVITE_KEY, JSON.stringify(profile));
+}
+
+export async function getInviteProfile(): Promise<InviteProfile | null> {
+  const raw = await readKey(INVITE_KEY);
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed?.v === 1 && parsed.username && parsed.role) return parsed as InviteProfile;
+  } catch {
+    /* ignore */
+  }
+  return null;
 }
 
 export async function verifyOfflineCredential(username: string, password: string): Promise<boolean> {

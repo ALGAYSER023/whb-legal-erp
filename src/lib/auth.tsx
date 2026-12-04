@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, isNetworkError } from './api';
 import { clearDeviceToken, getServerUrl, isNativeApp, isRememberLogin } from './connection';
-import { clearOfflineCredential, verifyOfflineCredential } from './offline-auth';
+import { clearOfflineCredential, getInviteProfile, verifyOfflineCredential } from './offline-auth';
 
 export type Staff = {
   id: string;
@@ -192,10 +192,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const ok = await verifyOfflineCredential(username, password);
     if (!ok) throw new Error('بيانات الدخول المحفوظة غير مطابقة — يلزم اتصال بالخادم أول مرة');
     const cached = readAuthCache();
-    if (!cached) throw new Error('لا توجد جلسة محفوظة على هذا الجهاز — سجّل الدخول مرة واحدة مع اتصال');
-    setUser(cached.user);
-    setPerms(cached.perms);
-    setLicense(cached.license);
+    if (cached) {
+      setUser(cached.user);
+      setPerms(cached.perms);
+      setLicense(cached.license);
+      setNeedsSetup(false);
+      return;
+    }
+    // أول دخول بعد رابط الدعوة: الدور والصلاحيات محفوظان من الدعوة نفسها.
+    const invited = await getInviteProfile();
+    if (!invited) throw new Error('لا توجد جلسة محفوظة على هذا الجهاز — افتح رابط دعوة المكتب أو سجّل الدخول مع اتصال');
+    setUser({
+      id: `invite:${invited.username}`,
+      full_name: invited.name,
+      username: invited.username,
+      role: invited.role,
+      can_delete: 0,
+    });
+    setPerms({ modules: invited.modules, canDelete: false, canEdit: true });
+    setLicense({ licensed: true, hardware_id: '', office: invited.office });
     setNeedsSetup(false);
   }, []);
 

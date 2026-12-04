@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, fmtDate } from '../lib/api';
+import { api, fmtDate, isNetworkError } from '../lib/api';
+import { enqueueRequest } from '../lib/offline-sync';
 import { LAND_UNITS } from '../../shared/land-units.js';
 
 /**
@@ -122,8 +123,9 @@ export default function MobileFieldWorkspace({
     if (!caseId) return flash('اختر ملف التركة المكلّف به أولًا');
     setBusy('save');
     setStatus('');
+    let payload: any = null;
     try {
-      const payload = { ...form, status: 'مرفوع للمكتب' };
+      payload = { ...form, status: 'مرفوع للمكتب' };
       if (role !== 'appraiser') {
         payload.area = { ...form.area, sqm: sqm(form.area?.quantity, form.area?.unit) };
       }
@@ -139,7 +141,21 @@ export default function MobileFieldWorkspace({
       setStatus('✓ حُفظ التقرير في ملف التركة وأصبح جاهزًا للطباعة والاعتماد.');
       await load();
     } catch (e: any) {
-      flash(e.message);
+      if (isNetworkError(e) && payload) {
+        // العمل الميداني دون إنترنت: يُحفظ محليًا ويُرسل تلقائيًا عند عودة الاتصال
+        const queued = await enqueueRequest(
+          `/est/cases/${caseId}/${kind}`,
+          { report: payload, status: 'مرفوع للمكتب' },
+          label
+        ).catch(() => 0);
+        setStatus(
+          queued
+            ? `✓ حُفظ التقرير على الجوال (${queued} بانتظار المزامنة). سيُرسل تلقائيًا عند عودة الاتصال بخادم المكتب.`
+            : 'تعذر الوصول للخادم — أعد المحاولة عند عودة الاتصال.'
+        );
+      } else {
+        flash(e.message);
+      }
     } finally {
       setBusy('');
     }

@@ -1,4 +1,4 @@
-import { getDeviceToken, getServerUrl } from './connection';
+import { getDeviceToken, getOfficeTunnelUrl, getServerUrl, saveServerUrl } from './connection';
 import { getLanguage } from './language';
 
 export type Json = Record<string, any>;
@@ -31,6 +31,10 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
+  // دون شبكة أصلًا: لا نُعلّق شاشة الدخول 20 ثانية قبل فتح الوضع الميداني.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new TypeError('Failed to fetch');
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let res: Response;
@@ -42,10 +46,29 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
       headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
     });
   } catch (e: any) {
-    if (e?.name === 'AbortError') {
-      throw new Error('انتهت مهلة الاتصال بخادم المكتب — تحقق من عنوان الخادم وأن الهاتف على الشبكة');
+    // خارج شبكة المكتب: نجرب نفق الاتصال المحفوظ من الدعوة ثم نثبته عنوانًا
+    const tunnel = getOfficeTunnelUrl();
+    if (tunnel && tunnel !== getServerUrl()) {
+      try {
+        res = await fetch(`${tunnel}/api${path}`, {
+          credentials: token ? 'omit' : 'same-origin',
+          ...init,
+          signal: controller.signal,
+          headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
+        });
+        await saveServerUrl(tunnel);
+      } catch {
+        if (e?.name === 'AbortError') {
+          throw new Error('انتهت مهلة الاتصال بخادم المكتب — تحقق من عنوان الخادم وأن الهاتف على الشبكة');
+        }
+        throw e;
+      }
+    } else {
+      if (e?.name === 'AbortError') {
+        throw new Error('انتهت مهلة الاتصال بخادم المكتب — تحقق من عنوان الخادم وأن الهاتف على الشبكة');
+      }
+      throw e;
     }
-    throw e;
   } finally {
     clearTimeout(timer);
   }
@@ -73,7 +96,7 @@ export function isNetworkError(e: unknown): boolean {
   return (
     (typeof TypeError !== 'undefined' && err instanceof TypeError) ||
     (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-    /failed to fetch|networkerror|load failed|network request failed/i.test(String(err?.message || ''))
+    /failed to fetch|networkerror|load failed|network request failed|انتهت مهلة الاتصال/i.test(String(err?.message || ''))
   );
 }
 

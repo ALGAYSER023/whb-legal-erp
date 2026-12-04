@@ -26,7 +26,9 @@ import FinancePage from './pages/FinancePage';
 import Setup from './pages/Setup';
 import Activate from './pages/Activate';
 import Connect from './pages/Connect';
+import InviteLanding from './pages/InviteLanding';
 import ClientPage from './pages/ClientPage';
+import { handleInviteUrl } from './lib/invite';
 
 /**
  * تقسيم الحزمة (R-23): الصفحات الثقيلة تُحمَّل عند فتح مسارها فقط،
@@ -299,7 +301,24 @@ export default function App() {
   const { user, loading, needsSetup, license } = useAuth();
   const location = useLocation();
 
+  /* روابط الدعوة العميقة: whblex://login?config=… من واتساب (أندرويد). */
+  useEffect(() => {
+    const onDeepLink = (event: Event) => {
+      const url = (event as CustomEvent<{ url?: string }>).detail?.url;
+      if (url) handleInviteUrl(url).catch(() => undefined);
+    };
+    const pending = (window as any).__WHB_DEEP_LINK__;
+    if (pending) {
+      (window as any).__WHB_DEEP_LINK__ = '';
+      handleInviteUrl(String(pending)).catch(() => undefined);
+    }
+    window.addEventListener('whblex:deeplink', onDeepLink);
+    return () => window.removeEventListener('whblex:deeplink', onDeepLink);
+  }, []);
+
   if (loading) return <div className="splash">جارٍ التحميل…</div>;
+
+  if (location.pathname === '/invite') return <InviteLanding />;
 
   /* تطبيق أندرويد المستقل: يبدأ من /mobile، ويطلب ربط الخادم قبل أي شيء */
   if (isNativeApp()) {
