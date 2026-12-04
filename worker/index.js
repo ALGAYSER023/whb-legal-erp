@@ -2683,7 +2683,7 @@ async function handleApi(request, env, url) {
     /* الميدان (مساح/مثمّن/قسّام/أمين سر): ملفات التركة المكلّف بها فقط */
     if (MOBILE_FIELD_ROLES.includes(user.role)) {
       const cases = await env.DB.prepare(
-        `SELECT c.id, c.case_no, c.subject, c.status, c.deceased_name, c.court, c.opened_at,
+        `SELECT c.id, c.case_no, c.subject, c.status, c.deceased_name, c.opened_at,
                 (SELECT a.duty FROM est_case_assignments a
                   WHERE a.case_id = c.id AND a.user_id = ? ORDER BY a.created_at DESC LIMIT 1) AS duty,
                 (SELECT r.status FROM est_field_reports r
