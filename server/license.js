@@ -51,14 +51,46 @@ function writeAtomic(file, content) {
   fs.renameSync(tmp, file);
 }
 
+/** بادئة شهادة إخلاء الجهاز — موقّعة بمفتاح الجهاز Ed25519 */
+export const TRANSFER_PREFIX = 'WHBT1';
+
+/** يتحقق من شهادة إخلاء ويعيد حمولتها — لا يحتاج أي سر من المطوّر */
+export function verifyTransferCertificate(text) {
+  const compact = String(text || '').replace(/\s+/g, '');
+  const parts = compact.split('.');
+  if (parts.length !== 3 || parts[0] !== TRANSFER_PREFIX) {
+    throw new Error('صيغة شهادة الإخلاء غير صحيحة');
+  }
+  const payloadBuf = Buffer.from(parts[1], 'base64url');
+  const signature = Buffer.from(parts[2], 'base64url');
+  let payload;
+  try {
+    payload = JSON.parse(payloadBuf.toString('utf8'));
+  } catch {
+    throw new Error('شهادة الإخلاء تالفة');
+  }
+  if (!payload?.device_public_key) throw new Error('شهادة الإخلاء بلا مفتاح جهاز');
+  const publicKey = crypto.createPublicKey({
+    key: Buffer.from(payload.device_public_key, 'base64'),
+    format: 'der',
+    type: 'spki',
+  });
+  const valid = crypto.verify(null, payloadBuf, publicKey, signature);
+  if (!valid) throw new Error('توقيع شهادة الإخلاء غير صالح');
+  return payload;
+}
+
 export class LicenseManager {
-  constructor({ dataDir, licenseFile, hardwareId, now } = {}) {
+  constructor({ dataDir, licenseFile, hardwareId, now, keyStore } = {}) {
     if (!licenseFile && !process.env.WHB_LICENSE_FILE && !dataDir) {
       throw new Error('يلزم تحديد مجلد البيانات أو مسار ملف الترخيص');
     }
     this.file = path.resolve(
       licenseFile || process.env.WHB_LICENSE_FILE || path.join(dataDir, 'license.key')
     );
+    this.dataDir = dataDir ? path.resolve(dataDir) : path.dirname(this.file);
+    this.transfersDir = path.join(this.dataDir, 'licenses');
+    this.keyStore = keyStore || null;
     this.hardware = hardwareId || getHardwareId({ dataDir }).id;
     this.now = now || (() => new Date());
     this.payload = null;
@@ -125,6 +157,131 @@ export class LicenseManager {
   get maxUsers() {
     const status = this.getStatus();
     return status.licensed ? status.max_users : null;
+  }
+
+  /**
+   * مفتاح توقيع شهادات الإخلاء — Ed25519 خاص بالجهاز، محفوظ في مخزن
+   * مفاتيح نظام التشغيل ولا يخرج منه. يُولّد عند أول نقل فقط.
+   */
+  _signingKey() {
+    const name = 'license-transfer-signing-key';
+    const stored = this.keyStore ? this.keyStore.get(name) : this._readSigningKeyFile();
+    if (stored) {
+      return crypto.createPrivateKey(Buffer.from(String(stored), 'base64').toString('utf8'));
+    }
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+    const encoded = Buffer.from(pem, 'utf8').toString('base64');
+    if (this.keyStore) this.keyStore.set(name, encoded);
+    else this._writeSigningKeyFile(encoded);
+    this._transferPublicKey = publicKey;
+    return privateKey;
+  }
+
+  _signingKeyFile() {
+    return path.join(this.transfersDir, '.transfer-signing.key');
+  }
+
+  _readSigningKeyFile() {
+    try {
+      return fs.readFileSync(this._signingKeyFile(), 'utf8').trim();
+    } catch {
+      return null;
+    }
+  }
+
+  _writeSigningKeyFile(encoded) {
+    writeAtomic(this._signingKeyFile(), `${encoded}\n`);
+  }
+
+  /**
+   * يلغي ربط هذا الجهاز ويولّد شهادة إخلاء موقّعة تُسلَّم للمطوّر لإصدار
+   * ترخيص جديد برقم الجهاز الجديد. بعدها يتوقف هذا الجهاز عن العمل.
+   */
+  releaseDevice({ reason = 'نقل إلى جهاز جديد', now } = {}) {
+    this.reload(true);
+    if (!this.payload) throw new Error('لا يوجد ترخيص صالح على هذا الجهاز لنقله');
+    const payload = this.payload;
+    const privateKey = this._signingKey();
+    const publicKeyDer = crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
+    const issuedAt = (now || this.now()).toISOString();
+    const certificatePayload = {
+      format: 'whb-lex-device-release',
+      version: 1,
+      license_id: payload.license_id || null,
+      office: payload.office || null,
+      hardware_id: this.hardware,
+      expires_at: payload.expires_at || null,
+      released_at: issuedAt,
+      reason: String(reason).slice(0, 200),
+      nonce: crypto.randomUUID(),
+      device_public_key: publicKeyDer.toString('base64'),
+    };
+    const body = Buffer.from(JSON.stringify(certificatePayload), 'utf8');
+    const signature = crypto.sign(null, body, privateKey);
+    const certificate = `${TRANSFER_PREFIX}.${body.toString('base64url')}.${signature.toString('base64url')}`;
+
+    fs.mkdirSync(this.transfersDir, { recursive: true, mode: 0o700 });
+    const stampName = issuedAt.replace(/[:.]/g, '-');
+    const certFile = path.join(this.transfersDir, `transfer-${stampName}.json`);
+    const record = {
+      certificate,
+      sha256: crypto.createHash('sha256').update(certificate).digest('hex'),
+      ...certificatePayload,
+    };
+    writeAtomic(certFile, `${JSON.stringify(record, null, 2)}\n`);
+
+    // إلغاء الربط محليًا: يُعاد تسمية ملف الترخيص فلا يبقى صالحًا
+    const releasedFile = `${this.file}.released-${stampName}`;
+    try {
+      fs.renameSync(this.file, releasedFile);
+    } catch {
+      /* ملف ترخيص غير موجود — لا شيء لتحريره */
+    }
+    this.payload = null;
+    this.reason = 'NO_LICENSE';
+    this.mtime = -1;
+    this.foreignHardwareId = null;
+
+    return {
+      certificate,
+      hardware_id: this.hardware,
+      license_id: certificatePayload.license_id,
+      released_at: issuedAt,
+      released_file: path.basename(releasedFile),
+      certificate_file: path.basename(certFile),
+      instructions:
+        'أرسل شهادة الإخلاء هذه إلى مزوّد النظام مع رقم جهازك الجديد لإصدار مفتاح تفعيل جديد.',
+    };
+  }
+
+  /** سجل شهادات الإخلاء المحلية (بلا أسرار) */
+  listTransfers() {
+    try {
+      return fs
+        .readdirSync(this.transfersDir)
+        .filter((name) => /^transfer-.*\.json$/.test(name))
+        .sort()
+        .reverse()
+        .map((name) => {
+          try {
+            const data = JSON.parse(fs.readFileSync(path.join(this.transfersDir, name), 'utf8'));
+            return {
+              file: name,
+              license_id: data.license_id || null,
+              office: data.office || null,
+              hardware_id: data.hardware_id,
+              released_at: data.released_at,
+              sha256: data.sha256,
+            };
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
   }
 
   /**

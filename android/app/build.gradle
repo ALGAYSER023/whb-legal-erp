@@ -39,6 +39,8 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             release {
+                // ملف المفتاح المولَّد PKCS12 (لا JKS) — يُحدَّد النوع صراحة
+                storeType 'PKCS12'
                 storeFile file(project.property('WHB_RELEASE_STORE_FILE'))
                 storePassword project.property('WHB_RELEASE_STORE_PASSWORD')
                 keyAlias project.property('WHB_RELEASE_KEY_ALIAS')

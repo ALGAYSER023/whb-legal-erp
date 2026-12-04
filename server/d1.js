@@ -2,10 +2,28 @@
  * محوّل قاعدة بيانات محلي يوفر واجهة D1 (prepare/bind/first/all/run/batch)
  * فوق better-sqlite3 — نفس استعلامات worker/index.js تعمل دون تغيير.
  * جميع دوال التنفيذ غير المتزامنة تعيد Promise، مطابقةً لعقد D1.
+ *
+ * الحماية الساكنة (R-16): عند تمرير مفتاح المكتب تُشفَّر الحقول الحسّاسة
+ * (AES-256-GCM) بمشغّلات SQLite تحفظها مشفّرة عند الكتابة، وتُفكّ تلقائيًا
+ * عند قراءة الصفوف. الهجرة تُنفَّذ مرة واحدة للصفوف القديمة.
  */
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
+import { FIELD_MAGIC, createFieldCipher, isEncryptedField } from './field-cipher.js';
+
+/**
+ * الحقول التي تُشفَّر ساكنًا. لا تشمل أي عمود يستخدمه البحث النصي أو
+ * الفهارس (الاسم/الهاتف/الرقم القومي/موضوع القضية)، حتى يبقى البحث سريعًا
+ * ولا تنكسر استعلامات القوائم.
+ */
+export const SENSITIVE_FIELDS = {
+  clients: ['email', 'address', 'notes', 'guardian_name', 'guardian_relation', 'guardian_phone'],
+  case_documents: ['description'],
+  archive_documents: ['judgment_summary', 'client_phone', 'judge_panel', 'experts', 'library_note'],
+  case_drafts: ['body'],
+  estate_documents: ['description'],
+};
 
 function normalize(value) {
   if (value === undefined) return null;
@@ -15,10 +33,17 @@ function normalize(value) {
   return value;
 }
 
+function tableOf(sql) {
+  const match = /(?:from|into|update)\s+["'`]?([a-zA-Z_][\w]*)["'`]?/i.exec(String(sql || ''));
+  return match ? match[1].toLowerCase() : null;
+}
+
 export class LocalD1 {
-  constructor(dbPath) {
+  constructor(dbPath, { fieldKey = null, fieldCipher = null } = {}) {
     this.dbPath = dbPath;
     this.db = null;
+    this.fieldCipher = fieldCipher || (fieldKey ? createFieldCipher(fieldKey) : null);
+    this._protectionReady = false;
     this.open();
   }
 
@@ -29,7 +54,27 @@ export class LocalD1 {
     db.pragma('synchronous = NORMAL');
     db.pragma('busy_timeout = 5000');
     db.pragma('foreign_keys = ON');
+    // منع تكرار المشغّلات عند تحديث الصف داخل المشغّل نفسه
+    db.pragma('recursive_triggers = OFF');
     this.db = db;
+    if (this.fieldCipher) {
+      db.function('whb_enc', (value) => this.fieldCipher.encrypt(value));
+      db.function('whb_dec', (value) => {
+        if (!isEncryptedField(value)) return value;
+        try {
+          return this.fieldCipher.decrypt(value);
+        } catch {
+          return value;
+        }
+      });
+    } else {
+      // أداة/اختبار يفتح قاعدة سبق تشفيرها بلا مفتاح: تبقى القيم كما هي
+      // ولا تُفشل المشغّلات الموجودة (تُقرأ مشفّرة، ويُكتب الجديد صريحًا
+      // ثم تهاجره أول عملية تشغيل بالمفتاح).
+      db.function('whb_enc', (value) => value);
+      db.function('whb_dec', (value) => value);
+    }
+    this._protectionReady = false;
     return db;
   }
 
@@ -43,6 +88,7 @@ export class LocalD1 {
       this.db.close();
       this.db = null;
     }
+    this._protectionReady = false;
   }
 
   /** نسخة متسقة من قاعدة البيانات إلى ملف (بدون WAL) */
@@ -50,16 +96,92 @@ export class LocalD1 {
     await this.db.backup(destination);
   }
 
+  /**
+   * ينشئ مشغّلات التشفير ويهاجر الصفوف القديمة مرة واحدة — بعد وجود الجداول.
+   * المشغّلات تكتب القيمة مشفّرة تلقائيًا لكل إدراج/تحديث، فلا يعتمد الأمر
+   * على انتباه كل مسار كتابة في worker.
+   */
+  ensureProtection() {
+    if (!this.fieldCipher || this._protectionReady || !this.db) return;
+    let tables;
+    try {
+      tables = new Set(
+        this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((row) => String(row.name).toLowerCase())
+      );
+    } catch {
+      return;
+    }
+    const wanted = Object.keys(SENSITIVE_FIELDS);
+    if (!wanted.every((table) => tables.has(table))) return;
+
+    const run = this.db.transaction(() => {
+      for (const [table, configured] of Object.entries(SENSITIVE_FIELDS)) {
+        // نتجاهل أي عمود غير موجود في نسخة قديمة من المخطط بدل إفشال الحماية كلها
+        const existing = new Set(
+          this.db.prepare(`PRAGMA table_info("${table}")`).all().map((row) => String(row.name))
+        );
+        const columns = configured.filter((col) => existing.has(col));
+        if (!columns.length) continue;
+        const assignments = columns.map((col) => `"${col}" = whb_enc("${col}")`).join(', ');
+        this.db
+          .prepare(
+            `CREATE TRIGGER IF NOT EXISTS "whb_enc_${table}_ins" AFTER INSERT ON "${table}"
+             BEGIN UPDATE "${table}" SET ${assignments} WHERE rowid = NEW.rowid; END`
+          )
+          .run();
+        this.db
+          .prepare(
+            `CREATE TRIGGER IF NOT EXISTS "whb_enc_${table}_upd" AFTER UPDATE ON "${table}"
+             BEGIN UPDATE "${table}" SET ${assignments} WHERE rowid = NEW.rowid; END`
+          )
+          .run();
+        // هجرة الصفوف القائمة: كل قيمة صريحة تُشفَّر مرة واحدة
+        this.db
+          .prepare(
+            `UPDATE "${table}" SET ${assignments}
+              WHERE ${columns.map((col) => `("${col}" IS NOT NULL AND "${col}" <> '' AND "${col}" NOT LIKE '${FIELD_MAGIC}%')`).join(' OR ')}`
+          )
+          .run();
+      }
+    });
+    try {
+      run();
+      this._protectionReady = true;
+    } catch (e) {
+      console.error('field encryption init failed', e?.message || e);
+    }
+  }
+
   prepare(sql) {
     if (!this.db) throw new Error('قاعدة البيانات مغلقة');
+    this.ensureProtection();
     return new LocalStatement(this, sql);
   }
 
   /** batch داخل معاملة واحدة — مثل D1 (يعيد Promise دائمًا) */
   async batch(statements) {
     if (!this.db) throw new Error('قاعدة البيانات مغلقة');
+    this.ensureProtection();
     const runAll = this.db.transaction(() => statements.map((stmt) => stmt.runSync()));
     return runAll();
+  }
+
+  /** يفكّ تشفير الحقول الحسّاسة في صف نتيجة SELECT */
+  decryptRow(sql, row) {
+    if (!this.fieldCipher || !row || typeof row !== 'object') return row;
+    const table = tableOf(sql);
+    const columns = table ? SENSITIVE_FIELDS[table] : null;
+    if (!columns) return row;
+    for (const column of columns) {
+      if (isEncryptedField(row[column])) {
+        try {
+          row[column] = this.fieldCipher.decrypt(row[column]);
+        } catch {
+          /* يبقى مشفّرًا بدل إظهار نص تالف */
+        }
+      }
+    }
+    return row;
   }
 }
 
@@ -96,11 +218,17 @@ class LocalStatement {
   }
 
   firstSync() {
-    return this._prepared().get(...this.params) ?? null;
+    const row = this._prepared().get(...this.params) ?? null;
+    return row ? this.database.decryptRow(this.sql, row) : null;
   }
 
   allSync() {
-    return { success: true, results: this._prepared().all(...this.params), meta: {} };
+    const results = this._prepared().all(...this.params);
+    return {
+      success: true,
+      results: this.database.fieldCipher ? results.map((row) => this.database.decryptRow(this.sql, row)) : results,
+      meta: {},
+    };
   }
 
   runSync() {

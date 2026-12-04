@@ -16,6 +16,7 @@ import { LocalBucket } from './files.js';
 import { registerLocalBackupRoutes, isRestoring } from './backup.js';
 import { registerRemoteAccessRoutes, stopRemoteAccess, getRemoteAccessEndpoint } from './remote-access.js';
 import { CryptoBox } from './crypto.js';
+import { SystemKeyStore } from './key-store.js';
 import { LicenseManager, readOnlyAllows } from './license.js';
 import { BRAND } from '../shared/brand.js';
 
@@ -45,11 +46,17 @@ try {
   /* نظام ملفات لا يدعم الصلاحيات */
 }
 
+/**
+ * مفتاح المكتب في مخزن مفاتيح نظام التشغيل (DPAPI/Keychain/libsecret) خارج
+ * مجلد البيانات. keyFile هنا مسار هجرة فقط للنسخ القديمة ثم يُحذف.
+ */
+const keyStore = new SystemKeyStore({ service: 'whb-lex' });
 const cryptoBox = new CryptoBox({
+  keyStore,
   keyFile: process.env.WHB_ENCRYPTION_KEY_FILE || path.join(paths.keys, 'encryption.key'),
 });
-const license = new LicenseManager({ dataDir: DATA });
-const db = new LocalD1(paths.db);
+const license = new LicenseManager({ dataDir: DATA, keyStore });
+const db = new LocalD1(paths.db, { fieldKey: cryptoBox.key });
 const bucket = new LocalBucket(paths.storage, { cryptoBox });
 const env = {
   DB: db,
@@ -241,6 +248,34 @@ app.post('/api/license/activate', async (c) => {
   }
 });
 
+/*
+ * نقل الترخيص إلى جهاز جديد (R-21): يولّد شهادة إخلاء موقّعة بمفتاح الجهاز
+ * (Ed25519 محفوظ في مخزن مفاتيح نظام التشغيل)، ويسجّل إلغاء الربط محليًا،
+ * ثم يحرّر ملف الترخيص حتى يتوقف هذا الجهاز عن العمل ويُصدر المطوّر ترخيصًا
+ * جديدًا برقم الجهاز الجديد.
+ */
+app.post('/api/license/transfer', async (c) => {
+  if (!sameOriginRequest(c)) return c.json({ error: 'طلب غير مسموح' }, 403);
+  const user = await currentUser(c.req.raw, env).catch(() => null);
+  if (!user || user.role !== 'admin') return c.json({ error: 'للمدير فقط' }, 403);
+  const body = await c.req.json().catch(() => ({}));
+  if (body.confirm !== true) {
+    return c.json({ error: 'أكد نقل الترخيص أولًا (confirm: true)' }, 400);
+  }
+  try {
+    const result = license.releaseDevice({ reason: String(body.reason || 'نقل إلى جهاز جديد') });
+    return c.json({ ok: true, ...result, license: license.getStatus() });
+  } catch (e) {
+    return c.json({ error: e.message || 'تعذر نقل الترخيص' }, 400);
+  }
+});
+
+app.get('/api/license/transfer', async (c) => {
+  const user = await currentUser(c.req.raw, env).catch(() => null);
+  if (!user || user.role !== 'admin') return c.json({ error: 'للمدير فقط' }, 403);
+  return c.json({ items: license.listTransfers() });
+});
+
 /* ------------------------------------------------------------------ */
 /* حراسة بقية المسارات: ترخيص صالح ثم عدم وجود استعادة جارية          */
 /* ------------------------------------------------------------------ */
@@ -341,6 +376,8 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, (info) =>
     console.log('    Open the app and enter the activation key bound to the Hardware ID above.');
   }
   console.log(`  File encryption: AES-256-GCM (key fingerprint ${cryptoBox.fingerprint})`);
+  console.log(`  Key storage: ${cryptoBox.keyStorage}`);
+  console.log('  Database fields: AES-256-GCM (sensitive columns encrypted at rest)');
   for (const url of lanUrls()) console.log(`  ${url}   (mobile: ${url}/mobile)`);
   console.log(`  Database: ${paths.db} (WAL)`);
   console.log(`  Storage: ${paths.storage} (encrypted)\n`);

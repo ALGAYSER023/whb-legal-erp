@@ -43,3 +43,6 @@ android/app/whb-release.jks
 /downloads/server.pid
 /downloads-for-user/
 *.deb
+
+# مفتاح توقيع أندرويد المولّد — يُحفظ في GitHub Secrets فقط
+*.p12

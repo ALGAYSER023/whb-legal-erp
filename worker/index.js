@@ -70,7 +70,7 @@ const CURRENCY_NAMES = Object.fromEntries(CURRENCIES);
 export function resetSchemaCache() {
   schemaReady = null;
   colCache.clear();
-  libraryFtsReady = false;
+  ftsReady.clear();
 }
 
 /* ------------------------------------------------------------------ */
@@ -209,50 +209,133 @@ async function tableColumns(env, table) {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* فهرس البحث النصي الكامل — المكتبة القانونية والأرشيف (R-30)          */
+/* ------------------------------------------------------------------ */
+
 /**
- * فهرس FTS5 للمكتبة القانونية. في حال عدم دعم D1 له يبقى البحث بـ LIKE.
- * المحتوى خارجي (content=legal_sources) مع مشغّلات مزامنة، وبناء أولي مرة واحدة.
+ * تطبيع عربي للاستعلام: إزالة التشكيل والتطويل وتوحيد الألف والياء،
+ * ثم تجريد السوابق (ال، وال، بال، كال، ف، و، ب، ل، ك) واللواحق
+ * (ون، ين، ات، ها، هم، هن، نا، ة، ي) لدعم مطابقة الجذور عبر FTS5.
  */
-let libraryFtsReady = false;
-async function ensureLibraryFts(env) {
-  try {
-    await env.DB.prepare(
-      "CREATE VIRTUAL TABLE IF NOT EXISTS legal_sources_fts USING fts5(reference, law, text, court, source_org, content='legal_sources', content_rowid='rowid')"
-    ).run();
-    await env.DB.prepare(
-      `CREATE TRIGGER IF NOT EXISTS legal_sources_ai AFTER INSERT ON legal_sources BEGIN
-         INSERT INTO legal_sources_fts(rowid, reference, law, text, court, source_org)
-         VALUES (new.rowid, new.reference, new.law, new.text, new.court, new.source_org);
-       END`
-    ).run();
-    await env.DB.prepare(
-      `CREATE TRIGGER IF NOT EXISTS legal_sources_ad AFTER DELETE ON legal_sources BEGIN
-         INSERT INTO legal_sources_fts(legal_sources_fts, rowid, reference, law, text, court, source_org)
-         VALUES ('delete', old.rowid, old.reference, old.law, old.text, old.court, old.source_org);
-       END`
-    ).run();
-    await env.DB.prepare(
-      `CREATE TRIGGER IF NOT EXISTS legal_sources_au AFTER UPDATE ON legal_sources BEGIN
-         INSERT INTO legal_sources_fts(legal_sources_fts, rowid, reference, law, text, court, source_org)
-         VALUES ('delete', old.rowid, old.reference, old.law, old.text, old.court, old.source_org);
-         INSERT INTO legal_sources_fts(rowid, reference, law, text, court, source_org)
-         VALUES (new.rowid, new.reference, new.law, new.text, new.court, new.source_org);
-       END`
-    ).run();
-    const marker = await env.DB.prepare(
-      "SELECT 1 AS ok FROM schema_migrations WHERE version = '2026-11-25-library-fts'"
-    ).first();
-    if (!marker) {
-      await env.DB.prepare("INSERT INTO legal_sources_fts(legal_sources_fts) VALUES('rebuild')").run();
-      await env.DB.prepare(
-        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES ('2026-11-25-library-fts', ?)"
-      )
-        .bind(nowIso())
-        .run();
+function normalizeArabicToken(word) {
+  return String(word || '')
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/[\u0622\u0623\u0625\u0671]/g, '\u0627')
+    .replace(/\u0649/g, '\u064A')
+    .replace(/\u0629/g, '\u0647')
+    .toLowerCase();
+}
+
+function stripArabicAffixes(value) {
+  let word = value;
+  for (const prefix of ['وال', 'بال', 'كال']) {
+    if (word.length > 5 && word.startsWith(prefix)) {
+      word = word.slice(3);
+      break;
     }
-    libraryFtsReady = true;
-  } catch {
-    libraryFtsReady = false;
+  }
+  if (word.length > 4 && word.startsWith('ال')) word = word.slice(2);
+  if (word.length > 4 && /^[وفبلك]/.test(word)) word = word.slice(1);
+  for (const suffix of ['هما', 'هما', 'ون', 'ين', 'ات', 'ها', 'هم', 'هن', 'نا', 'يه', 'ه', 'ي']) {
+    if (word.length > 4 && word.endsWith(suffix)) {
+      word = word.slice(0, -suffix.length);
+      break;
+    }
+  }
+  return word;
+}
+
+/** استعلام MATCH يضم الصيغة الأصلية وجذرها مع مطابقة البادئة */
+export function arabicFtsQuery(text) {
+  const tokens = String(text || '')
+    .split(/\s+/)
+    .map((t) => t.replace(/["*()]/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 12);
+  return tokens
+    .map((token) => {
+      const normalized = normalizeArabicToken(token);
+      const variants = new Set([token, normalized, stripArabicAffixes(normalized)]);
+      const parts = [...variants].filter((v) => v.length > 1).map((v) => `"${v}"*`);
+      return parts.length ? `(${parts.join(' OR ')})` : '';
+    })
+    .filter(Boolean)
+    .join(' AND ');
+}
+
+const FTS_INDEXES = [
+  {
+    key: 'library',
+    table: 'legal_sources_fts',
+    source: 'legal_sources',
+    columns: ['reference', 'law', 'text', 'court', 'source_org'],
+  },
+  {
+    key: 'archive',
+    table: 'archive_documents_fts',
+    source: 'archive_documents',
+    columns: ['title', 'ocr_text', 'client', 'opponent', 'court', 'archive_no', 'barcode'],
+  },
+];
+const SEARCH_FTS = Object.fromEntries(FTS_INDEXES.map((idx) => [idx.key, idx]));
+const ftsReady = new Set();
+
+/**
+ * فهرس FTS5 للمكتبة القانونية والأرشيف الذكي، بمحتوى خارجي ومشغّلات مزامنة
+ * تُحدِّث الفهرس تلقائيًا مع كل إدراج/تعديل/حذف. في البيئات التي لا تدعم
+ * FTS5 يبقى البحث بـ LIKE بدل تعطيل الوحدة.
+ */
+async function ensureSearchFts(env) {
+  const rebuildMarker = await env.DB.prepare(
+    "SELECT 1 AS ok FROM schema_migrations WHERE version = '2026-12-04-search-fts-v2'"
+  )
+    .first()
+    .catch(() => null);
+  for (const idx of FTS_INDEXES) {
+    try {
+      if (!rebuildMarker) {
+        // ترقية الفهرس القديم إلى tokenizer يزيل التشكيل ويدعم الجذور
+        await env.DB.prepare(`DROP TRIGGER IF EXISTS ${idx.source}_ai`).run().catch(() => {});
+        await env.DB.prepare(`DROP TRIGGER IF EXISTS ${idx.source}_ad`).run().catch(() => {});
+        await env.DB.prepare(`DROP TRIGGER IF EXISTS ${idx.source}_au`).run().catch(() => {});
+        await env.DB.prepare(`DROP TABLE IF EXISTS ${idx.table}`).run().catch(() => {});
+      }
+      const columnList = idx.columns.join(', ');
+      await env.DB.prepare(
+        `CREATE VIRTUAL TABLE IF NOT EXISTS ${idx.table} USING fts5(${columnList}, content='${idx.source}', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2')`
+      ).run();
+      const newValues = idx.columns.map((c) => `new.${c}`).join(', ');
+      const oldValues = idx.columns.map((c) => `old.${c}`).join(', ');
+      const colNames = idx.columns.join(', ');
+      await env.DB.prepare(
+        `CREATE TRIGGER IF NOT EXISTS ${idx.source}_ai AFTER INSERT ON ${idx.source} BEGIN
+           INSERT INTO ${idx.table}(rowid, ${colNames}) VALUES (new.rowid, ${newValues});
+         END`
+      ).run();
+      await env.DB.prepare(
+        `CREATE TRIGGER IF NOT EXISTS ${idx.source}_ad AFTER DELETE ON ${idx.source} BEGIN
+           INSERT INTO ${idx.table}(${idx.table}, rowid, ${colNames}) VALUES ('delete', old.rowid, ${oldValues});
+         END`
+      ).run();
+      await env.DB.prepare(
+        `CREATE TRIGGER IF NOT EXISTS ${idx.source}_au AFTER UPDATE ON ${idx.source} BEGIN
+           INSERT INTO ${idx.table}(${idx.table}, rowid, ${colNames}) VALUES ('delete', old.rowid, ${oldValues});
+           INSERT INTO ${idx.table}(rowid, ${colNames}) VALUES (new.rowid, ${newValues});
+         END`
+      ).run();
+      await env.DB.prepare(`INSERT INTO ${idx.table}(${idx.table}) VALUES('rebuild')`).run();
+      ftsReady.add(idx.key);
+    } catch {
+      ftsReady.delete(idx.key);
+    }
+  }
+  if (!rebuildMarker && ftsReady.size) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES ('2026-12-04-search-fts-v2', ?)"
+    )
+      .bind(nowIso())
+      .run();
   }
 }
 
@@ -299,7 +382,7 @@ export async function ensureSchema(env) {
     await ensureEstSchema(env);
     await ensureArcSchema(env);
     await ensureLibSchema(env);
-    await ensureLibraryFts(env);
+    await ensureSearchFts(env);
     // مجلد أرشفة تلقائي لكل ملف قائم (قضايا، قسمة وتركات، تحكيم) — مرة واحدة لكل قاعدة
     await backfillArchive(env).catch(() => {});
     await env.DB.prepare(
@@ -4325,18 +4408,14 @@ async function handleApi(request, env, url) {
       const offset = (page - 1) * limit;
       const searchCols = (def.search || []).filter((c) => cols.includes(c));
 
-      const buildWhere = (useFts) => {
+      const ftsIndex = SEARCH_FTS[moduleKey];
+      const buildWhere = (useFts, ftsTable = null) => {
         const clauses = [];
         const params = [];
         if (search && searchCols.length) {
           if (useFts) {
-            const match = search
-              .split(/\s+/)
-              .filter(Boolean)
-              .slice(0, 12)
-              .map((t) => `"${t.replace(/"/g, '""')}"`)
-              .join(' ');
-            clauses.push('rowid IN (SELECT rowid FROM legal_sources_fts WHERE legal_sources_fts MATCH ?)');
+            const match = arabicFtsQuery(search);
+            clauses.push(`rowid IN (SELECT rowid FROM "${ftsTable}" WHERE "${ftsTable}" MATCH ?)`);
             params.push(match);
           } else {
             clauses.push('(' + searchCols.map((c) => `"${c}" LIKE ?`).join(' OR ') + ')');
@@ -4349,9 +4428,9 @@ async function handleApi(request, env, url) {
 
       let filter = buildWhere(false);
       let libraryTotal = null;
-      if (search && moduleKey === 'library' && libraryFtsReady) {
-        // نجرب FTS5 أولًا؛ أي خطأ في استعلام البحث يعود إلى LIKE بدل تعطيل المكتبة
-        const ftsFilter = buildWhere(true);
+      if (search && ftsIndex && ftsReady.has(moduleKey)) {
+        // نجرب FTS5 أولًا؛ أي خطأ في استعلام البحث يعود إلى LIKE بدل تعطيل الوحدة
+        const ftsFilter = buildWhere(true, ftsIndex.table);
         try {
           const probe = await env.DB.prepare(
             `SELECT COUNT(*) AS total FROM "${table}"${ftsFilter.where}`
@@ -4361,7 +4440,7 @@ async function handleApi(request, env, url) {
           filter = ftsFilter;
           libraryTotal = Number(probe?.total) || 0;
         } catch {
-          libraryFtsReady = false;
+          ftsReady.delete(moduleKey);
         }
       }
 

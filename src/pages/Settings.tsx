@@ -51,6 +51,9 @@ export default function Settings() {
   const [licenseInfo, setLicenseInfo] = useState<any>(null);
   const [licenseKey, setLicenseKey] = useState('');
   const [licenseMsg, setLicenseMsg] = useState('');
+  const [transferMsg, setTransferMsg] = useState('');
+  const [transferCert, setTransferCert] = useState('');
+  const [transferBusy, setTransferBusy] = useState(false);
   const [resetUser, setResetUser] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
@@ -251,6 +254,40 @@ export default function Settings() {
     } catch (e: any) {
       setLicenseMsg(e.message || 'تعذر تفعيل المفتاح');
     }
+  };
+
+  const transferLicense = async () => {
+    if (
+      !window.confirm(
+        'سيتم إلغاء ربط هذا الجهاز بالترخيص وتوليد شهادة إخلاء موقّعة لنقل الاشتراك إلى جهاز جديد. سيتوقف هذا الجهاز عن العمل حتى تفعّله بمفتاح جديد. هل تريد المتابعة؟'
+      )
+    ) {
+      return;
+    }
+    setTransferBusy(true);
+    setTransferMsg('جارٍ توليد شهادة الإخلاء…');
+    setTransferCert('');
+    try {
+      const res = await api.post('/license/transfer', { confirm: true, reason: 'نقل إلى جهاز جديد' });
+      setTransferCert(res.certificate || '');
+      setLicenseInfo(res.license);
+      setTransferMsg('✔ تم إلغاء ربط هذا الجهاز. أرسل شهادة الإخلاء إلى مزوّد النظام مع رقم الجهاز الجديد.');
+    } catch (e: any) {
+      setTransferMsg(e.message || 'تعذر نقل الترخيص');
+    } finally {
+      setTransferBusy(false);
+    }
+  };
+
+  const downloadTransferCert = () => {
+    if (!transferCert) return;
+    const blob = new Blob([transferCert], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `whb-license-transfer-${(licenseInfo?.hardware_id || 'device').replace(/[^A-Za-z0-9-]/g, '')}.cert`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const downloadZip = async () => {
@@ -1266,9 +1303,34 @@ export default function Settings() {
             </footer>
           </form>
           {licenseMsg && <div className={licenseMsg.includes('✔') ? 'ok' : 'alert'}>{licenseMsg}</div>}
-          <p className="muted small">
-            الترخيص مرتبط برقم هذا الجهاز. عند تغيير الجهاز الرئيسي اطلب ترخيصًا جديدًا برقم الجهاز الجديد.
-          </p>
+          <div className="stack" style={{ borderTop: '1px solid var(--rule, #ddd)', paddingTop: 12 }}>
+            <h4 style={{ margin: 0 }}>نقل الترخيص إلى جهاز جديد</h4>
+            <p className="muted small">
+              عند تغيير اللابتوب ألغِ ربط هذا الجهاز ليُولَّد ملف شهادة إخلاء موقّع (Ed25519) يحمل رقم الترخيص
+              ورقم الجهاز. أرسله إلى مزوّد النظام لإصدار مفتاح تفعيل للجهاز الجديد، ثم فعّل المفتاح هناك.
+            </p>
+            <footer className="modal-foot wrap">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={transferLicense}
+                disabled={!licenseInfo?.licensed || transferBusy}
+              >
+                {transferBusy ? 'جارٍ التوليد…' : 'إلغاء ربط هذا الجهاز ونقل الترخيص'}
+              </button>
+              {transferCert && (
+                <button type="button" className="btn primary" onClick={downloadTransferCert}>
+                  تنزيل شهادة الإخلاء
+                </button>
+              )}
+            </footer>
+            {transferMsg && (
+              <div className={transferMsg.includes('✔') ? 'ok' : 'alert'}>{transferMsg}</div>
+            )}
+            {transferCert && (
+              <textarea readOnly value={transferCert} rows={4} dir="ltr" aria-label="شهادة الإخلاء الموقّعة" />
+            )}
+          </div>
           <SupportContact compact />
         </div>
 

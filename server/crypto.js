@@ -288,7 +288,15 @@ export function unwrapKeyMaterial(text, secret) {
 
 /** مفتاح المكتب للتشفير عند التخزين الساكن */
 export class CryptoBox {
-  constructor({ keyFile, key, systemSecret, systemSecretFile, hardwareId } = {}) {
+  constructor({ keyFile, key, systemSecret, systemSecretFile, hardwareId, keyStore, keyName, systemSecretName } = {}) {
+    /**
+     * keyStore: مخزن مفاتيح نظام التشغيل. عند وجوده يُحفظ المفتاح المغلَّف
+     * وسر النظام هناك، ولا يُكتب أي مفتاح داخل مجلد البيانات. يبقى keyFile
+     * لمسار الهجرة من النسخ القديمة فقط ثم يُحذف.
+     */
+    this.keyStore = keyStore || null;
+    this.keyName = keyName || 'encryption-key';
+    this.systemSecretName = systemSecretName || 'system-secret';
     this.keyFile = keyFile ? path.resolve(keyFile) : null;
     this.systemSecretFile = systemSecretFile
       ? path.resolve(systemSecretFile)
@@ -307,11 +315,16 @@ export class CryptoBox {
       this.key = normalizeKey(key);
     } else if (process.env.WHB_ENCRYPTION_KEY) {
       this.key = normalizeKey(process.env.WHB_ENCRYPTION_KEY);
-    } else if (this.keyFile) {
+    } else if (this.keyStore || this.keyFile) {
       this.loadOrCreate();
     } else {
-      throw new Error('لم يُحدد مفتاح تشفير ولا ملف مفتاح');
+      throw new Error('لم يُحدد مفتاح تشفير ولا مخزن مفاتيح');
     }
+  }
+
+  /** مكان حفظ المفتاح الفعلي — يظهر في السجل والإعدادات */
+  get keyStorage() {
+    return this.keyStore ? this.keyStore.description : this.keyFile ? 'ملف داخل مجلد البيانات' : 'متغير بيئة';
   }
 
   /** بصمة الجهاز — تُحسب مرة واحدة وتُستخدم في تغليف المفتاح */
@@ -323,25 +336,71 @@ export class CryptoBox {
     return this._hardwareId;
   }
 
-  /** سر النظام — من متغير البيئة أو الملف المجاور للمفتاح (يُولّد عند أول تشغيل) */
+  /** سر النظام — من مخزن المفاتيح أو الملف القديم (يُولّد عند أول تشغيل) */
   get systemSecret() {
     if (this._systemSecret) return this._systemSecret;
-    if (!this.systemSecretFile) throw new Error('لا يوجد مسار لسر النظام — تعذر تغليف مفتاح التشفير');
-    this._systemSecret = loadOrCreateSystemSecret(this.systemSecretFile);
+    if (this.keyStore) {
+      const stored = this.keyStore.get(this.systemSecretName);
+      if (stored) {
+        const buf = Buffer.from(stored.trim(), 'base64');
+        if (buf.length !== SYSTEM_SECRET_BYTES) throw new Error('سر النظام في مخزن المفاتيح غير صالح');
+        this._systemSecret = buf;
+        return this._systemSecret;
+      }
+    }
+    if (this.systemSecretFile && fs.existsSync(this.systemSecretFile)) {
+      this._systemSecret = loadOrCreateSystemSecret(this.systemSecretFile);
+      this._persistSystemSecret();
+      return this._systemSecret;
+    }
+    this._systemSecret = crypto.randomBytes(SYSTEM_SECRET_BYTES);
+    this._persistSystemSecret();
     return this._systemSecret;
   }
 
-  loadOrCreate() {
-    let text = null;
+  /** يحفظ سر النظام في مخزن المفاتيح إن وُجد، ثم يزيل الملف القديم من data/keys */
+  _persistSystemSecret() {
+    if (!this.keyStore) return;
     try {
-      text = fs.readFileSync(this.keyFile, 'utf8');
-      try {
-        fs.chmodSync(this.keyFile, 0o600);
-      } catch {
-        /* نظام ملفات لا يدعم الصلاحيات */
-      }
+      this.keyStore.set(this.systemSecretName, this._systemSecret.toString('base64'));
+      if (this.systemSecretFile) fs.rmSync(this.systemSecretFile, { force: true });
     } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
+      console.error('key-store: تعذر حفظ سر النظام', e?.message || e);
+    }
+  }
+
+  loadOrCreate() {
+    // 1) مخزن مفاتيح نظام التشغيل أولًا
+    if (this.keyStore) {
+      const stored = this.keyStore.get(this.keyName);
+      if (stored && stored.trim()) {
+        const trimmedStored = stored.trim();
+        if (isWrappedKey(trimmedStored)) {
+          const { key, hardwareId } = unwrapKeyMaterial(trimmedStored, this.systemSecret);
+          if (hardwareId.toUpperCase() !== this.hardwareId.toUpperCase()) {
+            throw new Error(`مفتاح التشفير مغلَّف لجهاز آخر (${hardwareId}) — استعد النسخة على هذا الجهاز أو أعد الترخيص`);
+          }
+          this.key = key;
+          return;
+        }
+        this.key = normalizeKey(trimmedStored);
+        this.saveToSync();
+        return;
+      }
+    }
+
+    let text = null;
+    if (this.keyFile) {
+      try {
+        text = fs.readFileSync(this.keyFile, 'utf8');
+        try {
+          fs.chmodSync(this.keyFile, 0o600);
+        } catch {
+          /* نظام ملفات لا يدعم الصلاحيات */
+        }
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+      }
     }
 
     const trimmed = text === null ? '' : String(text).trim();
@@ -366,6 +425,19 @@ export class CryptoBox {
     this.saveToSync();
   }
 
+  /**
+   * يحفظ المفتاح في مخزن نظام التشغيل إن وُجد، وإلا في الملف المحدد.
+   * بعد نجاح الحفظ في المخزن يُحذف الملف القديم من مجلد البيانات.
+   */
+  saveKey() {
+    if (this.keyStore) {
+      this.keyStore.set(this.keyName, this.wrappedText());
+      if (this.keyFile) fs.rmSync(this.keyFile, { force: true });
+      return;
+    }
+    this.saveToSync();
+  }
+
   setKey(value) {
     this.key = normalizeKey(value);
     return this;
@@ -381,12 +453,21 @@ export class CryptoBox {
   }
 
   saveToSync(file = this.keyFile) {
+    if (this.keyStore) {
+      this.keyStore.set(this.keyName, this.wrappedText());
+      if (this.keyFile) fs.rmSync(this.keyFile, { force: true });
+      return;
+    }
     if (!file) throw new Error('لا يوجد مسار لحفظ مفتاح التشفير');
     atomicWriteSync(path.resolve(file), this.wrappedText());
   }
 
   /** يحفظ المفتاح مغلَّفًا (يُستخدم عند استعادة نسخة تحمل مفتاحًا من جهاز آخر) */
   async saveTo(file = this.keyFile) {
+    if (this.keyStore && !file) {
+      this.saveKey();
+      return;
+    }
     if (!file) throw new Error('لا يوجد مسار لحفظ مفتاح التشفير');
     const target = path.resolve(file);
     const wrapped = this.wrappedText();

@@ -188,6 +188,8 @@ function buildZip(zipPath, { dbFile, paths, port, encryptionFingerprint }) {
           format: 'whb-legal-local-backup',
           version: 2,
           encryption: 'AES-256-GCM',
+          key_storage: 'os-keychain',
+          includes_keys: false,
           created_at: new Date().toISOString(),
           port,
           storage_key_fingerprint: encryptionFingerprint || null,
@@ -198,11 +200,11 @@ function buildZip(zipPath, { dbFile, paths, port, encryptionFingerprint }) {
       { name: 'manifest.json' }
     );
     if (fs.existsSync(paths.storage)) archive.directory(paths.storage, 'storage');
-    const keyFile = path.join(paths.keys, 'encryption.key');
-    if (fs.existsSync(keyFile)) archive.file(keyFile, { name: 'keys/encryption.key' });
-    // سر النظام لازم لفك تغليف المفتاح على جهاز آخر
-    const secretFile = path.join(paths.keys, 'system.secret');
-    if (fs.existsSync(secretFile)) archive.file(secretFile, { name: 'keys/system.secret' });
+    /*
+     * R-17: لا تُضمَّن مفاتيح التشفير ولا سر النظام في أي نسخة احتياطية.
+     * المفتاح يعيش في مخزن مفاتيح نظام التشغيل على جهاز المكتب، ويُصدَّر
+     * منفصلًا عند الحاجة عبر تصدير مفتاح الاستعادة المخصّص.
+     */
     archive.finalize();
   });
 }
@@ -365,20 +367,21 @@ export function registerLocalBackupRoutes(app, { db, bucket, paths, env, port, c
         }
       }
 
-      // نسخة أمان إلزامية قبل أي استبدال (تشمل مفتاح التشفير الحالي)
+      // نسخة أمان إلزامية قبل أي استبدال (بلا مفاتيح — المفتاح في مخزن النظام)
       const safety = path.join(paths.safety, `restore-${stamp()}`);
       await fsp.mkdir(safety, { recursive: true });
       await db.backup(path.join(safety, 'whb-legal.db'));
       if (fs.existsSync(paths.storage)) await fsp.cp(paths.storage, path.join(safety, 'storage'), { recursive: true });
-      if (fs.existsSync(paths.keys)) await fsp.cp(paths.keys, path.join(safety, 'keys'), { recursive: true });
       await pruneSafety(paths.safety, 2);
 
       await swapIn({ db, paths, tmpDb, tmpStorage });
 
       if (restoredKey) {
         cryptoBox.setKey(restoredKey);
-        if (cryptoBox.keyFile && !process.env.WHB_ENCRYPTION_KEY) {
-          await cryptoBox.saveTo(cryptoBox.keyFile);
+        if (!process.env.WHB_ENCRYPTION_KEY) {
+          // يُحفظ في مخزن المفاتيح إن وُجد، وإلا في ملف المفتاح المحلي
+          if (cryptoBox.keyStore) await cryptoBox.saveTo();
+          else if (cryptoBox.keyFile) await cryptoBox.saveTo(cryptoBox.keyFile);
         }
       }
 

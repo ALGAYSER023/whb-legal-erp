@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Route, Routes, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { api } from './lib/api';
@@ -18,23 +18,36 @@ import Login from './pages/Login';
 import FieldPortal from './pages/FieldPortal';
 import Dashboard from './pages/Dashboard';
 import ModulePage from './pages/ModulePage';
-import ArchiveWorkspace from './pages/ArchiveWorkspace';
 import GlobalSearchBar from './components/GlobalSearchBar';
 import CasesPage from './pages/CasesPage';
 import HearingsPage from './pages/HearingsPage';
 import FinancePage from './pages/FinancePage';
-import EstatesPage from './pages/EstatesPage';
-import EstatesWorkspace from './pages/EstatesWorkspace';
-import ArbitrationPage from './pages/ArbitrationPage';
-import ArbitrationWorkspace from './pages/ArbitrationWorkspace';
-import MobileApp from './pages/MobileApp';
-import Settings from './pages/Settings';
 import Setup from './pages/Setup';
 import Activate from './pages/Activate';
 import Connect from './pages/Connect';
 import ClientPage from './pages/ClientPage';
-import DraftsPage from './pages/DraftsPage';
-import LegalLibraryPage from './pages/LegalLibraryPage';
+
+/**
+ * تقسيم الحزمة (R-23): الصفحات الثقيلة تُحمَّل عند فتح مسارها فقط،
+ * فينخفض حجم الحزمة الابتدائية ويفتح النظام أسرع على شبكات المكتب.
+ */
+const ArchiveWorkspace = lazy(() => import('./pages/ArchiveWorkspace'));
+const EstatesPage = lazy(() => import('./pages/EstatesPage'));
+const EstatesWorkspace = lazy(() => import('./pages/EstatesWorkspace'));
+const ArbitrationPage = lazy(() => import('./pages/ArbitrationPage'));
+const ArbitrationWorkspace = lazy(() => import('./pages/ArbitrationWorkspace'));
+const MobileApp = lazy(() => import('./pages/MobileApp'));
+const Settings = lazy(() => import('./pages/Settings'));
+const DraftsPage = lazy(() => import('./pages/DraftsPage'));
+const LegalLibraryPage = lazy(() => import('./pages/LegalLibraryPage'));
+
+function RouteFallback() {
+  return (
+    <div className="splash" role="status" aria-live="polite">
+      جارٍ تحميل الوحدة…
+    </div>
+  );
+}
 import { getServerUrl, isNativeApp } from './lib/connection';
 import { isElectronDesktop } from './lib/desktop';
 
@@ -263,14 +276,17 @@ export default function App() {
     if (needsSetup) return <Setup />;
     if (!user) {
       return (
-        <Routes>
-          <Route path="/connect" element={<Connect />} />
-          <Route path="/field" element={<FieldPortal />} />
-          <Route path="*" element={<Login />} />
-        </Routes>
+        <Suspense fallback={<RouteFallback />}>
+          <Routes>
+            <Route path="/connect" element={<Connect />} />
+            <Route path="/field" element={<FieldPortal />} />
+            <Route path="*" element={<Login />} />
+          </Routes>
+        </Suspense>
       );
     }
     return (
+      <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route path="/connect" element={<Connect />} />
         <Route path="/field" element={<FieldPortal />} />
@@ -281,6 +297,7 @@ export default function App() {
         <Route path="/settings" element={<NativeShell><Settings /></NativeShell>} />
         <Route path="*" element={<Navigate to="/mobile" replace />} />
       </Routes>
+      </Suspense>
     );
   }
 
@@ -294,6 +311,7 @@ export default function App() {
 
   return (
     <Shell>
+      <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/cases" element={<CasesPage />} />
@@ -314,6 +332,7 @@ export default function App() {
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </Shell>
   );
 }
