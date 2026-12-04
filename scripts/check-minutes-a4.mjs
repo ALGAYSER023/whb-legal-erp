@@ -260,12 +260,19 @@ async function checkScenario({ label, ref, html, names, writingSheets, minSheets
          المسافات، فنقارن بلا مسافات ثم نتأكد من وجود كل اسم مطبوعًا. */
       const squash = (value) => normalizeMinuteText(value).replace(/\s+/g, '');
       const printed = squash(sealed.text);
+      /* بعض مستخرجات PDF العربية تعيد ترتيب الحروف داخل السطر، فنقبل الاسم
+         بترتيبه المنطقي أو المعكوس قبل الحكم بأنه غير مطبوع. */
+      const reversed = (value) => [...value].reverse().join('');
       const missingPrinted =
         printed.length < 40
           ? []
-          : names.filter((name) => !printed.includes(squash(name.split(' — ')[0])));
+          : names.filter((name) => {
+              const expected = squash(name.split(' — ')[0]);
+              return !printed.includes(expected) && !printed.includes(reversed(expected));
+            });
       if (missingPrinted.length) {
         problems.push(`أسماء غير مقروءة من PDF: ${missingPrinted.slice(0, 3).join('، ')}`);
+        problems.push(`نص مستخرج (أول 160 حرفًا): ${sealed.text.replace(/\s+/g, ' ').slice(0, 160)}`);
       }
 
       const worst = report.reduce(
