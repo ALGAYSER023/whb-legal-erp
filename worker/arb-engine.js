@@ -218,10 +218,81 @@ const ARB_TABLES = [
 const ARB_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_arb_parties_case ON arb_parties(case_id)',
   'CREATE INDEX IF NOT EXISTS idx_arb_sessions_case ON arb_sessions(case_id, seq)',
+  /* تكليف أمين السر بجلسات تحكيم محددة (عزل صريح مثل ملفات التركة) */
+  `CREATE TABLE IF NOT EXISTS arb_session_assignments (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    assigned_by TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(session_id, user_id)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_arb_assign_user ON arb_session_assignments(user_id, case_id)',
+  'CREATE INDEX IF NOT EXISTS idx_arb_assign_session ON arb_session_assignments(session_id)',
   'CREATE INDEX IF NOT EXISTS idx_arb_exhibits_case ON arb_exhibits(case_id, session_seq)',
   'CREATE INDEX IF NOT EXISTS idx_arb_exhibits_session ON arb_exhibits(session_id)',
   'CREATE INDEX IF NOT EXISTS idx_arb_awards_case ON arb_awards(case_id)',
 ];
+
+/** يضمن وجود جدول التكليف حتى في قواعد بيانات أُنشئت قبل إضافته */
+export async function ensureArbAssignmentSchema(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS arb_session_assignments (
+      id TEXT PRIMARY KEY,
+      case_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      assigned_by TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(session_id, user_id)
+    )`
+  ).run();
+  for (const sql of [
+    'CREATE INDEX IF NOT EXISTS idx_arb_assign_user ON arb_session_assignments(user_id, case_id)',
+    'CREATE INDEX IF NOT EXISTS idx_arb_assign_session ON arb_session_assignments(session_id)',
+  ]) {
+    try {
+      await env.DB.prepare(sql).run();
+    } catch {
+      /* موجود */
+    }
+  }
+}
+
+/** مجموعة معرّفات جلسات التحكيم المكلّف بها المستخدم */
+export async function assignedArbSessionIds(env, userId) {
+  try {
+    const rows = await env.DB.prepare('SELECT session_id FROM arb_session_assignments WHERE user_id = ?')
+      .bind(userId)
+      .all();
+    return new Set((rows.results || []).map((r) => r.session_id));
+  } catch {
+    return new Set();
+  }
+}
+
+/** استبدال تكليف أمين السر بجلسات تحكيم — يُستدعى من إدارة المستخدمين */
+export async function replaceArbSessionAssignments(env, actorId, userId, sessionIds) {
+  await ensureArbAssignmentSchema(env);
+  const ids = Array.isArray(sessionIds)
+    ? [...new Set(sessionIds.filter((id) => typeof id === 'string' && id))]
+    : null;
+  if (!ids) return null;
+  await env.DB.prepare('DELETE FROM arb_session_assignments WHERE user_id = ?').bind(userId).run();
+  const now = stamp();
+  for (const sessionId of ids) {
+    const session = await env.DB.prepare('SELECT id, case_id FROM arb_sessions WHERE id = ?').bind(sessionId).first();
+    if (!session) continue;
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO arb_session_assignments (id, case_id, session_id, user_id, assigned_by, created_at)
+       VALUES (?,?,?,?,?,?)`
+    )
+      .bind(uid(), session.case_id, session.id, userId, actorId || null, now)
+      .run();
+  }
+  return ids;
+}
 
 export async function ensureArbSchema(env) {
   for (const sql of ARB_TABLES) await env.DB.prepare(sql).run();
@@ -875,11 +946,17 @@ export async function arbDeadlineAlerts(env, { withinDays = DEADLINE_ALERT_WINDO
 export async function handleArbRoutes(ctx) {
   const { request, env, method, seg, user, perms, sameOrigin } = ctx;
   if (seg[1] !== 'arb') return null;
-  if (!perms?.modules?.includes('arbitration')) return fail('لا تملك صلاحية الوصول إلى وحدة التحكيم', 403);
+  /* أمين السر يصل إلى جلسات تكليفه فقط دون منحه وحدة التحكيم الكاملة */
+  const clerkScoped = user?.role === 'clerk';
+  if (!clerkScoped && !perms?.modules?.includes('arbitration')) {
+    return fail('لا تملك صلاحية الوصول إلى وحدة التحكيم', 403);
+  }
   if (method !== 'GET' && !sameOrigin(request)) return fail('طلب غير مسموح', 403);
+  if (clerkScoped) await ensureArbAssignmentSchema(env);
 
   /* ---------------- تنبيهات المهل (لوحة التحكم والإشعارات) ---------------- */
   if (seg[2] === 'deadlines' && !seg[3] && method === 'GET') {
+    if (clerkScoped) return fail('تنبيهات المهل لمكتب التحكيم', 403);
     return ok(await arbDeadlineAlerts(env));
   }
 
@@ -894,8 +971,11 @@ export async function handleArbRoutes(ctx) {
               (SELECT COUNT(*) FROM arb_sessions s WHERE s.case_id = c.id AND s.status = 'archived_locked') AS archived_sessions,
               (SELECT COUNT(*) FROM arb_exhibits x WHERE x.case_id = c.id) AS exhibits_count,
               (SELECT COUNT(*) FROM arb_parties p WHERE p.case_id = c.id) AS parties_count
-         FROM arb_cases c ORDER BY c.created_at DESC`
+         FROM arb_cases c
+         ${clerkScoped ? 'WHERE EXISTS (SELECT 1 FROM arb_session_assignments a WHERE a.case_id = c.id AND a.user_id = ?)' : ''}
+         ORDER BY c.created_at DESC`
     )
+      .bind(...(clerkScoped ? [user.id] : []))
       .all();
     const cases = (rows.results || []).map((c) => {
       const due = c.deadline_due || addMonths(c.deadline_start, c.deadline_months);
@@ -914,6 +994,7 @@ export async function handleArbRoutes(ctx) {
 
   /* ---------------- إنشاء ملف تحكيم ---------------- */
   if (!seg[3] && method === 'POST') {
+    if (clerkScoped) return fail('إنشاء ملفات التحكيم من عمل المكتب', 403);
     if (!canEditArb(perms)) return fail('صلاحيتك للقراءة فقط — لا إنشاء', 403);
     const body = await request.json().catch(() => ({}));
     const subject = text(body.subject, 1000);
@@ -995,6 +1076,18 @@ export async function handleArbRoutes(ctx) {
   const row = await env.DB.prepare('SELECT * FROM arb_cases WHERE id = ?').bind(caseId).first();
   if (!row) return fail('ملف التحكيم غير موجود', 404);
   const resource = seg[4] || '';
+  if (clerkScoped && resource && !['sessions', 'exhibits', 'print'].includes(resource)) {
+    return fail('هذا الجزء من ملف التحكيم لمكتب التحكيم', 403);
+  }
+  const assignedIds = clerkScoped ? await assignedArbSessionIds(env, user.id) : null;
+  if (clerkScoped && !resource) {
+    const any = await env.DB.prepare(
+      'SELECT 1 AS ok FROM arb_session_assignments WHERE case_id = ? AND user_id = ? LIMIT 1'
+    )
+      .bind(caseId, user.id)
+      .first();
+    if (!any) return fail('هذا ملف التحكيم غير مكلّف به لحسابك', 403);
+  }
 
   /* ---------------- الطباعة ---------------- */
   if (resource === 'print' && method === 'GET') {
@@ -1006,6 +1099,7 @@ export async function handleArbRoutes(ctx) {
       const sessionId = params.get('session');
       const session = data.sessions.find((s) => s.id === sessionId) || data.sessions[data.sessions.length - 1];
       if (!session) return fail('أنشئ الجلسة أولًا ثم اطبع نموذج المحضر', 400);
+      if (clerkScoped && !assignedIds?.has(session.id)) return fail('هذه الجلسة غير مكلّف بها', 403);
       const pages = normalizeMinutePages(params.get('pages'));
       return htmlResponse(await printMinutesTemplate(env, data, session, { pages }));
     }
@@ -1018,11 +1112,19 @@ export async function handleArbRoutes(ctx) {
 
   /* ---------------- حزمة القضية ---------------- */
   if (!resource && method === 'GET') {
-    return ok(await loadCase(env, caseId));
+    const data = await loadCase(env, caseId);
+    if (clerkScoped) {
+      /* أمين السر يرى جلسات تكليفه فقط داخل الملف */
+      data.sessions = data.sessions.filter((s) => assignedIds.has(s.id));
+      const allowed = new Set(data.sessions.map((s) => s.id));
+      data.exhibits = data.exhibits.filter((x) => !x.session_id || allowed.has(x.session_id));
+    }
+    return ok(data);
   }
 
   /* ---------------- تعديل/حذف الملف ---------------- */
   if (!resource && (method === 'PATCH' || method === 'PUT')) {
+    if (clerkScoped) return fail('تعديل ملف التحكيم لمكتب التحكيم', 403);
     if (!canEditArb(perms)) return fail('صلاحيتك للقراءة فقط', 403);
     if (lockedFor(row, user)) return fail('الملف مقفل بعد إصدار الحكم الموقّع — التعديل لمدير المكتب فقط', 423);
     const body = await request.json().catch(() => ({}));
@@ -1083,6 +1185,7 @@ export async function handleArbRoutes(ctx) {
   }
 
   if (!resource && method === 'DELETE') {
+    if (clerkScoped) return fail('حذف ملفات التحكيم من عمل المكتب', 403);
     if (!perms.canDelete) return fail('لا تملك صلاحية الحذف', 403);
     await env.DB.prepare('DELETE FROM arb_exhibits WHERE case_id = ?').bind(caseId).run();
     await env.DB.prepare('DELETE FROM arb_sessions WHERE case_id = ?').bind(caseId).run();
@@ -1131,9 +1234,13 @@ export async function handleArbRoutes(ctx) {
   if (resource === 'sessions') {
     const sessionId = seg[5] || '';
 
-    if (method === 'GET') return ok({ sessions: (await loadCase(env, caseId)).sessions });
+    if (method === 'GET') {
+      const sessions = (await loadCase(env, caseId)).sessions;
+      return ok({ sessions: clerkScoped ? sessions.filter((s) => assignedIds.has(s.id)) : sessions });
+    }
 
     if (!sessionId && method === 'POST') {
+      if (clerkScoped) return fail('إنشاء جلسات التحكيم من عمل المكتب', 403);
       if (!canEditArb(perms)) return fail('صلاحيتك للقراءة فقط', 403);
       if (lockedFor(row, user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
       if (!row.agreement_file_key) {
@@ -1189,6 +1296,7 @@ export async function handleArbRoutes(ctx) {
         .bind(sessionId, caseId)
         .first();
       if (!session) return fail('الجلسة غير موجودة', 404);
+      if (clerkScoped && !assignedIds.has(session.id)) return fail('هذه الجلسة غير مكلّف بها', 403);
 
       /* أرشفة المحضر الموقّع — القفل التسلسلي */
       if (seg[6] === 'archive' && method === 'POST') {
@@ -1259,6 +1367,7 @@ export async function handleArbRoutes(ctx) {
       }
 
       if (method === 'DELETE') {
+        if (clerkScoped) return fail('حذف جلسات التحكيم من عمل المكتب', 403);
         /* المحامي يملك التحرير وليس بالضرورة صلاحية الحذف العامة — إلغاء المسودة مسموح له */
         if (!canEditArb(perms) && !perms.canDelete) return fail('صلاحيتك للقراءة فقط — لا حذف', 403);
         if (lockedFor(row, user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
@@ -1285,7 +1394,10 @@ export async function handleArbRoutes(ctx) {
 
   /* ---------------- الحوافظ والمستندات ---------------- */
   if (resource === 'exhibits') {
-    if (method === 'GET') return ok({ exhibits: (await loadCase(env, caseId)).exhibits });
+    if (method === 'GET') {
+      const exhibits = (await loadCase(env, caseId)).exhibits;
+      return ok({ exhibits: clerkScoped ? exhibits.filter((x) => assignedIds.has(x.session_id)) : exhibits });
+    }
     if (!canEditArb(perms)) return fail('صلاحيتك للقراءة فقط', 403);
 
     if (method === 'POST') {
@@ -1295,6 +1407,7 @@ export async function handleArbRoutes(ctx) {
         .bind(sessionId, caseId)
         .first();
       if (!session) return fail('اختر جلسة صحيحة — تُرقَّم المستندات داخل جلسة', 400);
+      if (clerkScoped && !assignedIds.has(session.id)) return fail('هذه الجلسة غير مكلّف بها', 403);
       if (session.status === 'archived_locked' && !isAdmin(user)) {
         return fail('جلسة هذا المستند مؤرشفة ومقفلة — الإضافة لمدير المكتب فقط', 423);
       }

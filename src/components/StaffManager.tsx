@@ -27,6 +27,7 @@ type Form = {
   modules: string[];
   estate_case_ids: string[];
   case_ids: string[];
+  arb_session_ids: string[];
 };
 
 const EMPTY: Form = {
@@ -41,6 +42,7 @@ const EMPTY: Form = {
   modules: [...(ROLE_PERMS as any).lawyer],
   estate_case_ids: [],
   case_ids: [],
+  arb_session_ids: [],
 };
 
 const ROLE_ICONS: Record<string, string> = {
@@ -105,6 +107,7 @@ export default function StaffManager() {
   const [inviteBusy, setInviteBusy] = useState('');
   const [estateOptions, setEstateOptions] = useState<any[]>([]);
   const [caseOptions, setCaseOptions] = useState<any[]>([]);
+  const [arbOptions, setArbOptions] = useState<any[]>([]);
 
 
   const load = useCallback(async () => {
@@ -132,6 +135,10 @@ export default function StaffManager() {
       .get('/cases?limit=300')
       .then((res) => setCaseOptions(res.items || []))
       .catch(() => setCaseOptions([]));
+    api
+      .get('/staff-assignments')
+      .then((res) => setArbOptions(res.arb_sessions || []))
+      .catch(() => setArbOptions([]));
   }, [open]);
 
   const startCreate = () => {
@@ -154,6 +161,7 @@ export default function StaffManager() {
       modules: parseModules(row),
       estate_case_ids: [],
       case_ids: [],
+      arb_session_ids: [],
     });
     setOpen(true);
     setNotice('');
@@ -161,7 +169,12 @@ export default function StaffManager() {
     api
       .get(`/staff-assignments?user=${encodeURIComponent(row.id)}`)
       .then((res) =>
-        setForm((f) => ({ ...f, estate_case_ids: res.estate_case_ids || [], case_ids: res.case_ids || [] }))
+        setForm((f) => ({
+          ...f,
+          estate_case_ids: res.estate_case_ids || [],
+          case_ids: res.case_ids || [],
+          arb_session_ids: res.arb_session_ids || [],
+        }))
       )
       .catch(() => undefined);
   };
@@ -193,6 +206,7 @@ export default function StaffManager() {
         modules: form.modules,
         estate_case_ids: form.estate_case_ids,
         case_ids: form.case_ids,
+        arb_session_ids: form.arb_session_ids,
       };
       if (form.password) body.password = form.password;
       if (form.id) {
@@ -443,7 +457,9 @@ export default function StaffManager() {
           <div className="staff-perms">
             <div className="staff-perms-head">
               <strong>الملفات والقضايا المسندة</strong>
-              <span className="pill">{form.estate_case_ids.length + form.case_ids.length} مكلّف</span>
+              <span className="pill">
+                {form.estate_case_ids.length + form.case_ids.length + form.arb_session_ids.length} مكلّف
+              </span>
             </div>
             {['surveyor', 'appraiser', 'divider', 'adel', 'clerk'].includes(form.role) && (
               <>
@@ -492,6 +508,33 @@ export default function StaffManager() {
                     </label>
                   ))}
                   {caseOptions.length === 0 && <p className="muted small">لا قضايا بعد.</p>}
+                </div>
+              </>
+            )}
+            {form.role === 'clerk' && (
+              <>
+                <p className="muted small">
+                  جلسات التحكيم المكلّف بها (يُظهر التطبيق له الجلسات المحددة فقط — العزل مطبّق على الخادم)
+                </p>
+                <div className="staff-perm-grid">
+                  {arbOptions.map((s) => (
+                    <label key={s.id} className="checkbox-line perm-check">
+                      <input
+                        type="checkbox"
+                        checked={form.arb_session_ids.includes(s.id)}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            arb_session_ids: f.arb_session_ids.includes(s.id)
+                              ? f.arb_session_ids.filter((id) => id !== s.id)
+                              : [...f.arb_session_ids, s.id],
+                          }))
+                        }
+                      />
+                      {s.case_no} — {s.minute_no} ({s.session_date || 'بلا تاريخ'})
+                    </label>
+                  ))}
+                  {arbOptions.length === 0 && <p className="muted small">لا جلسات تحكيم بعد.</p>}
                 </div>
               </>
             )}

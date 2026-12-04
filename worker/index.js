@@ -18,7 +18,12 @@ import { SCHEMA_SQL, ADDITIVE_COLUMNS, ADDITIVE_INDEXES } from './schema.js';
 import { buildPdfFromJpegs, jpegSize } from './pdf.js';
 import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
-import { handleArbRoutes, ensureArbSchema } from './arb-engine.js';
+import {
+  handleArbRoutes,
+  ensureArbSchema,
+  ensureArbAssignmentSchema,
+  replaceArbSessionAssignments,
+} from './arb-engine.js';
 import { queryTokenAllowed } from '../shared/print-access.js';
 import {
   sealInvite,
@@ -2495,6 +2500,9 @@ async function handleApi(request, env, url) {
     if (body.estate_case_ids || body.case_ids) {
       await replaceStaffAssignments(env, user, id, role, body);
     }
+    if (role === 'clerk' && Array.isArray(body.arb_session_ids)) {
+      await replaceArbSessionAssignments(env, user.id, id, body.arb_session_ids);
+    }
     return json({ ok: true, id }, 201);
   }
 
@@ -2503,7 +2511,17 @@ async function handleApi(request, env, url) {
     if (user.role !== 'admin') return err('للمدير فقط', 403);
     const url = new URL(request.url);
     const userId = url.searchParams.get('user') || '';
-    if (!userId) return err('حدّد المستخدم');
+    await ensureArbAssignmentSchema(env);
+    if (!userId) {
+      /* قائمة الجلسات المتاحة للتكليف — تُستخدم في شاشة إدارة الفريق */
+      const options = await env.DB.prepare(
+        `SELECT s.id, s.minute_no, s.seq, s.session_date, s.status,
+                c.id AS case_id, c.case_no, c.subject
+           FROM arb_sessions s JOIN arb_cases c ON c.id = s.case_id
+          ORDER BY s.session_date DESC, s.seq DESC LIMIT 300`
+      ).all();
+      return json({ arb_sessions: options.results || [] });
+    }
     const estate = await env.DB.prepare(
       'SELECT case_id, duty FROM est_case_assignments WHERE user_id = ? ORDER BY created_at DESC'
     )
@@ -2512,11 +2530,25 @@ async function handleApi(request, env, url) {
     const cases = await env.DB.prepare('SELECT id, case_number, subject FROM cases WHERE assigned_lawyer_id = ? ORDER BY opened_at DESC')
       .bind(userId)
       .all();
+    await ensureArbAssignmentSchema(env);
+    const arbAssigned = await env.DB.prepare(
+      'SELECT session_id FROM arb_session_assignments WHERE user_id = ?'
+    )
+      .bind(userId)
+      .all();
+    const arbSessions = await env.DB.prepare(
+      `SELECT s.id, s.minute_no, s.seq, s.session_date, s.session_time, s.status,
+              c.id AS case_id, c.case_no, c.subject
+         FROM arb_sessions s JOIN arb_cases c ON c.id = s.case_id
+        ORDER BY s.session_date DESC, s.seq DESC LIMIT 300`
+    ).all();
     return json({
       estate_case_ids: (estate.results || []).map((r) => r.case_id),
       duties: estate.results || [],
       case_ids: (cases.results || []).map((r) => r.id),
       cases: cases.results || [],
+      arb_session_ids: (arbAssigned.results || []).map((r) => r.session_id),
+      arb_sessions: arbSessions.results || [],
     });
   }
 
@@ -2528,6 +2560,9 @@ async function handleApi(request, env, url) {
     const target = await env.DB.prepare('SELECT id, role FROM users WHERE id = ?').bind(userId).first();
     if (!target) return err('المستخدم غير موجود', 404);
     const saved = await replaceStaffAssignments(env, user, target.id, target.role, body);
+    if (target.role === 'clerk' && Array.isArray(body.arb_session_ids)) {
+      saved.arb_session_ids = await replaceArbSessionAssignments(env, user.id, target.id, body.arb_session_ids);
+    }
     return json({ ok: true, ...saved });
   }
 
@@ -2609,6 +2644,8 @@ async function handleApi(request, env, url) {
       }
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
       await env.DB.prepare('DELETE FROM est_case_assignments WHERE user_id = ?').bind(id).run();
+      await ensureArbAssignmentSchema(env);
+      await env.DB.prepare('DELETE FROM arb_session_assignments WHERE user_id = ?').bind(id).run();
       await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
       return json({ ok: true });
     }
@@ -2678,7 +2715,9 @@ async function handleApi(request, env, url) {
       sets.push('permissions = ?');
       params.push(JSON.stringify(merged));
     }
-    if (!sets.length && !body.estate_case_ids && !body.case_ids) return err('لا يوجد ما يُحدَّث');
+    if (!sets.length && !body.estate_case_ids && !body.case_ids && !body.arb_session_ids) {
+      return err('لا يوجد ما يُحدَّث');
+    }
     if (sets.length) {
       await env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).bind(...params, id).run();
     }
@@ -2687,6 +2726,14 @@ async function handleApi(request, env, url) {
       await replaceStaffAssignments(env, user, id, nextRole || target.role, body);
     } else if (nextRole && nextRole !== target.role) {
       await env.DB.prepare('DELETE FROM est_case_assignments WHERE user_id = ?').bind(id).run();
+    }
+    /* تكليف جلسات التحكيم لأمين السر — يُحدَّث مع الحساب */
+    const effectiveRole = nextRole || target.role;
+    if (Array.isArray(body.arb_session_ids) && effectiveRole === 'clerk') {
+      await replaceArbSessionAssignments(env, user.id, id, body.arb_session_ids);
+    } else if (nextRole && nextRole !== 'clerk') {
+      await ensureArbAssignmentSchema(env);
+      await env.DB.prepare('DELETE FROM arb_session_assignments WHERE user_id = ?').bind(id).run();
     }
     return json({ ok: true });
   }
@@ -2776,6 +2823,19 @@ async function handleApi(request, env, url) {
       )
         .bind(user.id)
         .all();
+      /* أمين السر: جلسات التحكيم المكلّف بها فقط (تكليف صريح) */
+      await ensureArbAssignmentSchema(env);
+      const arbSessions = await env.DB.prepare(
+        `SELECT s.id, s.minute_no, s.seq, s.session_date, s.session_time, s.place, s.status,
+                c.id AS case_id, c.case_no, c.subject
+           FROM arb_session_assignments a
+           JOIN arb_sessions s ON s.id = a.session_id
+           JOIN arb_cases c ON c.id = s.case_id
+          WHERE a.user_id = ?
+          ORDER BY s.session_date DESC, s.seq DESC LIMIT 100`
+      )
+        .bind(user.id)
+        .all();
       return json({
         role: user.role,
         today: day,
@@ -2786,6 +2846,7 @@ async function handleApi(request, env, url) {
         tasks: tasks.results || [],
         drafts: [],
         estate_cases: cases.results || [],
+        arb_sessions: user.role === 'clerk' ? arbSessions.results || [] : [],
         stats: {
           hearings_today: 0,
           open_cases: (cases.results || []).length,

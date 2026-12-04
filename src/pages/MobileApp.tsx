@@ -8,6 +8,7 @@ import FilePreview from '../components/FilePreview';
 import MobileHearingBag from '../components/MobileHearingBag';
 import MobileArbitration from '../components/MobileArbitration';
 import MobileEstatesSecretariat from '../components/MobileEstatesSecretariat';
+import MobileClerkSessions from '../components/MobileClerkSessions';
 import MobileArchive from '../components/MobileArchive';
 import MobileSmartUpload from '../components/MobileSmartUpload';
 import MobileFieldWorkspace from '../components/MobileFieldWorkspace';
@@ -58,6 +59,7 @@ type MobileData = {
   cases: any[];
   clients?: any[];
   estate_cases?: any[];
+  arb_sessions?: any[];
   finance?: {
     charges_due: number;
     charges_count: number;
@@ -263,6 +265,7 @@ export default function MobileApp() {
           {isClerk && (
             <>
               <HearingsToday hearings={data.hearings} onRefresh={load} flash={flash} busy={busy} setBusy={setBusy} />
+              <MobileClerkSessions sessions={data.arb_sessions || []} />
               <MobileEstatesSecretariat />
             </>
           )}
