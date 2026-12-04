@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, fileUrl, fmtDate, fmtMoney, printUrl } from '../lib/api';
+import { api, apiUrl, fileUrl, fmtDate, fmtMoney, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { Field } from '../components/FormField';
@@ -1483,6 +1483,52 @@ function ExhibitsTab({
           </button>
         </div>
       )}
+
+      {(() => {
+        const reports = [data.field_reports?.valuation, data.field_reports?.survey].filter(
+          (r: AnyRow | undefined) => r && r.pdf_key
+        ) as AnyRow[];
+        if (!reports.length) return null;
+        return (
+          <div className="card arb-card est-report-pdfs">
+            <h3>تقارير الميدان المولّدة PDF (مرتبطة بالملف تلقائيًا)</h3>
+            <ul className="est-doc-list">
+              {reports.map((r: AnyRow) => (
+                <li key={r.id}>
+                  <a
+                    className="est-doc-node"
+                    href={apiUrl(`/est/cases/${id}/${r.kind}/pdf`)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <span className="arb-doc-ref" dir="ltr">PDF</span>
+                    <span className="arb-doc-title">
+                      {r.kind === 'valuation' ? 'تقرير التثمين العقاري' : 'تقرير المسح الميداني والحصر المساحي'}
+                    </span>
+                    <span className="arb-doc-meta">
+                      نسخة {r.pdf_version || 1} · {r.status} ·{' '}
+                      {r.pdf_generated_at ? fmtDate(r.pdf_generated_at) : '—'}
+                    </span>
+                  </a>
+                  {canEdit && (
+                    <button
+                      className="btn ghost small"
+                      onClick={() =>
+                        run(
+                          () => api.post(`/est/cases/${id}/${r.kind}/pdf`),
+                          'أُعيد توليد نسخة PDF وربطها بالملف.'
+                        )
+                      }
+                    >
+                      إعادة توليد
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })()}
 
       <div className="card arb-card">
         <h3>مستندات الجلسات المرتبة بالتسلسل</h3>

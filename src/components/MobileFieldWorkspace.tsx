@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, fmtDate, isNetworkError } from '../lib/api';
+import { api, apiUrl, fmtDate, isNetworkError } from '../lib/api';
 import { enqueueRequest } from '../lib/offline-sync';
 import { LAND_UNITS } from '../../shared/land-units.js';
 
@@ -138,7 +138,11 @@ export default function MobileFieldWorkspace({
         payload.methods = { ...payload.methods, cost: { ...cost, total } };
       }
       await api.post(`/est/cases/${caseId}/${kind}`, { report: payload, status: 'مرفوع للمكتب' });
-      setStatus('✓ حُفظ التقرير في ملف التركة وأصبح جاهزًا للطباعة والاعتماد.');
+      setStatus(
+        role === 'appraiser'
+          ? '✓ حُفظ التقرير، ووُلّدت نسخة PDF وربطت بمستندات ملف التركة تلقائيًا.'
+          : '✓ حُفظ التقرير في ملف التركة وأصبح جاهزًا للطباعة والاعتماد.'
+      );
       await load();
     } catch (e: any) {
       if (isNetworkError(e) && payload) {
@@ -163,7 +167,12 @@ export default function MobileFieldWorkspace({
 
   const openPrint = () => {
     if (!caseId) return;
-    window.open(`/api/est/cases/${caseId}/print/${reportKind}`, '_blank', 'noopener');
+    /* المثمّن يطبع النسخة PDF المولّدة والمرتبطة بالملف نفسها */
+    const href =
+      role === 'appraiser'
+        ? apiUrl(`/est/cases/${caseId}/valuation/pdf`)
+        : `/api/est/cases/${caseId}/print/${reportKind}`;
+    window.open(href, '_blank', 'noopener');
   };
 
   const current = useMemo(() => cases.find((c) => c.id === caseId), [cases, caseId]);
@@ -246,6 +255,16 @@ export default function MobileFieldWorkspace({
       )}
 
       {status && <div className="ok">{status}</div>}
+      {role === 'appraiser' && report?.pdf_key && (
+        <a
+          className="btn success wide"
+          href={apiUrl(`/est/cases/${caseId}/valuation/pdf`)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          ⤓ تنزيل نسخة PDF المرتبطة بالملف
+        </a>
+      )}
       <div className="row-actions">
         <button className="btn primary" onClick={save} disabled={busy === 'save'}>
           {busy === 'save' ? 'جارٍ الحفظ…' : 'حفظ التقرير في ملف التركة'}

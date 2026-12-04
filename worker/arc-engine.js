@@ -962,13 +962,20 @@ async function syncModuleFolder(env, user, spec) {
 export async function syncEstateToArchive(env, user, caseId) {
   const row = await env.DB.prepare('SELECT * FROM est_cases WHERE id = ?').bind(caseId).first();
   if (!row) return { error: 'ملف القسمة غير موجود', status: 404 };
-  const [heirs, sessions, exhibits, liabilities, survey, distributions] = await Promise.all([
+  const [heirs, sessions, exhibits, liabilities, survey, distributions, fieldReports] = await Promise.all([
     env.DB.prepare('SELECT name, relation FROM est_heirs WHERE case_id = ? ORDER BY heir_seq ASC').bind(caseId).all(),
     env.DB.prepare('SELECT seq, minute_no, session_date, minutes_file_key, minutes_file_name FROM est_sessions WHERE case_id = ? ORDER BY seq ASC').bind(caseId).all(),
     env.DB.prepare('SELECT ref_code, doc_type, title, file_key, file_name, mime, size FROM est_exhibits WHERE case_id = ? ORDER BY session_seq ASC, ref_code ASC').bind(caseId).all(),
     env.DB.prepare('SELECT title, receipt_file_key, receipt_file_name FROM est_liabilities WHERE case_id = ?').bind(caseId).all(),
     env.DB.prepare('SELECT surveyor, report_file_key, report_file_name, map_file_key, map_file_name FROM est_survey_data WHERE case_id = ?').bind(caseId).all(),
     env.DB.prepare('SELECT kind, title, signed_file_key, signed_file_name FROM est_distributions WHERE case_id = ?').bind(caseId).all(),
+    /* نسخ PDF المولّدة تلقائيًا لتقارير الميدان (تثمين/مسح) */
+    env.DB.prepare(
+      'SELECT kind, status, pdf_key, pdf_sha256, pdf_size FROM est_field_reports WHERE case_id = ? AND pdf_key IS NOT NULL'
+    )
+      .bind(caseId)
+      .all()
+      .catch(() => ({ results: [] })),
   ]);
   const docs = [
     { file_key: row.proof_file_key, file_name: row.proof_file_name, doc_kind: 'بصيرة ملكية', title: 'حصر الورثة', tags: 'قسمة تركة' },
@@ -1003,6 +1010,18 @@ export async function syncEstateToArchive(env, user, caseId) {
   }
   for (const d of distributions.results || []) {
     docs.push({ file_key: d.signed_file_key, file_name: d.signed_file_name, doc_kind: 'فصل فرز وقسمة', title: d.title || `فرز ${d.kind || ''}`.trim(), tags: 'فرز وقسمة' });
+  }
+  /* تقرير التثمين PDF يُربط تلقائيًا بمستندات الملف بمجرد حفظه */
+  for (const r of fieldReports.results || []) {
+    docs.push({
+      file_key: r.pdf_key,
+      file_name: `WHB-${row.case_no}-${r.kind}-v${r.pdf_version || 1}.pdf`,
+      mime: 'application/pdf',
+      size: r.pdf_size || 0,
+      doc_kind: 'تقرير خبير',
+      title: r.kind === 'valuation' ? 'تقرير التثمين العقاري' : 'تقرير المسح الميداني والحصر المساحي',
+      tags: `${r.kind === 'valuation' ? 'تثمين' : 'مسح'} • PDF مؤرشف`,
+    });
   }
   const heirRows = heirs.results || [];
   return syncModuleFolder(env, user, {

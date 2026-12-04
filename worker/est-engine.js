@@ -13,6 +13,7 @@
 
 import { computeFarz } from './farz.js';
 import { buildEstatePdf } from './pdf-estate.js';
+import { buildFieldReportPdf } from './pdf-field-report.js';
 import { SIGNER_CAPACITIES, capacityGap, caseCapacityText, capacityBlockMessage } from '../shared/signer-capacity.js';
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { minutesPrintHtml, minuteDateText } from '../shared/minutes-print.js';
@@ -598,6 +599,14 @@ export async function ensureEstSchema(env) {
     ['est_heirs', 'capacity_basis', 'TEXT'],
     /* صفة مقدِّم المستند في الجلسة: الطرف الأول / الثاني / أحد الورثة */
     ['est_exhibits', 'presented_by', 'TEXT'],
+    /* نسخة PDF المولّدة تلقائيًا لتقرير التثمين وربطها بمستندات الملف */
+    ['est_field_reports', 'pdf_key', 'TEXT'],
+    ['est_field_reports', 'pdf_sha256', 'TEXT'],
+    ['est_field_reports', 'pdf_size', 'INTEGER'],
+    ['est_field_reports', 'pdf_version', 'INTEGER'],
+    ['est_field_reports', 'pdf_content_sha256', 'TEXT'],
+    ['est_field_reports', 'pdf_generated_at', 'TEXT'],
+    ['est_field_reports', 'pdf_by', 'TEXT'],
   ];
   for (const [table, column, def] of additions) {
     try {
@@ -844,7 +853,7 @@ const loadAll = (env, sql, ...params) =>
 export async function loadEstCase(env, caseId, schoolOverride) {
   const row = await env.DB.prepare('SELECT * FROM est_cases WHERE id = ?').bind(caseId).first();
   if (!row) return null;
-  const [experts, heirs, assets, liabilities, survey, sessions, exhibits, distributions] = await Promise.all([
+  const [experts, heirs, assets, liabilities, survey, sessions, exhibits, distributions, fieldReports] = await Promise.all([
     loadAll(env, 'SELECT * FROM est_experts WHERE case_id = ? ORDER BY sort_order ASC', caseId),
     loadAll(env, 'SELECT * FROM est_heirs WHERE case_id = ? ORDER BY heir_seq ASC, sort_order ASC', caseId),
     loadAll(env, 'SELECT * FROM est_assets WHERE case_id = ? ORDER BY sort_order ASC', caseId),
@@ -853,6 +862,12 @@ export async function loadEstCase(env, caseId, schoolOverride) {
     loadAll(env, 'SELECT * FROM est_sessions WHERE case_id = ? ORDER BY seq ASC', caseId),
     loadAll(env, 'SELECT * FROM est_exhibits WHERE case_id = ? ORDER BY session_seq ASC, heir_seq ASC, ref_code ASC', caseId),
     loadAll(env, 'SELECT * FROM est_distributions WHERE case_id = ?', caseId),
+    loadAll(
+      env,
+      `SELECT id, kind, status, pdf_key, pdf_sha256, pdf_size, pdf_version, pdf_generated_at, updated_at
+         FROM est_field_reports WHERE case_id = ?`,
+      caseId
+    ),
   ]);
 
   const heirRows = heirs.map((h) => ({
@@ -922,6 +937,7 @@ export async function loadEstCase(env, caseId, schoolOverride) {
     sessions,
     exhibits,
     distributions: byKind,
+    field_reports: Object.fromEntries(fieldReports.map((r) => [r.kind, r])),
     distribution_locks: {
       tarkeaz: Boolean(byKind.tarkeaz?.locked),
       farz: Boolean(byKind.farz?.locked),
@@ -1896,6 +1912,65 @@ async function loadFieldReport(env, caseId, kind) {
   };
 }
 
+/**
+ * يولّد PDF تقرير التثمين ويحفظه في مخزن الملفات ثم يربطه بسجل التقرير
+ * (ليظهر تلقائيًا في مستندات ملف التركة بعد مزامنة الأرشيف).
+ * يعيد نتيجة الربط أو { error } دون إفشال حفظ بيانات التقرير.
+ */
+async function attachFieldReportPdf(env, user, caseId, kind) {
+  const report = await loadFieldReport(env, caseId, kind);
+  if (!report) return { error: 'لا يوجد تقرير محفوظ' };
+  const caseRow = await env.DB.prepare('SELECT * FROM est_cases WHERE id = ?').bind(caseId).first();
+  if (!caseRow) return { error: 'ملف التركة غير موجود' };
+  const office = await estOffice(env).catch(() => ({
+    name: (typeof env?.LICENSE?.office === 'string' ? env.LICENSE.office : env?.LICENSE?.office?.name) || 'مكتب المحاماة',
+  }));
+  const version = Number(report.pdf_version || 0) + 1;
+  const contentHash = await sha256Hex(JSON.stringify({ kind, data: report.data }));
+  const day = today();
+  const bytes = await buildFieldReportPdf({
+    kind,
+    report,
+    caseRow,
+    office,
+    stamp: {
+      version,
+      ref: `${caseRow.case_no}-${kind.toUpperCase()}`,
+      dateGreg: gregDate(day),
+      dateHijri: hijriDate(day),
+      contentHash,
+    },
+  });
+  const sha256 = await sha256Hex(bytes);
+  const fileKey = `prints/est/${caseId}/${kind}-v${version}-${sha256.slice(0, 8)}.pdf`;
+  let stored = false;
+  if (env?.FILES?.put) {
+    try {
+      await env.FILES.put(fileKey, bytes, { httpMetadata: { contentType: 'application/pdf' } });
+      stored = true;
+    } catch {
+      /* مخزن غير مربوط — يبقى الملف قابلًا للتوليد من الرابط */
+    }
+  }
+  const now = stamp();
+  await env.DB.prepare(
+    `UPDATE est_field_reports SET pdf_key = ?, pdf_sha256 = ?, pdf_size = ?, pdf_version = ?,
+       pdf_content_sha256 = ?, pdf_generated_at = ?, pdf_by = ?, updated_at = ? WHERE id = ?`
+  )
+    .bind(fileKey, sha256, bytes.length, version, contentHash, now, user.name || user.username || '', now, report.id)
+    .run();
+  await auditEst(
+    env,
+    user,
+    caseId,
+    kind === 'valuation' ? 'توليد PDF تقرير التثمين' : 'توليد PDF تقرير المسح',
+    `النسخة ${version} — ${sha256.slice(0, 12)}`,
+    'est_field_reports',
+    report.id
+  );
+  return { report: await loadFieldReport(env, caseId, kind), file_key: fileKey, sha256, size: bytes.length, stored };
+}
+
 async function saveFieldReport(env, user, caseId, kind, body) {
   const raw = body?.report ?? body ?? {};
   const data = raw && typeof raw === 'object' ? raw : {};
@@ -1920,6 +1995,12 @@ async function saveFieldReport(env, user, caseId, kind, body) {
       .run();
   }
   await auditEst(env, user, caseId, `حفظ ${FIELD_REPORT_KINDS[kind === 'survey' ? 'field-survey' : 'valuation'].label}`, checked.slice(0, 160));
+  /* التثمين يُولّد PDF ويُربط بالمستندات عند كل حفظ — بلا تدخل من المستخدم */
+  if (kind === 'valuation') {
+    const pdf = await attachFieldReportPdf(env, user, caseId, kind).catch((e) => ({ error: e?.message || String(e) }));
+    if (pdf?.report) return { report: pdf.report, pdf: { key: pdf.file_key, sha256: pdf.sha256, size: pdf.size, version: pdf.report.pdf_version } };
+    return { report: await loadFieldReport(env, caseId, kind), pdf_error: pdf?.error || 'تعذر توليد PDF' };
+  }
   return { report: await loadFieldReport(env, caseId, kind) };
 }
 
@@ -2405,6 +2486,44 @@ export async function handleEstRoutes(ctx) {
   }
 
   /* ---------------- الكتل الإلزامية للصياغة ---------------- */
+  /* ---------------- نسخة PDF المرتبطة بتقرير التثمين/المسح ---------------- */
+  if ((resource === 'valuation' || resource === 'survey') && seg[5] === 'pdf') {
+    const kind = resource;
+    if (method === 'POST') {
+      const denied = fieldWriteDenied(user, FIELD_REPORT_KINDS[kind === 'survey' ? 'field-survey' : 'valuation'].duties);
+      if (denied) return fail('توليد نسخة PDF من عمل صاحب التقرير', 403);
+      const pdf = await attachFieldReportPdf(env, user, caseId, kind);
+      if (pdf.error) return fail(pdf.error, 400);
+      return ok({ ok: true, pdf: { key: pdf.file_key, sha256: pdf.sha256, size: pdf.size, version: pdf.report?.pdf_version } });
+    }
+    if (method !== 'GET') return fail('طريقة غير مدعومة', 405);
+    let report = await loadFieldReport(env, caseId, kind);
+    if (!report) return fail('احفظ التقرير أولًا ثم نزّل نسخته', 404);
+    let bytes = null;
+    if (report.pdf_key && env?.FILES?.get) {
+      const object = await env.FILES.get(report.pdf_key).catch(() => null);
+      if (object) bytes = new Uint8Array(await object.arrayBuffer());
+    }
+    if (!bytes) {
+      const pdf = await attachFieldReportPdf(env, user, caseId, kind);
+      if (pdf.error) return fail(pdf.error, 400);
+      report = pdf.report;
+      const object = await env.FILES.get(report.pdf_key).catch(() => null);
+      bytes = object ? new Uint8Array(await object.arrayBuffer()) : null;
+    }
+    if (!bytes) return fail('ملف PDF غير متوفر — أعد توليده', 409);
+    const fileName = `WHB-${row.case_no}-${kind}-v${report.pdf_version || 1}.pdf`;
+    return new Response(bytes, {
+      headers: {
+        'content-type': 'application/pdf',
+        'content-disposition': `inline; filename="${fileName}"`,
+        'x-document-sha256': report.pdf_sha256 || '',
+        'x-document-version': String(report.pdf_version || 1),
+        'cache-control': 'private, no-store',
+      },
+    });
+  }
+
   /* ---------------- تقرير المسح الميداني / التثمين العقاري ---------------- */
   if (FIELD_REPORT_KINDS[resource]) {
     const spec = FIELD_REPORT_KINDS[resource];
