@@ -66,9 +66,13 @@ test('شهادة الإخلاء موقّعة وصالحة وتحرّر التر�
     assert.equal(payload.reason, 'تغيير اللابتوب');
     assert.equal(payload.office, 'مكتب النقل للمحاماة');
 
-    // توقيع معدَّل يُرفض
-    const tampered = `${result.certificate.slice(0, -2)}AA`;
-    assert.throws(() => verifyTransferCertificate(tampered));
+    // توقيع معدَّل يُرفض — نطمس بايتًا فعليًا في التوقيع (لا حرف base64،
+    // لأن بتات الحشو قد تُنتج التوقيع نفسه بعد فك الترميز)
+    const [prefix, payloadPart, signaturePart] = result.certificate.split('.');
+    const signature = Buffer.from(signaturePart, 'base64url');
+    signature[0] ^= 0xff;
+    const tampered = `${prefix}.${payloadPart}.${signature.toString('base64url')}`;
+    assert.throws(() => verifyTransferCertificate(tampered), /توقيع شهادة الإخلاء غير صالح/);
 
     // الجهاز لم يبقَ مرخّصًا، ولا يبقى ملف license.key صالح في مكانه
     assert.equal(manager.getStatus().licensed, false);
