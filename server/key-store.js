@@ -80,10 +80,17 @@ export class SystemKeyStore {
 
   set(name, value) {
     const text = String(value ?? '');
-    if (this.backend === 'dpapi') return this._dpapiWrite(name, text);
-    if (this.backend === 'keychain') return this._macWrite(name, text);
-    if (this.backend === 'libsecret') return this._secretToolWrite(name, text);
-    return this._fileWrite(name, text);
+    try {
+      if (this.backend === 'dpapi') return this._dpapiWrite(name, text);
+      if (this.backend === 'keychain') return this._macWrite(name, text);
+      if (this.backend === 'libsecret') return this._secretToolWrite(name, text);
+      return this._fileWrite(name, text);
+    } catch (e) {
+      // خدمة المفاتيح غير متاحة (جلسة CI، خدمة مقفلة، صلاحية): لا نُسقط
+      // التطبيق — نكتب في الملف المحمي 0600 خارج مجلد البيانات ونكمل.
+      console.error(`key-store: ${this.backend} غير متاح (${e?.message || e}) — استخدام الملف المحمي`);
+      return this._fileWrite(name, text);
+    }
   }
 
   delete(name) {
@@ -122,7 +129,7 @@ export class SystemKeyStore {
     const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
       env: { ...process.env, WHB_DPAPI_FILE: file },
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     return out ? out.trim() : null;
   }
@@ -134,10 +141,15 @@ export class SystemKeyStore {
       '$sec = ConvertTo-SecureString $env:WHB_DPAPI_VALUE -AsPlainText -Force',
       'ConvertFrom-SecureString $sec | Set-Content -LiteralPath $env:WHB_DPAPI_FILE -NoNewline',
     ].join('; ');
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...process.env, WHB_DPAPI_FILE: file, WHB_DPAPI_VALUE: value },
-      stdio: 'ignore',
-    });
+    try {
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        env: { ...process.env, WHB_DPAPI_FILE: file, WHB_DPAPI_VALUE: value },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+    } catch (e) {
+      const detail = String(e?.stderr || '').trim().split(/\r?\n/).slice(-3).join(' | ');
+      throw new Error(`DPAPI: ${detail || e?.message || 'فشل تشفير المفتاح'}`);
+    }
     try {
       fs.chmodSync(file, 0o600);
     } catch {
