@@ -31,6 +31,9 @@ export async function signatureManifest(signatureGroups) {
 /** تطبيع عربي للمقارنة: تشكيل/همزات/تطويل/علامات ومسافات */
 export function normalizeMinuteText(value) {
   return String(value || '')
+    /* NFKC يفكّ روابط مثل «ﷲ» وأشكال العرض العربية التي يخرج بها مستخرِج
+       نص PDF، فتُقارن الأسماء بحروفها الأصلية. */
+    .normalize('NFKC')
     .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
     .replace(/\u0640/g, '')
     .replace(/[أإآٱ]/g, 'ا')
