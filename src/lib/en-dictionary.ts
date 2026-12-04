@@ -421,6 +421,13 @@ export const DICT: Record<string, string> = {
   'مسار مستقل لحسابات الميدان — لا حاجة لحساب مكتب.':
     'A separate portal for field accounts — no office account needed.',
   'العودة إلى دخول المكتب': 'Back to office sign-in',
+  'الرئيسية': 'Home',
+  'رجوع للصفحة السابقة': 'Back to previous page',
+  'رجوع للصفحة السابقة (Alt + السهم الأيمن)': 'Back to previous page (Alt + Right Arrow)',
+  'معاينة المستند': 'Document preview',
+  'طباعة المستند': 'Print document',
+  'حفظ نسخة': 'Save a copy',
+  'إغلاق والعودة للملف': 'Close and return to the file',
   'الاتصال': 'Connection',
   'لغة النظام / System Language': 'System Language',
   'اختر لغة الواجهة. يُحفظ الاختيار على هذا الجهاز ويعمل دون إنترنت، مع اتجاه الكتابة المناسب.':
