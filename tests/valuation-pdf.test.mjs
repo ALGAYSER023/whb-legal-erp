@@ -165,5 +165,10 @@ test('حفظ التثمين يولّد PDF ويربطه بمستندات ملف 
 });
 
 test.after(() => {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  /* Windows يبقي ملف SQLite مقفولًا حتى انتهاء العملية — التنظيف اختياري */
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  } catch {
+    /* مجلد مؤقت في نظام التشغيل */
+  }
 });
