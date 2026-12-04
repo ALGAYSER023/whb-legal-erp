@@ -532,6 +532,31 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
+  /* طباعة مستند واحد في نافذة مستقلة — الطباعة من داخل إطار PDF قد تُمنع */
+  ipcMain.handle('whb:print-document', async (_event, payload = {}) => {
+    const target = String(payload.url || '');
+    if (!isSameAppOrigin(target)) return { ok: false, error: 'رابط غير صالح' };
+    const job = new BrowserWindow({
+      show: false,
+      webPreferences: { sandbox: true, plugins: true, spellcheck: false },
+    });
+    try {
+      await job.loadURL(target);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return await new Promise((resolve) => {
+        job.webContents.print({ silent: false, printBackground: true }, (ok, reason) => {
+          resolve({ ok, reason: reason || '' });
+        });
+      });
+    } catch (error) {
+      return { ok: false, error: String(error && error.message ? error.message : error) };
+    } finally {
+      setTimeout(() => {
+        if (!job.isDestroyed()) job.destroy();
+      }, 1000);
+    }
+  });
+
   app.whenReady().then(async () => {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.mkdirSync(DEFAULTS.logs, { recursive: true });

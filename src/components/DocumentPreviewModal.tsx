@@ -2,6 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 
 export type PreviewTarget = { url: string; title?: string };
 
+/** اسم تنزيل بامتداد صحيح: من العنوان أو من المسار/MIME */
+export function downloadName(title: string | undefined, url: string): string {
+  const fromUrl = (() => {
+    try {
+      return decodeURIComponent(new URL(url, 'http://x').pathname.split('/').pop() || '');
+    } catch {
+      return '';
+    }
+  })();
+  const urlExt = (fromUrl.match(/\.([a-z0-9]{2,5})$/i)?.[1] || '').toLowerCase();
+  const clean = String(title || fromUrl || 'مستند').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'مستند';
+  if (/\.(pdf|png|jpe?g|gif|webp|bmp|svg)$/i.test(clean)) return clean;
+  return `${clean}${urlExt ? `.${urlExt}` : ''}`;
+}
+
 /** نوع المستند من امتداد الرابط (بعد إزالة الاستعلام والمرساة) */
 export function documentKind(url: string): 'pdf' | 'image' | 'other' {
   const clean = String(url || '').split('#')[0].split('?')[0].toLowerCase();
@@ -52,7 +67,29 @@ export default function DocumentPreviewModal({
   /* متصفح PDF المدمج يقبل #zoom، والصور تُكبَّر بـCSS */
   const frameSrc = kind === 'pdf' ? `${target.url}${target.url.includes('#') ? '' : `#zoom=${zoom}`}` : target.url;
 
-  const printDocument = () => {
+  /**
+   * الطباعة: الطباعة من داخل إطار PDF ممنوعة في كثير من المتصفحات (وتُفشَل
+   * صامتة في Electron). لذلك نجرّب أولًا الطباعة الأصلية عبر جسر سطح المكتب،
+   * ثم نفتح المستند في تبويب مخصص للطباعة (/viewer.html?print=1) يطبع نفسه
+   * بعد تحميله، ثم نرجع لطباعة الإطار كخيار أخير إن مُنع التبويب.
+   */
+  const printDocument = async () => {
+    const desktop = (window as any).whbDesktop;
+    if (typeof desktop?.printDocument === 'function') {
+      try {
+        const result = await desktop.printDocument(target.url);
+        /* الإلغاء من المستخدم ليس فشلًا — لا نفتح تبويبًا إضافيًا */
+        if (result?.ok !== false || result?.reason === 'cancelled') return;
+      } catch {
+        /* نكمل إلى تبويب الطباعة */
+      }
+    }
+    const printUrl = new URL('/viewer.html', window.location.origin);
+    printUrl.searchParams.set('url', target.url);
+    if (target.title) printUrl.searchParams.set('title', target.title);
+    printUrl.searchParams.set('print', '1');
+    const tab = window.open(printUrl.toString(), '_blank', 'noopener');
+    if (tab) return;
     try {
       const frame = frameRef.current;
       frame?.contentWindow?.focus();
@@ -62,14 +99,36 @@ export default function DocumentPreviewModal({
     }
   };
 
-  const saveCopy = () => {
-    const link = document.createElement('a');
-    link.href = target.url;
-    link.download = target.title || '';
-    link.rel = 'noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+  /**
+   * الحفظ: ننزّل بايتات الملف ونحفظها باسمه الحقيقي (مع الامتداد).
+   * رابط <a download> وحده قد يُهمَل إذا جاء Content-Disposition: inline،
+   * أو يفتح الملف بدل تنزيله في Electron؛ لذلك نجلب الملف إلى Blob أولًا.
+   */
+  const saveCopy = async () => {
+    const fileName = downloadName(target.title, target.url);
+    try {
+      const response = await fetch(target.url, { credentials: 'include' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = fileName;
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    } catch {
+      /* شبكة/مصادقة: نرجع إلى الرابط المباشر بدل إفشال الزر */
+      const link = document.createElement('a');
+      link.href = target.url;
+      link.download = fileName;
+      link.rel = 'noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
   };
 
   return (
