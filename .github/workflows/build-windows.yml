@@ -37,12 +37,13 @@ jobs:
       - name: تثبيت الاعتماديات
         run: npm ci
 
-      # better-sqlite3 v13 يعتمد Node-API ويشحن prebuilds جاهزة لـ win32-x64
-      # (لذلك electron-builder.yml يضبط npmRebuild: false). نُعيد البناء هنا للتأكد
-      # من توافق الثنائي مع Electron؛ تعمل node-gyp الآن لأن overrides تمنحها
-      # tar@7.5.24 داخل شجرتها بينما يبقى tar@8.0.5 لباقي المشروع.
-      - name: إعادة بناء better-sqlite3 ليتوافق مع Electron
-        run: npx --yes @electron/rebuild -f -w better-sqlite3
+      # better-sqlite3 v13 يعتمد Node-API ويشحن prebuilds جاهزة لـ win32-x64،
+      # وelectron-builder.yml يضبط npmRebuild: false. إعادة البناء بـnode-gyp لا
+      # لزوم لها وتتطلب tar@7 (19 تحذيرًا أمنيًا)، لذا نتحقق بدلًا من ذلك من أن
+      # الثنائي المرفق يُحمَّل ويعمل فعليًا.
+      - name: التحقق من عمل better-sqlite3 (Node-API prebuild)
+        run: |
+          node -e "const D=require('better-sqlite3');const db=new D(':memory:');db.exec('create table t(a)');db.prepare('insert into t values (1)').run();if(db.prepare('select count(*) c from t').get().c!==1)process.exit(1);console.log('better-sqlite3 '+require('better-sqlite3/package.json').version+' OK');"
 
       - name: بناء واجهة الويب
         run: npm run build
