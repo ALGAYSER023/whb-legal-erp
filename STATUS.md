@@ -17,7 +17,7 @@
 | البحث النصي الكامل | FTS5 للمكتبة والأرشيف مع تجريد الجذور العربية | `worker/index.js` — `legal_sources_fts` و`archive_documents_fts` ومشغّلات مزامنة، `tests/search-fts.test.mjs` |
 | نقل الترخيص | شهادة إخلاء موقّعة Ed25519 + سجل محلي | `server/license.js`، زر في `Settings`، `tests/license-transfer.test.mjs` |
 | حارس الحزمة والتوثيق | يبني الواجهة ويفشل إن ظهرت علامات مولّد الطباعة، ويطابق أرقام التقرير مع هذا الملف | `npm run docs:check` |
-| حارس طباعة A4 | يصدّر محضر **30 وارثًا** إلى PDF A4 ويفشل عند تجاوز أي ورقة | `npm run test:print` |
+| حارس طباعة A4 | يمرّ على **1–6 صفحات** ثم محضر بـ**30 وارثًا**، ويصدّر PDF A4 ويفشل عند تجاوز أي ورقة أو خلل البصمة | `npm run test:print` — يُشغَّل في CI على Ubuntu وWindows |
 | سلامة الرفع الجماعي | مفتاح idempotency لكل ملف ومنع تكرار `file_key` | `tests/upload-integrity.test.mjs` |
 | بصمة صفحات المحضر | QR لكل صفحة ورفض أي صفحة مستبدلة أو ناقصة | `tests/minute-integrity.test.mjs` + `npm run test:print` |
 | تطبيق أندرويد | APK **release موقّع** يُبنى تلقائيًا عند push إلى `main` | أسرار التوقيع الخمسة مضبوطة في المستودع، `build-apk.yml`، وبصمة الشهادة تُتحقق في CI |

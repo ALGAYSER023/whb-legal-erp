@@ -2,12 +2,16 @@
 /**
  * حارس طباعة A4 لمحضر الجلسات الورقي.
  *
- * يبني محضرًا فعليًا بـ30 وارثًا وأسماء طويلة وصفحات توقيعات، يصدّره PDF
- * بمقاس A4 عبر Chromium، ثم يفشل إن:
+ * يمرّ على عدد الصفحات المطلوب من 1 إلى 6 في سيناريو عادي (أطراف وهيئة
+ * قليلون فتبقى التوقيعات داخل آخر صفحة)، ويتحقق أن كل عدد يُنتج نفس عدد
+ * الأوراق المطلوب بالضبط، ثم يفحص سيناريو مزدحم (30 وارثًا وأسماء طويلة)
+ * للتأكد أن جداول الأطراف وخانات التوقيع لا تُقصّ ولا تلامس التذييل.
+ *
+ * في كل سيناريو يصدّر PDF بمقاس A4 عبر Chromium ويفشل إن:
  *  - تجاوز أي عنصر حدود ورقته (أو تجاوز محتوى الورقة ارتفاعها المخفي)،
  *  - نزل أي صف في جدول الأطراف إلى تذييل الصفحة أو تحته،
- *  - نقص أي اسم من الأسماء الثلاثين،
- *  - اختلف عدد صفحات PDF عن عدد أوراق المحضر.
+ *  - نقص اسم من الأسماء أو اختلف عدد صفحات PDF عن عدد الأوراق،
+ *  - لم يكن أي مقاس A4، أو تعذّرت قراءة بصمة QR من PDF المطبوع.
  *
  * المتطلب مرة واحدة: npx playwright install chromium
  * الاستخدام: npm run test:print
@@ -21,55 +25,112 @@ import { minutesPrintHtml } from '../shared/minutes-print.js';
 import { minuteSealProblem, missingMinuteNames } from '../shared/minute-integrity.js';
 import { scanMinuteQrCodes } from '../worker/minute-qr-scan.js';
 
+/** أعداد الصفحات التي يجب أن يمرّ عليها الحارس — مطابقة لخيارات الشاشة */
+const PAGE_COUNTS = [1, 2, 3, 4, 5, 6];
+
+const OFFICE = { name: 'مكتب النور للمحاماة', phone: '777000111', address: 'صنعاء' };
+
+/* ----------------------------- سيناريو الصفحات 1–6 ----------------------------- */
+const PARTIES = ['أحمد عبدالله الصبري', 'محمد صالح الحداد'];
+const COUNCIL = ['سعيد عبدالله المقطري', 'أحمد يحيى العريقي'];
+const SECRETARY = 'سالم أحمد المقطري';
+
+function simpleRef(pages) {
+  return `ARB-2026-001-MIN-${pages}`;
+}
+
+function buildSimpleHtml(pages) {
+  return minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة تحكيم',
+    title: `محضر جلسة رقم ${pages}`,
+    ref: simpleRef(pages),
+    dateText: '2026-12-02',
+    pages,
+    infoRows: [
+      ['رقم المحضر المتسلسل', simpleRef(pages)],
+      ['رقم ملف التحكيم', 'ARB-2026-001'],
+      ['موضوع النزاع', 'نزاع تجاري — توريد بضاعة'],
+      ['يوم وتاريخ الجلسة', 'الثلاثاء 2026-12-02'],
+      ['وقت الجلسة', '09:00'],
+      ['مكان انعقاد الجلسة', 'قاعة التحكيم — مكتب النور'],
+      ['أمين السر', SECRETARY],
+    ],
+    partySections: [
+      {
+        title: 'أطراف التحكيم',
+        columns: ['الصفة', 'الاسم'],
+        rows: [
+          ['الطرف الأول', PARTIES[0]],
+          ['الطرف الثاني', PARTIES[1]],
+        ],
+      },
+      {
+        title: 'هيئة التحكيم وأمين السر',
+        columns: ['الصفة', 'الاسم'],
+        rows: [
+          ['محكم', COUNCIL[0]],
+          ['محكم', COUNCIL[1]],
+        ],
+        note: `أمين سر الجلسة: ${SECRETARY}`,
+      },
+    ],
+    signatureGroups: [
+      { label: 'الأطراف الحاضرون', names: PARTIES },
+      { label: 'أعضاء هيئة التحكيم', names: COUNCIL },
+      { label: 'أمين سر الجلسة', names: [SECRETARY] },
+    ],
+    note: 'حُرِّر هذا المحضر في 2026-12-02 — يُوقَّع حيًّا ثم يُرفع الموقّع لإقفاله.',
+  });
+}
+
+/* --------------------------- سيناريو مزدحم: 30 وارثًا --------------------------- */
 const HEIRS = Array.from(
   { length: 30 },
   (_, i) => `الوارث ${i + 1}: عبدالله محمد أحمد عبدالرحمن الصبري الحسني الصنعاني`
 );
+const EXPERTS = ['سعيد عبدالله المقطري', 'محمد صالح الحداد', 'أحمد يحيى العريقي'];
+const CROWDED_REF = 'EST-2026-001-MIN-1';
 
-const html = await minutesPrintHtml({
-  office: { name: 'مكتب النور للمحاماة', phone: '777000111', address: 'صنعاء' },
-  kind: 'محضر جلسة فرز وقسمة',
-  title: 'محضر جلسة فرز رقم 1',
-  ref: 'EST-2026-001-MIN-1',
-  dateText: '2026-12-02',
-  pages: 3,
-  infoRows: [
-    ['رقم المحضر المتسلسل', 'EST-2026-001-MIN-1'],
-    ['رقم ملف التركة', 'EST-2026-001'],
-    ['المورث/ة', 'عبدالله محمد أحمد الصبري'],
-    ['تاريخ الجلسة', '2026-12-02'],
-    ['وقت الجلسة', '09:00'],
-    ['مكان انعقاد الجلسة', 'دار الورثة — حي الحصبة، صنعاء'],
-    ['عدد الورثة', '30'],
-    ['أمين السر', 'سالم أحمد المقطري'],
-  ],
-  partySections: [
-    {
-      title: 'الأطراف (الورثة)',
-      columns: ['#', 'الوارث', 'صلة القرابة', 'الصفة في الجلسة'],
-      rows: HEIRS.map((name, i) => [String(i + 1), name, i % 2 ? 'ابنة' : 'ابن', 'حاضر']),
-    },
-    {
-      title: 'عدول القسمة والخبراء وأمين السر',
-      columns: ['الصفة', 'الاسم', 'جهة الاختيار'],
-      rows: [
-        ['عدل القسمة', 'سعيد عبدالله المقطري', 'المحكمة'],
-        ['خبير مساح', 'محمد صالح الحداد', 'الأطراف'],
-        ['خبير أثمان', 'أحمد يحيى العريقي', 'المحكمة'],
-      ],
-      note: 'أمين سر الجلسة: سالم أحمد المقطري',
-    },
-  ],
-  signatureGroups: [
-    { label: 'الأطراف الحاضرون (الوارثة)', names: HEIRS },
-    {
-      label: 'عدول القسمة والخبراء',
-      names: ['سعيد عبدالله المقطري', 'محمد صالح الحداد', 'أحمد يحيى العريقي'],
-    },
-    { label: 'أمين سر الجلسة', names: ['سالم أحمد المقطري'] },
-  ],
-  note: 'حُرِّر هذا المحضر في 2026-12-02 — يُوقَّع حيًّا ثم يُرفع الموقّع لإقفاله.',
-});
+function buildCrowdedHtml() {
+  return minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة فرز وقسمة',
+    title: 'محضر جلسة فرز رقم 1',
+    ref: CROWDED_REF,
+    dateText: '2026-12-02',
+    pages: 3,
+    infoRows: [
+      ['رقم المحضر المتسلسل', CROWDED_REF],
+      ['رقم ملف التركة', 'EST-2026-001'],
+      ['المورث/ة', 'عبدالله محمد أحمد الصبري'],
+      ['تاريخ الجلسة', '2026-12-02'],
+      ['وقت الجلسة', '09:00'],
+      ['مكان انعقاد الجلسة', 'دار الورثة — حي الحصبة، صنعاء'],
+      ['عدد الورثة', '30'],
+      ['أمين السر', SECRETARY],
+    ],
+    partySections: [
+      {
+        title: 'الأطراف (الورثة)',
+        columns: ['#', 'الوارث', 'صلة القرابة', 'الصفة في الجلسة'],
+        rows: HEIRS.map((name, i) => [String(i + 1), name, i % 2 ? 'ابنة' : 'ابن', 'حاضر']),
+      },
+      {
+        title: 'عدول القسمة والخبراء وأمين السر',
+        columns: ['الصفة', 'الاسم', 'جهة الاختيار'],
+        rows: EXPERTS.map((name, i) => [['عدل القسمة', 'خبير مساح', 'خبير أثمان'][i], name, 'المحكمة']),
+        note: `أمين سر الجلسة: ${SECRETARY}`,
+      },
+    ],
+    signatureGroups: [
+      { label: 'الأطراف الحاضرون (الوارثة)', names: HEIRS },
+      { label: 'عدول القسمة والخبراء', names: EXPERTS },
+      { label: 'أمين سر الجلسة', names: [SECRETARY] },
+    ],
+    note: 'حُرِّر هذا المحضر في 2026-12-02 — يُوقَّع حيًّا ثم يُرفع الموقّع لإقفاله.',
+  });
+}
 
 /* يمكن تمرير متصفح جاهز عبر MINUTES_CHROMIUM_PATH (مثل Chromium مثبّت مسبقًا) */
 let browser;
@@ -86,107 +147,157 @@ try {
   );
   process.exit(1);
 }
-const page = await browser.newPage();
-await page.setContent(html, { waitUntil: 'load' });
-await page.emulateMedia({ media: 'print' });
-await page.waitForTimeout(200);
 
-const report = await page.evaluate(() => {
-  const sheets = [...document.querySelectorAll('.minute-sheet')];
-  return sheets.map((sheet, index) => {
-    const sr = sheet.getBoundingClientRect();
-    const overflow = [];
-    for (const el of sheet.querySelectorAll('*')) {
-      const r = el.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) continue;
-      if (
-        r.top < sr.top - 1 ||
-        r.left < sr.left - 1 ||
-        r.bottom > sr.bottom + 1 ||
-        r.right > sr.right + 1
-      ) {
-        overflow.push({
-          tag: el.tagName.toLowerCase(),
-          cls: String(el.className || ''),
-          top: Math.round(r.top - sr.top),
-          bottom: Math.round(r.bottom - sr.top),
-          text: (el.textContent || '').trim().slice(0, 40),
-        });
+/**
+ * يفحص محضرًا واحدًا: التخطيط داخل الورقة، ثم PDF بمقاس A4 وبصمة QR.
+ * @param {object} scenario {label, ref, html, names, exactSheets?, minSheets?}
+ */
+async function checkScenario({ label, ref, html, names, exactSheets, minSheets }) {
+  const problems = [];
+  const page = await browser.newPage();
+  try {
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.emulateMedia({ media: 'print' });
+    await page.waitForTimeout(200);
+
+    const report = await page.evaluate(() => {
+      const sheets = [...document.querySelectorAll('.minute-sheet')];
+      return sheets.map((sheet, index) => {
+        const sr = sheet.getBoundingClientRect();
+        const overflow = [];
+        for (const el of sheet.querySelectorAll('*')) {
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
+          if (
+            r.top < sr.top - 1 ||
+            r.left < sr.left - 1 ||
+            r.bottom > sr.bottom + 1 ||
+            r.right > sr.right + 1
+          ) {
+            overflow.push({
+              tag: el.tagName.toLowerCase(),
+              cls: String(el.className || ''),
+              bottom: Math.round(r.bottom - sr.top),
+              text: (el.textContent || '').trim().slice(0, 40),
+            });
+          }
+        }
+        const footer = sheet.querySelector('footer');
+        const footerTop = footer ? footer.getBoundingClientRect().top - sr.top : null;
+        const rows = [...sheet.querySelectorAll('.min-parties tbody tr')].map((row) =>
+          Math.round(row.getBoundingClientRect().bottom - sr.top)
+        );
+        return {
+          page: index + 1,
+          scrollOverflow: sheet.scrollHeight - sheet.clientHeight,
+          footerTop: footerTop === null ? null : Math.round(footerTop),
+          rows,
+          overflow: overflow.slice(0, 8),
+        };
+      });
+    });
+
+    const text = await page.evaluate(() => document.body.textContent || '');
+    const pdfDir = mkdtempSync(join(tmpdir(), 'minutes-a4-'));
+    const pdfPath = join(pdfDir, 'minutes.pdf');
+    try {
+      await page.pdf({
+        path: pdfPath,
+        format: 'A4',
+        printBackground: true,
+        preferCSSPageSize: true,
+      });
+
+      if (exactSheets != null && report.length !== exactSheets) {
+        problems.push(`عدد الأوراق المولدة ${report.length} والمتوقع ${exactSheets}`);
       }
+      if (minSheets != null && report.length < minSheets) {
+        problems.push(`عدد الأوراق المولدة ${report.length} أقل من الحد الأدنى ${minSheets}`);
+      }
+      for (const sheet of report) {
+        if (sheet.scrollOverflow > 1) {
+          problems.push(`الصفحة ${sheet.page}: محتوى أطول من الورقة (${sheet.scrollOverflow}px)`);
+        }
+        for (const item of sheet.overflow) {
+          problems.push(
+            `الصفحة ${sheet.page}: عنصر ${item.tag}.${item.cls} يتجاوز الورقة (حتى ${item.bottom}px) «${item.text}»`
+          );
+        }
+        if (sheet.footerTop !== null) {
+          const lowRow = sheet.rows.find((bottom) => bottom > sheet.footerTop);
+          if (lowRow) {
+            problems.push(
+              `الصفحة ${sheet.page}: صف أطراف عند ${lowRow}px يتجاوز بداية التذييل ${sheet.footerTop}px`
+            );
+          }
+        }
+      }
+
+      const missing = names.filter((name) => !text.includes(name.split(':')[0].trim()));
+      if (missing.length) problems.push(`أسماء مفقودة: ${missing.slice(0, 3).join('، ')}`);
+
+      const pdf = mupdf.Document.openDocument(readFileSync(pdfPath), 'application/pdf');
+      const pdfPages = pdf.countPages();
+      if (pdfPages !== report.length) {
+        problems.push(`عدد صفحات PDF (${pdfPages}) لا يطابق عدد أوراق المحضر (${report.length})`);
+      }
+      for (let index = 0; index < pdfPages; index += 1) {
+        const bounds = pdf.loadPage(index).getBounds();
+        if (Math.abs(bounds[2] - 595) > 2 || Math.abs(bounds[3] - 842) > 2) {
+          problems.push(
+            `مقاس الصفحة ${index + 1} في PDF ليس A4: ${Math.round(bounds[2])}×${Math.round(bounds[3])}pt`
+          );
+        }
+      }
+
+      /* البصمة يجب أن تبقى قابلة للمسح من PDF المطبوع نفسه، لا من HTML فقط */
+      const sealed = await scanMinuteQrCodes(readFileSync(pdfPath), 'application/pdf', 'minutes.pdf');
+      const sealProblem = minuteSealProblem(sealed.codes, { ref, pageCount: pdfPages });
+      if (sealProblem) problems.push(`بصمة الصفحات: ${sealProblem}`);
+      const missingPrinted = missingMinuteNames(sealed.text, names);
+      if (missingPrinted.length) {
+        problems.push(`أسماء غير مقروءة من PDF: ${missingPrinted.slice(0, 3).join('، ')}`);
+      }
+
+      const worst = report.reduce(
+        (max, sheet) => (sheet.footerTop === null ? max : Math.max(max, ...sheet.rows, 0)),
+        0
+      );
+      return { label, problems, sheets: report.length, pdfPages, worst, codes: sealed.codes.length };
+    } finally {
+      rmSync(pdfDir, { recursive: true, force: true });
     }
-    const footer = sheet.querySelector('footer');
-    const footerTop = footer ? footer.getBoundingClientRect().top - sr.top : null;
-    const rows = [...sheet.querySelectorAll('.min-parties tbody tr')].map((row) =>
-      Math.round(row.getBoundingClientRect().bottom - sr.top)
-    );
-    return {
-      page: index + 1,
-      height: Math.round(sr.height),
-      scrollOverflow: sheet.scrollHeight - sheet.clientHeight,
-      footerTop: footerTop === null ? null : Math.round(footerTop),
-      rows,
-      overflow: overflow.slice(0, 8),
-    };
-  });
-});
+  } finally {
+    await page.close();
+  }
+}
 
-const text = await page.evaluate(() => document.body.textContent || '');
-const pdfPath = join(mkdtempSync(join(tmpdir(), 'minutes-a4-')), 'minutes-30.pdf');
-await page.pdf({
-  path: pdfPath,
-  format: 'A4',
-  printBackground: true,
-  preferCSSPageSize: true,
-});
-await browser.close();
-
+const results = [];
 const problems = [];
-for (const sheet of report) {
-  if (sheet.scrollOverflow > 1) {
-    problems.push(`الصفحة ${sheet.page}: محتوى أطول من الورقة (${sheet.scrollOverflow}px)`);
-  }
-  if (sheet.overflow.length) {
-    for (const item of sheet.overflow) {
-      problems.push(
-        `الصفحة ${sheet.page}: عنصر ${item.tag}.${item.cls} يتجاوز الورقة (حتى ${item.bottom}px) «${item.text}»`
-      );
-    }
-  }
-  if (sheet.footerTop !== null) {
-    const lowRow = sheet.rows.find((bottom) => bottom > sheet.footerTop);
-    if (lowRow) {
-      problems.push(
-        `الصفحة ${sheet.page}: صف أطراف عند ${lowRow}px يتجاوز بداية التذييل ${sheet.footerTop}px`
-      );
-    }
-  }
+for (const pages of PAGE_COUNTS) {
+  /* في السيناريو العادي لا تُضاف صفحات أطراف/توقيعات، فعدد الأوراق = المطلوب تمامًا */
+  const result = await checkScenario({
+    label: `${pages} صفحات`,
+    ref: simpleRef(pages),
+    html: await buildSimpleHtml(pages),
+    names: [...PARTIES, ...COUNCIL, SECRETARY],
+    exactSheets: pages,
+  });
+  results.push(result);
+  for (const problem of result.problems) problems.push(`[${pages} صفحات] ${problem}`);
 }
 
-const missing = HEIRS.map((_, i) => i + 1).filter((n) => !text.includes(`الوارث ${n}:`));
-if (missing.length) problems.push(`أسماء مفقودة: ${missing.join('، ')}`);
+const crowded = await checkScenario({
+  label: 'مزدحم — 30 وارثًا',
+  ref: CROWDED_REF,
+  html: await buildCrowdedHtml(),
+  names: [...HEIRS, ...EXPERTS, SECRETARY],
+  /* صفحات الأطراف والتوقيعات تُضاف تلقائيًا عند الحاجة، فالعدد النهائي ≥ المطلوب */
+  minSheets: 3,
+});
+results.push(crowded);
 
-const pdf = mupdf.Document.openDocument(readFileSync(pdfPath), 'application/pdf');
-const pdfPages = pdf.countPages();
-if (pdfPages !== report.length) {
-  problems.push(`عدد صفحات PDF (${pdfPages}) لا يطابق عدد أوراق المحضر (${report.length})`);
-}
-const bounds = pdf.loadPage(0).getBounds();
-if (Math.abs(bounds[2] - 595) > 2 || Math.abs(bounds[3] - 842) > 2) {
-  problems.push(`مقاس PDF ليس A4: ${Math.round(bounds[2])}×${Math.round(bounds[3])}pt`);
-}
-/* البصمة يجب أن تبقى قابلة للمسح من PDF المطبوع نفسه، لا من HTML فقط */
-const sealed = await scanMinuteQrCodes(readFileSync(pdfPath), 'application/pdf', 'minutes-30.pdf');
-const sealProblem = minuteSealProblem(sealed.codes, { ref: 'EST-2026-001-MIN-1', pageCount: pdfPages });
-if (sealProblem) problems.push(`بصمة الصفحات: ${sealProblem}`);
-const missingPrinted = missingMinuteNames(sealed.text, [
-  ...HEIRS,
-  'سعيد عبدالله المقطري',
-  'محمد صالح الحداد',
-  'أحمد يحيى العريقي',
-  'سالم أحمد المقطري',
-]);
-if (missingPrinted.length) problems.push(`أسماء غير مقروءة من PDF: ${missingPrinted.slice(0, 3).join('، ')}`);
-rmSync(dirname(pdfPath), { recursive: true, force: true });
+await browser.close();
 
 if (problems.length) {
   console.error('✖ فحص طباعة A4 فشل:');
@@ -194,10 +305,9 @@ if (problems.length) {
   process.exit(1);
 }
 
-const worst = report.reduce(
-  (max, sheet) => (sheet.footerTop === null ? max : Math.max(max, ...sheet.rows, 0)),
-  0
-);
+const summary = results
+  .map((r) => `${r.label} → ${r.sheets} ورقة (PDF ${r.pdfPages}، أقصى صف ${r.worst}px، ${r.codes} بصمة)`)
+  .join(' · ');
 console.log(
-  `✔ فحص طباعة A4: ${report.length} صفحة، ${HEIRS.length} وارثًا، أقصى نهاية صف ${worst}px من أعلى الورقة، PDF مطابق لعدد الأوراق، وبصمات QR الـ${sealed.codes.length} مقروءة ومطابقة.`
+  `✔ فحص طباعة A4: الصفحات 1–6 سليمة، و34 اسمًا في السيناريو المزدحم ظهروا كاملين، والمقاس A4، وبصمات QR مقروءة ومطابقة.\n  ${summary}`
 );
