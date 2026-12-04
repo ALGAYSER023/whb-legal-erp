@@ -19,6 +19,7 @@ import { buildPdfFromJpegs, jpegSize } from './pdf.js';
 import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
 import { handleArbRoutes, ensureArbSchema } from './arb-engine.js';
+import { queryTokenAllowed } from '../shared/print-access.js';
 import { handleEstRoutes, handleEstFieldRoutes, ensureEstSchema } from './est-engine.js';
 import {
   handleArcRoutes,
@@ -488,13 +489,8 @@ export async function currentUser(request, env) {
   if (!token && request.method === 'GET') {
     try {
       const url = new URL(request.url);
-      // معاينة الملفات وسندات الطباعة داخل التطبيق الأصلي لا تستطيع إرسال ترويسة Authorization
-      if (
-        url.pathname.startsWith('/api/files/') ||
-        url.pathname.startsWith('/api/arb/') ||
-        url.pathname.startsWith('/api/arbitration/') ||
-        /^\/api\/finance\/transactions\/[^/]+\/voucher$/.test(url.pathname)
-      ) {
+      // معاينة الملفات ونوافذ الطباعة داخل التطبيق الأصلي لا تستطيع إرسال ترويسة Authorization
+      if (queryTokenAllowed(url.pathname)) {
         token = url.searchParams.get('access_token') || null;
       }
     } catch {

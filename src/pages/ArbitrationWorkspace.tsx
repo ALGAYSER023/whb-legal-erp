@@ -5,7 +5,8 @@ import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
-import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
+import MinuteGeneratorDialog from '../components/MinuteGeneratorDialog';
+import { MINUTE_PAGE_OPTIONS, minutePagesLabel } from '../../shared/minute-pages.js';
 
 /* ==================================================================== */
 /* أدوات مساعدة                                                          */
@@ -175,6 +176,7 @@ export default function ArbitrationWorkspace() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [wizard, setWizard] = useState(false);
+  const [minuteOpen, setMinuteOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -365,11 +367,61 @@ export default function ArbitrationWorkspace() {
                   </p>
                 </div>
                 <div className="arb-head-actions">
+                  <button
+                    className="btn primary"
+                    disabled={!canEdit}
+                    onClick={() => setMinuteOpen(true)}
+                    title="توليد محضر الجلسة القادمة وطباعته بترويسة المكتب"
+                  >
+                    🖨 توليد محضر جلسة للطباعة
+                  </button>
                   <button className="btn gold small" onClick={() => openPrint(selected.id, 'case')}>
                     🖨 طباعة الملف
                   </button>
                 </div>
               </header>
+
+              {minuteOpen && (
+                <MinuteGeneratorDialog
+                  open={minuteOpen}
+                  kindLabel={`محضر جلسة تحكيم — ${data.case.case_no}`}
+                  nextSeq={data.rules.next_session_seq}
+                  refLabel={`${data.case.case_no}-MIN-${data.rules.next_session_seq}`}
+                  blockedReason={
+                    data.case.award_locked
+                      ? 'الملف مقفل بعد إصدار الحكم الموقّع — التعديل لمدير المكتب فقط.'
+                      : !data.case.agreement_file_key
+                        ? 'وثيقة اتفاق التحكيم غير مرفوعة — ارفعها أولًا من تبويب «بيانات الملف والمهلة».'
+                        : !data.rules.last_session_archived
+                          ? `أرشف وارفع المحضر الموقّع للجلسة ${data.sessions[data.sessions.length - 1]?.seq} قبل توليد محضر جديد.`
+                          : ''
+                  }
+                  canEdit={canEdit}
+                  defaultPlace={data.sessions[data.sessions.length - 1]?.place || ''}
+                  onClose={() => setMinuteOpen(false)}
+                  onSubmit={async ({ session_date, place, pages }) => {
+                    /* فتح النافذة قبل الطلب حتى لا يحجبها مانع النوافذ المنبثقة */
+                    const win = window.open('', '_blank');
+                    const res = await run(
+                      () => api.post(`/arb/cases/${selected.id}/sessions`, { session_date, place }),
+                      'أُنشئ المحضر — وقّعه حيًّا ثم ارفع النسخة الموقّعة لقفله.'
+                    );
+                    if (!res) {
+                      if (win) win.close();
+                      return false;
+                    }
+                    const created = (res.sessions || [])[(res.sessions || []).length - 1];
+                    const url = printUrl(
+                      `/arb/cases/${selected.id}/print/minutes?session=${created?.id || ''}&pages=${pages}`
+                    );
+                    if (win) win.location.href = url;
+                    else window.open(url, '_blank', 'noopener');
+                    setMinuteOpen(false);
+                    setTab('sessions');
+                    return true;
+                  }}
+                />
+              )}
 
               <div className="tabs arb-tabbar">
                 {(
@@ -898,7 +950,7 @@ function SessionsTab({
           <select value={pages} onChange={(e) => setPages(Number(e.target.value))}>
             {MINUTE_PAGE_OPTIONS.map((n: number) => (
               <option key={n} value={n}>
-                {n} صفحات
+                {minutePagesLabel(n)}
               </option>
             ))}
           </select>
@@ -949,7 +1001,7 @@ function SessionsTab({
               <div className="row-actions">
                 <span className={`pill ${archived ? 'ok' : 'warn'}`}>{archived ? 'مؤرشف ومقفل' : 'مسودة'}</span>
                 <button className="btn gold small" onClick={() => openPrint(id, 'minutes', `?session=${s.id}&pages=${pages}`)}>
-                  🖨 طباعة المحضر ({pages} صفحات)
+                  🖨 طباعة المحضر ({minutePagesLabel(pages)})
                 </button>
                 {!archived && canEdit && !locked && (
                   <button

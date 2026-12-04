@@ -1,6 +1,6 @@
 # سجلّ المخاطر الموحّد — وَهْب ليكس | WHB Lex
 
-**آخر تحديث:** 4 ديسمبر 2026 (إغلاق R-13 وR-16 وR-17 وR-21 وR-23 وR-30) · **الفرع:** `main`
+**آخر تحديث:** 4 ديسمبر 2026 (إغلاق R-13 وR-16 وR-17 وR-21 وR-23 وR-30، وإغلاق R-41 بعد نجاح بناء Windows واختبارات CI) · **الفرع:** `main`
 **الغرض:** مصدر واحد لحالة كل بند خطر ورد في التقارير الخمسة (`AUDIT_REPORT`، `TECHNICAL_REPORT`،
 `FULL_SYSTEM_REPORT`، `FINAL_VERIFICATION_REPORT`، `RECOVERY-REPORT`) قبل دمجها في وثيقة حالة واحدة.
 
@@ -46,6 +46,7 @@
 | R-21 | الترخيص بلا إلغاء أو نقل جهاز | متوسطة | `server/license.js` → `releaseDevice()` يولّد شهادة إخلاء `WHBT1.` موقّعة Ed25519 (مفتاحها في مخزن النظام)، ويسجّل البصمة محليًا، ويحرّر `license.key`؛ مسار `POST /api/license/transfer` وزر في الإعدادات؛ `tests/license-transfer.test.mjs` | TECHNICAL D3 |
 | R-23 | حزمة الواجهة ملف واحد كبير | متوسطة | `src/App.tsx` يستخدم `React.lazy`/`Suspense` لتسع صفحات ثقيلة؛ البناء: 1724 وحدة و14 حزمة، أكبرها `index-*.js` = 549.92 ك.ب بدل 919.48 ك.ب | TECHNICAL B5 |
 | R-30 | بحث المكتبة يعود إلى `LIKE` عند غياب FTS5 | منخفضة | `worker/index.js` → `ensureSearchFts`: `legal_sources_fts` و`archive_documents_fts` بمحتوى خارجي و`remove_diacritics 2` ومشغّلات مزامنة تُحدّث الفهرس تلقائيًا، واستعلام يجرّد السوابق العربية ويطابق البادئة؛ `tests/search-fts.test.mjs` | FINAL 5(9) |
+| R-41 | فشل بناء Windows عند إعادة بناء better-sqlite3 بـnode-gyp | عالية (CI) | `better-sqlite3@13` يعتمد Node-API ويشحن prebuilds لـ win32-x64، و`electron-builder.yml` يضبط `npmRebuild: false`؛ فحُذفت خطوة `@electron/rebuild` من `.github/workflows/build-windows.yml` واستُبدلت بخطوة تتحقق من تحميل الثنائي وتنفيذ استعلام فعلي. النتيجة: `npm audit --audit-level=high` = 0 ثغرات (بدل 19 تحذيرًا عاليًا مع tar@7)، والبناء نجح في تشغيل 47382113453 | ملاحظة تشغيلية 4 ديسمبر |
 
 ## 2) بنود مفتوحة — نتيجة المراجعة 2 ديسمبر 2026
 
@@ -62,7 +63,7 @@
 | R-24 | لا اختبارات OCR أو E2E أو طباعة | متوسطة | devDependencies بلا playwright/cypress؛ لا اختبار يغطي OCR أو الطباعة، وOCR معطّل في `tests/smart-upload.test.mjs:51` | TECHNICAL D4 · D5 |
  TECHNICAL B6 |
 | R-27 | لا تحديث تلقائي للتطبيق | منخفضة | `publish: null` في `electron-builder.yml`؛ التحديث بإعادة تثبيت | FINAL 5(11) |
-| R-28 | بناء مثبّت Windows على Linux يتوقف عند `wine` | منخفضة (بيئية) | تجربة 2 ديسمبر: نزّل Electron وNSIS وبنى الهيكل ثم `spawn wine ENOENT` | FINAL 5(4) |
+| R-28 | بناء مثبّت Windows على Linux يتوقف عند `wine` | منخفضة (بيئية) | تجربة 2 ديسمبر: نزّل Electron وNSIS وبنى الهيكل ثم `spawn wine ENOENT`؛ لا أثر له على CI الذي يبني على `windows-latest` وينجح (تشغيل 47382113453) — القيد يخص البناء المحلي على Linux فقط | FINAL 5(4) |
 | R-29 | مفتاح الترخيص الخاص بلا نسخة احتياطية مُدارة | منخفضة | `scripts/keys/license-private.pem` موجود على جهاز التطوير ومستبعد بـ`.gitignore:19`، ولا إجراء نسخ/تدوير موثّق في `README` أو `docs/` | FULL 7.1(11) · FINAL 5(6) |
 | R-39 | الموقع المنشور متأخر عن `main` | متوسطة | بيئتا Sites منشورتان (`deployed_at` = 24 نوفمبر 2026، 23:02)، أي قبل إصلاحات الأندرويد والتوثيق؛ لم يُعد نشرها | RECOVERY · PROJECT-BINDING |
 
@@ -98,4 +99,11 @@
 - توقيع كود Windows (R-14) — البند عالي الخطورة الوحيد المتبقي.
 - تشغيل `build-apk.yml` والتحقق من الـAPK الموقّع في الـArtifact (R-37)، ثم اختباره ميدانيًا (R-36).
 - إعادة نشر موقع Sites من `main` الحالي (R-39) بعد اعتماد المحتوى.
+- تجاوز عائق حصة Artifacts (القسم 7): يُنزَّل المثبّت من Draft Release حتى يعيد GitHub حساب الاستخدام.
 - تحديث هذا السجلّ و`STATUS.md` مع كل دفعة تغييرات تُغلق بندًا.
+
+## 7) عائق تشغيلي قائم (لا يُحتسب في عدّ المخاطر)
+
+| العائق | الأثر | الحالة |
+|---|---|---|
+| حصة GitHub Actions Artifacts ممتلئة | خطوة رفع Artifacts تفشل بالرسالة `Artifact storage quota has been hit`، فلا يمكن تنزيل المثبّت أو الـAPK من صفحة التشغيل | حُذفت 171 قطعة قديمة فانخفض الاستخدام من ~11.7 غيغابايت إلى ~154 ميغابايت، لكن الرفع بقي فاشلًا لأن GitHub يعيد حساب الاستخدام كل 6–12 ساعة. ليس خطرًا على الكود بل عائق تنزيل مؤقت؛ المثبّت الحالي (154,810,684 بايت) متاح كأصل في Draft Release للمستودع، وبناء Windows واختبارات CI نفسها ناجحة |

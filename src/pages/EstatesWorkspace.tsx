@@ -6,7 +6,8 @@ import { useI18n } from '../lib/i18n';
 import { Field } from '../components/FormField';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
-import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
+import MinuteGeneratorDialog from '../components/MinuteGeneratorDialog';
+import { MINUTE_PAGE_OPTIONS, minutePagesLabel } from '../../shared/minute-pages.js';
 import { SIGNER_CAPACITIES } from '../../shared/signer-capacity.js';
 
 /* ==================================================================== */
@@ -210,6 +211,7 @@ export default function EstatesWorkspace() {
   const [tab, setTab] = useState<Tab>('file');
   const [query, setQuery] = useState('');
   const [wizard, setWizard] = useState(false);
+  const [minuteOpen, setMinuteOpen] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -270,8 +272,10 @@ export default function EstatesWorkspace() {
       if (res?.case) setData(res);
       else await reload();
       if (message) flash(message);
+      return res;
     } catch (e: any) {
       setError(e.message);
+      return null;
     }
   };
 
@@ -413,11 +417,60 @@ export default function EstatesWorkspace() {
                   </p>
                 </div>
                 <div className="module-tools">
+                  <button
+                    className="btn primary"
+                    disabled={!canEdit}
+                    onClick={() => setMinuteOpen(true)}
+                    title="توليد محضر جلسة الفرز القادمة وطباعته بترويسة المكتب"
+                  >
+                    🖨 توليد محضر جلسة للطباعة
+                  </button>
                   <button className="btn ghost small" onClick={reload}>
                     ↻ تحديث
                   </button>
                 </div>
               </div>
+
+              {minuteOpen && (
+                <MinuteGeneratorDialog
+                  open={minuteOpen}
+                  kindLabel={`محضر جلسة فرز وقسمة — ${data.case.case_no}`}
+                  nextSeq={data.rules.next_session_seq}
+                  refLabel={`${data.case.case_no}-MIN-${data.rules.next_session_seq}`}
+                  blockedReason={
+                    data.case.final_locked
+                      ? 'الملف مقفل نهائيًا — التعديل لمدير المكتب فقط.'
+                      : !data.case.proof_file_key
+                        ? 'وثيقة إثبات صفة الورثة غير مرفوعة — ارفعها أولًا من تبويب «ملف التركة».'
+                        : !data.rules.last_session_archived
+                          ? `أرشف وارفع المحضر الموقّع للجلسة ${data.sessions[data.sessions.length - 1]?.seq} قبل توليد محضر جديد.`
+                          : ''
+                  }
+                  canEdit={canEdit}
+                  defaultPlace={data.sessions[data.sessions.length - 1]?.place || ''}
+                  onClose={() => setMinuteOpen(false)}
+                  onSubmit={async ({ session_date, place, pages }) => {
+                    const win = window.open('', '_blank');
+                    const res = await run(
+                      () => api.post(`/est/cases/${selected.id}/sessions`, { session_date, place }),
+                      'أُنشئ المحضر — وقّعه حيًّا ثم ارفع النسخة الموقّعة لقفله.'
+                    );
+                    if (!res) {
+                      if (win) win.close();
+                      return false;
+                    }
+                    const created = (res.sessions || [])[(res.sessions || []).length - 1];
+                    const url = printUrl(
+                      `/est/cases/${selected.id}/print/minutes?session=${created?.id || ''}&pages=${pages}`
+                    );
+                    if (win) win.location.href = url;
+                    else window.open(url, '_blank', 'noopener');
+                    setMinuteOpen(false);
+                    setTab('sessions');
+                    return true;
+                  }}
+                />
+              )}
 
               <div className="tabs arb-tabbar">
                 {tabs.map(([key, label]) => (
@@ -1209,10 +1262,10 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
           عدد صفحات المحضر المطبوع
           <select value={pages} onChange={(e) => setPages(Number(e.target.value))}>
             {MINUTE_PAGE_OPTIONS.map((n: number) => (
-              <option key={n} value={n}>
-                {n} صفحات
-              </option>
-            ))}
+                <option key={n} value={n}>
+                  {minutePagesLabel(n)}
+                </option>
+              ))}
           </select>
         </label>
         {canEdit && data.rules.can_schedule && (
@@ -1257,7 +1310,7 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
                 target="_blank"
                 rel="noreferrer"
               >
-                🖨 طباعة المحضر ({pages} صفحات)
+                🖨 طباعة المحضر ({minutePagesLabel(pages)})
               </a>
               {s.minutes_file_key && (
                 <a className="btn ghost small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">

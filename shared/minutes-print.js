@@ -21,6 +21,21 @@ import {
 import { normalizeMinutePages } from './minute-pages.js';
 import { minuteQrPayload, minuteQrSvg, signatureManifest } from './minute-integrity.js';
 
+const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+/**
+ * «يوم وتاريخ الجلسة» كما يُطبع في صدر المحضر: اسم اليوم ثم التاريخ الميلادي.
+ * يُرجع النص كما هو إذا لم يكن بصيغة YYYY-MM-DD.
+ */
+export function minuteDateText(value) {
+  const raw = String(value ?? '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  if (!match) return raw;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (Number.isNaN(date.getTime())) return raw;
+  return `${AR_DAYS[date.getUTCDay()]} ${raw.slice(0, 10)}`;
+}
+
 const esc = (v) =>
   String(v ?? '')
     .replace(/&/g, '&amp;')
@@ -447,5 +462,13 @@ export async function minutesPrintHtml({
     <button onclick="window.print()">طباعة المحضر</button>
     <div class="hint">اختر عدد صفحات المحضر من الشاشة قبل الطباعة. كل صفحة تحمل ترويسة المكتب وتذييله.</div>
   </div>
+  <script>
+    /* الطباعة الفورية: تُفتح المعاينة وتظهر نافذة الطابعة مباشرة بعد التوليد */
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        try { window.print(); } catch (e) { /* بعض المتصفحات تمنع الطباعة التلقائية */ }
+      }, 400);
+    });
+  </script>
 </body></html>`;
 }

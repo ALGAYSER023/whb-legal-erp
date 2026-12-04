@@ -11,7 +11,7 @@
  */
 
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
-import { minutesPrintHtml } from '../shared/minutes-print.js';
+import { minutesPrintHtml, minuteDateText } from '../shared/minutes-print.js';
 import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { runInsertBatch } from './batch.js';
@@ -579,24 +579,26 @@ async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
 
   const signatureGroups = arbMinuteSignatureGroups(data);
 
+  const sessionDate = session.session_date || today();
+
   return minutesPrintHtml({
     office,
     kind: 'محضر جلسة تحكيم',
-    title: `محضر جلسة تحكيم رقم ${session.seq}`,
+    title: `محضر جلسة رقم ${session.seq}`,
     ref: session.minute_no,
-    dateText: session.session_date || today(),
+    dateText: minuteDateText(sessionDate),
     infoRows: [
       ['رقم المحضر المتسلسل', session.minute_no],
       ['رقم ملف التحكيم', c.case_no],
       ['موضوع النزاع', c.subject],
-      ['تاريخ الجلسة', session.session_date || ''],
+      ['يوم وتاريخ الجلسة', minuteDateText(sessionDate)],
       ['وقت الجلسة', session.session_time || ''],
       ['مكان انعقاد الجلسة', session.place || ''],
       ['أمين السر', secretary],
     ],
     partySections,
     signatureGroups,
-    note: `حُرِّر هذا المحضر في ${session.session_date || today()} — يُوقَّع حيًّا ثم يُرفع الموقّع إلى ملف التحكيم ليُقفل للقراءة فقط.`,
+    note: `حُرِّر هذا المحضر في ${minuteDateText(sessionDate)} — يُوقَّع حيًّا ثم يُرفع الموقّع إلى ملف التحكيم ليُقفل للقراءة فقط.`,
     pages,
   });
 }

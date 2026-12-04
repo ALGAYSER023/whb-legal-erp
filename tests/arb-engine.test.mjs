@@ -400,6 +400,9 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.equal((minutePrint.data.match(/class="sheet minute-sheet/g) || []).length, 2);
   assert.match(minutePrint.data, /مكتب النور للمحاماة/);
   assert.match(minutePrint.data, /ARB-2026-001-MIN-1/);
+  assert.match(minutePrint.data, /محضر جلسة رقم 1/);
+  assert.match(minutePrint.data, /يوم وتاريخ الجلسة/);
+  assert.match(minutePrint.data, /window\.print\(\)/);
   assert.match(minutePrint.data, /الأطراف الحاضرون/);
   assert.match(minutePrint.data, /أمين سر الجلسة/);
   assert.match(minutePrint.data, /الصفحة/);

@@ -15,7 +15,7 @@ import { computeFarz } from './farz.js';
 import { buildEstatePdf } from './pdf-estate.js';
 import { SIGNER_CAPACITIES, capacityGap, caseCapacityText, capacityBlockMessage } from '../shared/signer-capacity.js';
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
-import { minutesPrintHtml } from '../shared/minutes-print.js';
+import { minutesPrintHtml, minuteDateText } from '../shared/minutes-print.js';
 import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { runInsertBatch } from './batch.js';
@@ -1140,19 +1140,22 @@ async function printMinutes(env, data, session, { pages = 3 } = {}) {
   ];
 
   const signatureGroups = estMinuteSignatureGroups(data);
+  const sessionDate = session.session_date || today();
 
   return minutesPrintHtml({
     office,
-    kind: 'محضر جلسة',
-    title: 'محضر جلسة رقم (  )',
+    kind: 'محضر جلسة فرز وقسمة',
+    title: `محضر جلسة رقم ${session.seq}`,
     ref: session.minute_no,
-    hideReference: true,
     hideSignatureNames: true,
-    dateText: session.session_date || today(),
+    dateText: minuteDateText(sessionDate),
     infoRows: [
+      ['رقم المحضر المتسلسل', session.minute_no],
       ['رقم ملف التركة', c.case_no],
       ['المورث/ة', c.deceased_name],
-      ['تاريخ الجلسة', session.session_date || ''],
+      ['يوم وتاريخ الجلسة', minuteDateText(sessionDate)],
+      ['وقت الجلسة', session.session_time || ''],
+      ['مكان انعقاد الجلسة', session.place || ''],
       ['أمين السر', secretary],
     ],
     partySections,

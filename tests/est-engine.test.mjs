@@ -25,6 +25,7 @@ import {
   estMinuteSignatureGroups,
 } from '../worker/est-engine.js';
 import { minutesPrintHtml } from '../shared/minutes-print.js';
+import { queryTokenAllowed } from '../shared/print-access.js';
 import QRCode from 'qrcode';
 import { minuteQrPayload, signatureManifest } from '../shared/minute-integrity.js';
 
@@ -563,11 +564,15 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
 
   const minutesPrint = await call('GET', `/api/est/cases/${caseId}/print/minutes?session=${sessionId}&pages=3`);
   assert.equal(minutesPrint.status, 200);
-  assert.doesNotMatch(minutesPrint.data, /EST-2026-001-MIN-1/);
-  assert.doesNotMatch(minutesPrint.data, /فرز/);
-  assert.doesNotMatch(minutesPrint.data, /المرجع:/);
-  assert.doesNotMatch(minutesPrint.data, /وقت الجلسة|مكان انعقاد الجلسة|عدد الورثة/);
-  assert.match(minutesPrint.data, /محضر جلسة رقم \(  \)/);
+  /* المحضر يحمل رقمه التسلسلي وبيانات الجلسة مطبوعة، لا خانات فارغة */
+  assert.match(minutesPrint.data, /EST-2026-001-MIN-1/);
+  assert.match(minutesPrint.data, /محضر جلسة فرز وقسمة/);
+  assert.match(minutesPrint.data, /المرجع:/);
+  assert.match(minutesPrint.data, /رقم المحضر المتسلسل/);
+  assert.match(minutesPrint.data, /يوم وتاريخ الجلسة/);
+  assert.match(minutesPrint.data, /مكان انعقاد الجلسة/);
+  assert.match(minutesPrint.data, /محضر جلسة رقم 1/);
+  assert.match(minutesPrint.data, /window.print\(\)/);
   assert.equal((minutesPrint.data.match(/class="sheet minute-sheet/g) || []).length, 3);
   assert.match(minutesPrint.data, /عدول القسمة والخبراء/);
   assert.match(minutesPrint.data, /أمين سر الجلسة/);
@@ -575,6 +580,13 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   /* أسماء الموقّعين لا تُطبع: خانات مسطّرة يكتب فيها أمين السر */
   assert.doesNotMatch(minutesPrint.data, /<span class="sig-name">[^<]+<\/span>/);
   assert.match(minutesPrint.data, /<span class="sig-name"><\/span><span class="sig-space"><\/span>/);
+
+  /* رمز الجلسة في رابط الطباعة: مسارات التركات والتحكيم تقبله، وغيرها لا */
+  assert.equal(queryTokenAllowed('/api/est/cases/abc/print/minutes'), true);
+  assert.equal(queryTokenAllowed('/api/arb/cases/abc/print/minutes'), true);
+  assert.equal(queryTokenAllowed('/api/files/prints/est/minutes.pdf'), true);
+  assert.equal(queryTokenAllowed('/api/users'), false);
+  assert.equal(queryTokenAllowed('/api/est-other/cases'), false);
 
   /* البوابة الميدانية: دخول المهندس المساحي وتحديث المسح */
   const badLogin = await fieldCall('POST', '/api/est/field/login', { username: 'surveyor1', password: 'wrong' });
