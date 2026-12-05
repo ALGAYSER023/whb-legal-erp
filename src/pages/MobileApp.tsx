@@ -24,6 +24,7 @@ import {
   OFFLINE_SYNC_EVENT,
 } from '../lib/offline-sync';
 import { isNativeApp } from '../lib/connection';
+import { mobileDataProblem } from '../../shared/mobile-data.js';
 
 const CATEGORIES = ['محضر', 'صورة', 'لائحة', 'مذكرة', 'عقد', 'حكم', 'وكالة', 'إثبات', 'أخرى'];
 
@@ -76,6 +77,7 @@ export default function MobileApp() {
   const { language, t } = useI18n();
   const navigate = useNavigate();
   const [data, setData] = useState<MobileData | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
@@ -109,9 +111,12 @@ export default function MobileApp() {
   }, []);
 
   const load = useCallback(() => {
+    setLoading(true);
     api
       .get('/mobile')
       .then((d) => {
+        const problem = mobileDataProblem(d);
+        if (problem) throw new Error(problem);
         setData(d);
         setError('');
         try {
@@ -127,10 +132,12 @@ export default function MobileApp() {
           setData(cached);
           setError('');
         } else {
-          setError(e.message);
+          setError(e?.message || 'تعذر تحميل بيانات الجوال — أعد المحاولة');
         }
-      });
-  }, []);
+      })
+      .finally(() => setLoading(false));
+    /* جلسة المكتب قد تكتمل بعد تركيب الصفحة (أول دخول): أعد المحاولة عند تغيّر المستخدم */
+  }, [user?.id]);
 
   useEffect(load, [load]);
 
@@ -225,7 +232,20 @@ export default function MobileApp() {
       {error && <div className="alert">{error}</div>}
       {message && <div className="ok">{message}</div>}
 
-      {!data && !error && <div className="muted">جارٍ تحميل بيانات الجوال…</div>}
+      {!data && (
+        <div className="muted">
+          {loading ? (
+            'جارٍ تحميل بيانات الجوال…'
+          ) : (
+            <>
+              {!error && 'لم تصل بيانات الجوال.'}{' '}
+              <button className="btn ghost small" onClick={load}>
+                إعادة المحاولة
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {data && (
         <>

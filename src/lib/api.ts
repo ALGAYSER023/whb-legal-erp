@@ -37,54 +37,56 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  let res: Response;
+  const timeoutError = () =>
+    new Error('انتهت مهلة الاتصال بخادم المكتب — تحقق من عنوان الخادم وأن الهاتف على الشبكة');
+  /* المهلة تشمل جسم الاستجابة أيضًا: انتظار بلا نهاية يُبقي شاشة التحميل معلقة */
   try {
-    res = await fetch(apiBase() + path, {
-      credentials: token ? 'omit' : 'same-origin',
-      ...init,
-      signal: controller.signal,
-      headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
-    });
-  } catch (e: any) {
-    // خارج شبكة المكتب: نجرب نفق الاتصال المحفوظ من الدعوة ثم نثبته عنوانًا
-    const tunnel = getOfficeTunnelUrl();
-    if (tunnel && tunnel !== getServerUrl()) {
-      try {
-        res = await fetch(`${tunnel}/api${path}`, {
-          credentials: token ? 'omit' : 'same-origin',
-          ...init,
-          signal: controller.signal,
-          headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
-        });
-        await saveServerUrl(tunnel);
-      } catch {
-        if (e?.name === 'AbortError') {
-          throw new Error('انتهت مهلة الاتصال بخادم المكتب — تحقق من عنوان الخادم وأن الهاتف على الشبكة');
+    let res: Response;
+    try {
+      res = await fetch(apiBase() + path, {
+        credentials: token ? 'omit' : 'same-origin',
+        ...init,
+        signal: controller.signal,
+        headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
+      });
+    } catch (e: any) {
+      // خارج شبكة المكتب: نجرب نفق الاتصال المحفوظ من الدعوة ثم نثبته عنوانًا
+      const tunnel = getOfficeTunnelUrl();
+      if (tunnel && tunnel !== getServerUrl()) {
+        try {
+          res = await fetch(`${tunnel}/api${path}`, {
+            credentials: token ? 'omit' : 'same-origin',
+            ...init,
+            signal: controller.signal,
+            headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
+          });
+          await saveServerUrl(tunnel);
+        } catch {
+          throw e?.name === 'AbortError' ? timeoutError() : e;
         }
-        throw e;
+      } else {
+        throw e?.name === 'AbortError' ? timeoutError() : e;
       }
-    } else {
-      if (e?.name === 'AbortError') {
-        throw new Error('انتهت مهلة الاتصال بخادم المكتب — تحقق من عنوان الخادم وأن الهاتف على الشبكة');
-      }
-      throw e;
     }
+    const text = await res.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { error: text };
+    }
+    if (!res.ok) {
+      const error: any = new Error(data?.error || `خطأ ${res.status}`);
+      error.status = res.status;
+      throw error;
+    }
+    return data;
+  } catch (e: any) {
+    if (e?.name === 'AbortError') throw timeoutError();
+    throw e;
   } finally {
     clearTimeout(timer);
   }
-  const text = await res.text();
-  let data: any = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = { error: text };
-  }
-  if (!res.ok) {
-    const error: any = new Error(data?.error || `خطأ ${res.status}`);
-    error.status = res.status;
-    throw error;
-  }
-  return data;
 }
 
 /**
