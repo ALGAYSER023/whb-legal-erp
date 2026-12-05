@@ -29,7 +29,7 @@ async function localLicenseResponse(
     try {
       const engine = await getEngine();
       const row = await engine.DB.prepare(
-        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) AS n`
+        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) + (SELECT COUNT(*) FROM notary_docs) AS n`
       ).first();
       return Math.max(0, Number(row?.n) || 0);
     } catch {

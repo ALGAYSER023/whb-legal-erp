@@ -133,10 +133,20 @@ export default function NotaryPage() {
         };
       }
       const res = await api.post('/notary', payload);
+      let ocrNote = '';
+      if (file && res.item?.id) {
+        /* النسخة الضوئية تُقرأ ضوئيًا تلقائيًا بعد الحفظ حتى تُبحث فورًا. */
+        try {
+          const ocr = await api.post(`/notary/${res.item.id}/ocr`);
+          ocrNote = ` وقُرئت ضوئيًا (${ocr.pages || 1} صفحة).`;
+        } catch {
+          ocrNote = ' — تعذّرت القراءة الضوئية التلقائية؛ أعد تشغيلها من زر OCR.';
+        }
+      }
       setOpen(false);
       setForm({ ...EMPTY_FORM });
       setFile(null);
-      setMsg(`حُفظ المحرر ${res.item?.doc_number || ''} وأُرشف وقُفل للقراءة فقط.`);
+      setMsg(`حُفظ المحرر ${res.item?.doc_number || ''} وأُرشف وقُفل للقراءة فقط.${ocrNote}`);
       await load();
     } catch (e: any) {
       setError(e.message);

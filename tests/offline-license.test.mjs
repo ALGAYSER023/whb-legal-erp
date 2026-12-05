@@ -129,7 +129,7 @@ test('التجربة تبدأ تلقائيًا من أول تشغيل بلا ش�
   assert.match(fresh.message, /نسخة تجريبية مجانية/);
 });
 
-test('التجربة ثماني قضايا فقط ثم تمنع الجديد وتبقي البيانات', async () => {
+test('التجربة ثماني معاملات فقط ثم تمنع الجديد وتبقي البيانات', async () => {
   const trialStartedAt = new Date('2026-06-01T08:00:00Z').toISOString();
   const almost = await offlineLicenseStatus({
     hardwareId: DEVICE,
@@ -150,7 +150,7 @@ test('التجربة ثماني قضايا فقط ثم تمنع الجديد و�
   assert.equal(ended.licensed, true, 'البيانات تبقى متاحة بعد استهلاك القضايا');
   assert.equal(ended.free_cases_left, 0);
   assert.equal(ended.can_create_case, false);
-  assert.match(ended.message, /انتهت القضايا المجانية الثمانية/);
+  assert.match(ended.message, /انتهت المعاملات المجانية الثمانية/);
 
   const later = await offlineLicenseStatus({
     hardwareId: DEVICE,
@@ -163,7 +163,7 @@ test('التجربة ثماني قضايا فقط ثم تمنع الجديد و�
   assert.equal(later.can_create_case, false);
 });
 
-test('عدّاد التجربة يشمل القضايا العامة والتحكيم والتركات فقط', async () => {
+test('عدّاد التجربة يشمل القضايا العامة والتحكيم والتركات والمحررات', async () => {
   const { trialCaseCount } = await import('../worker/trial.js');
   let sql = '';
   const env = {
@@ -178,7 +178,7 @@ test('عدّاد التجربة يشمل القضايا العامة والتح�
   assert.match(sql, /FROM cases/);
   assert.match(sql, /FROM arb_cases/);
   assert.match(sql, /FROM est_cases/);
-  assert.doesNotMatch(sql, /notary_docs/);
+  assert.match(sql, /FROM notary_docs/);
 });
 
 test('بوابة الـAPI تمنع القضية التاسعة وتبقي الثماني مسموحة', async () => {

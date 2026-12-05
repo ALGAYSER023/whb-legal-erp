@@ -11,6 +11,10 @@ export default function Setup() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [profession, setProfession] = useState('lawyer');
+  const [officeName, setOfficeName] = useState('');
+  const [managerName, setManagerName] = useState('وهيب عبده علي الجمالي');
+  const [notaryRegister, setNotaryRegister] = useState('');
+  const [notaryArea, setNotaryArea] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -19,7 +23,16 @@ export default function Setup() {
     setBusy(true);
     setError('');
     try {
-      await api.post('/auth/setup', { full_name: fullName, username, password, profession });
+      await api.post('/auth/setup', {
+        full_name: fullName,
+        username,
+        password,
+        profession,
+        office_name: officeName,
+        manager_name: managerName,
+        notary_register: notaryRegister,
+        notary_area: notaryArea,
+      });
       await refresh();
     } catch (e: any) {
       setError(e.message);
@@ -58,9 +71,29 @@ export default function Setup() {
           </select>
           <span className="muted small">تُكيَّف الأقسام والترويسة تلقائيًا، ويمكن تعديلها لاحقًا من الإعدادات.</span>
         </label>
+        <label>
+          اسم المكتب / الجهة (اختياري)
+          <input value={officeName} onChange={(e) => setOfficeName(e.target.value)} placeholder="مثال: مكتب النور للمحاماة" />
+        </label>
+        <label>
+          الاسم كما يظهر في الترويسة
+          <input value={managerName} onChange={(e) => setManagerName(e.target.value)} />
+        </label>
+        {['notary', 'mixed'].includes(profession) && (
+          <>
+            <label>
+              رقم القيد / الترخيص لدى الأمين الشرعي
+              <input value={notaryRegister} onChange={(e) => setNotaryRegister(e.target.value)} />
+            </label>
+            <label>
+              المنطقة / العزلة
+              <input value={notaryArea} onChange={(e) => setNotaryArea(e.target.value)} />
+            </label>
+          </>
+        )}
         {error && <div className="alert">{error}</div>}
         <button className="btn primary" disabled={busy}>
-          {busy ? 'جارٍ التهيئة…' : 'إنشاء الحساب والدخول'}
+          {busy ? 'جارٍ التهيئة…' : profession === 'notary' ? 'إنشاء حساب الأمين الشرعي' : profession === 'arbitrator' ? 'إنشاء حساب المحكّم' : 'إنشاء الحساب والدخول'}
         </button>
       </form>
       <StandaloneRestore />

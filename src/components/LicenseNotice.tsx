@@ -27,8 +27,8 @@ export default function LicenseNotice() {
     const limit = Number(license.free_cases_limit) || 8;
     const exhausted = left === 0;
     const title = exhausted
-      ? `انتهت القضايا المجانية الثمانية (${limit}) — السجلات الحالية محفوظة ومتاحة، والجديد يحتاج تفعيلًا.`
-      : `نسخة تجريبية مجانية — متبقي لك ${left} من ${limit} قضايا مجانية | فعّل النسخة الكاملة الآن`;
+      ? `انتهت المعاملات المجانية الثمانية (${limit}) — السجلات الحالية محفوظة ومتاحة، والجديد يحتاج تفعيلًا.`
+      : `نسخة تجريبية مجانية — متبقي لك ${left} من ${limit} قضايا/محررات مجانية | فعّل النسخة الكاملة الآن`;
     return (
       <div className={`license-notice trial-banner${exhausted ? ' exhausted' : ''}`} role="status">
         <div className="license-notice-head">

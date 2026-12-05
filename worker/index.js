@@ -2190,6 +2190,14 @@ async function handleApi(request, env, url) {
         letter = {};
       }
       letter.profession = profession;
+      const officeName = String(body.office_name || body.officeName || '').trim();
+      const managerName = String(body.manager_name || body.managerName || name).trim();
+      const notaryRegister = String(body.notary_register || body.notaryRegister || '').trim();
+      const notaryArea = String(body.notary_area || body.notaryArea || '').trim();
+      if (officeName) letter.officeName = officeName;
+      if (managerName) letter.managerName = managerName;
+      if (notaryRegister) letter.notaryRegister = notaryRegister;
+      if (notaryArea) letter.notaryArea = notaryArea;
       await env.DB.prepare(
         `INSERT INTO office_settings (setting_key, setting_value, updated_by, updated_at) VALUES ('minute_letterhead', ?, ?, ?)
          ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value,

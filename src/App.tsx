@@ -276,8 +276,8 @@ function NativeShell({ children }: { children: React.ReactNode }) {
   const appMode = readAppMode();
   const standalone = appMode === 'standalone';
   const modeLabel = t(appModeLabel(appMode));
-  /* المكتب المستقل يعرض كل أقسام النظام التي تسمح بها صلاحيات المدير، لا أقسام صفة واحدة. */
-  const visibleNav = standalone ? NAV : navForProfession(professionInfo(settings?.profession).id);
+  /* القائمة تتبع الصفة المهنية في كل الأوضاع: محاماة، أمين شرعي، محكّم أو مكتب شامل. */
+  const visibleNav = navForProfession(professionInfo(settings?.profession).id);
   const allowed = (path: string) => {
     if (path === '/' || path === '/mobile') return true;
     if (path === '/settings') return user?.role === 'admin';

@@ -226,12 +226,12 @@ function licenseAttemptAllowed(ip) {
   return true;
 }
 
-/** مجموع القضايا الثلاثة — أساس حد النسخة التجريبية */
+/** مجموع القضايا والمحررات — أساس حد النسخة التجريبية */
 async function trialCaseCount() {
   try {
     const row = await db
       .prepare(
-        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) AS n`
+        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) + (SELECT COUNT(*) FROM notary_docs) AS n`
       )
       .first();
     return Number(row?.n) || 0;

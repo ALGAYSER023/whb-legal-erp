@@ -202,9 +202,11 @@ test('الأكليشة: صفة الأمين الشرعي والمحكّم تظه
     notaryRegister: 'REG-77',
     notaryArea: 'صنعاء — السبعين',
   });
-  assert.match(notary, /الأمين الشرعي \/ عبد الله الشرعي/);
-  assert.match(notary, /رقم القيد\/الترخيص: REG-77/);
-  assert.match(notary, /المنطقة\/العزلة: صنعاء — السبعين/);
+  assert.match(
+    notary,
+    /الأمين الشرعي \/ عبد الله الشرعي — رقم القيد\/الترخيص: REG-77 — المنطقة\/العزلة: صنعاء — السبعين/
+  );
+  assert.equal((notary.match(/رقم القيد\/الترخيص/g) || []).length, 1, 'لا يتكرر رقم القيد في الترويسة');
 
   const arbitrator = letterheadHeaderHtml({ ...office, profession: 'arbitrator', manager: 'مركز العدل' });
   assert.match(arbitrator, /المحكّم \/ مركز العدل/);

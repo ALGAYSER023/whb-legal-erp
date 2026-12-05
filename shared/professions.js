@@ -44,13 +44,29 @@ export function professionInfo(value) {
 }
 
 /** وصف الصفة في الترويسة كما يظهر على الورق */
-export function professionTitle(value, { manager = '', name = '' } = {}) {
+export function professionTitle(
+  value,
+  { manager = '', name = '', register = '', area = '' } = {}
+) {
   const id = normalizeProfession(value);
-  const person = String(manager || '').trim();
-  if (id === 'notary') return `الأمين الشرعي / ${person || '................'}`;
-  if (id === 'arbitrator') return `المحكّم / ${person || '................'}`;
-  if (id === 'mixed') return person ? `المحامي والأمين الشرعي / ${person}` : 'مكتب شامل للمحاماة والتوثيق والتحكيم';
-  return person ? `المحامي والمستشار القانوني / ${person}` : '';
+  const managerName = String(manager || '').trim();
+  const centerName = String(name || '').trim();
+  if (id === 'notary') {
+    return [
+      `الأمين الشرعي / ${managerName || '................'}`,
+      register ? `رقم القيد/الترخيص: ${register}` : '',
+      area ? `المنطقة/العزلة: ${area}` : '',
+    ]
+      .filter(Boolean)
+      .join(' — ');
+  }
+  if (id === 'arbitrator') return `المحكّم / ${managerName || centerName || '................'}`;
+  if (id === 'mixed') {
+    return managerName
+      ? `المحامي والأمين الشرعي / ${managerName}`
+      : 'مكتب شامل للمحاماة والتوثيق والتحكيم';
+  }
+  return managerName ? `المحامي والمستشار القانوني / ${managerName}` : '';
 }
 
 /** هل الصفة تُبرز المحررات والتوثيق؟ */

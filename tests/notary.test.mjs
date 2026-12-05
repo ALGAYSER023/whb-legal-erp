@@ -58,7 +58,16 @@ test('التوثيق: صفة مهنية، ترقيم، بحث، طباعة، و�
   try {
     await ensureSchema(env);
     await call(env, 'POST', '/api/auth/setup', {
-      body: { username: 'notary_admin', password: 'Notary-Test!2026', full_name: 'أمين شرعي', profession: 'notary' },
+      body: {
+        username: 'notary_admin',
+        password: 'Notary-Test!2026',
+        full_name: 'أمين شرعي',
+        profession: 'notary',
+        office_name: 'مكتب التوثيق الشرعي',
+        manager_name: 'عبد الله الشرعي',
+        notary_register: 'REG-9',
+        notary_area: 'صنعاء — السبعين',
+      },
     });
     const login = await call(env, 'POST', '/api/auth/login', {
       body: { username: 'notary_admin', password: 'Notary-Test!2026', device: true },
@@ -68,6 +77,9 @@ test('التوثيق: صفة مهنية، ترقيم، بحث، طباعة، و�
 
     const boot = await call(env, 'GET', '/api/bootstrap', { token });
     assert.equal(boot.data.settings.profession, 'notary', 'الصفة المختارة في التهيئة تُحفظ');
+    assert.equal(boot.data.settings.notary_register, 'REG-9');
+    assert.equal(boot.data.settings.notary_area, 'صنعاء — السبعين');
+    assert.equal(boot.data.settings.manager_name, 'عبد الله الشرعي');
 
     const templates = await call(env, 'GET', '/api/notary/templates', { token });
     assert.equal(templates.status, 200);
@@ -142,7 +154,10 @@ test('التوثيق: صفة مهنية، ترقيم، بحث، طباعة، و�
     const print = await call(env, 'GET', `/api/notary/${first.data.item.id}/print`, { token });
     assert.equal(print.status, 200);
     assert.match(print.text, /بصيرة بيع عقار/);
-    assert.match(print.text, /الأمين الشرعي/);
+    assert.match(
+      print.text,
+      /الأمين الشرعي \/ عبد الله الشرعي — رقم القيد\/الترخيص: REG-9 — المنطقة\/العزلة: صنعاء — السبعين/
+    );
 
     const blank = await call(env, 'GET', '/api/notary/templates/sale-deed/print', { token });
     assert.equal(blank.status, 200);

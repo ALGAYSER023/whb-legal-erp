@@ -24,7 +24,7 @@ export const LICENSE_REASONS = {
 export const RENEWAL_WARNING_DAYS = 15;
 /** بعد الانتهاء تبقى نسخة سماح 7 أيام، ثم وضع القراءة والنسخ الاحتياطي فقط */
 export const GRACE_DAYS = 7;
-/** قضايا النسخة التجريبية المجانية (عامة + تحكيم + تركات) */
+/** معاملات النسخة التجريبية المجانية (قضايا عامة + تحكيم + تركات + محررات توثيق) */
 export const FREE_TRIAL_CASES = 8;
 const DAY_MS = 864e5;
 
@@ -326,8 +326,8 @@ export class LicenseManager {
         reason: null,
         message:
           used >= limit
-            ? `انتهت القضايا المجانية الثمانية (${limit}) — فعّل النسخة الكاملة مدى الحياة للمتابعة.`
-            : `نسخة تجريبية مجانية — متبقي لك ${limit - used} من ${limit} قضايا مجانية.`,
+            ? `انتهت المعاملات المجانية الثمانية (${limit}) — فعّل النسخة الكاملة مدى الحياة للمتابعة.`
+            : `نسخة تجريبية مجانية — متبقي لك ${limit - used} من ${limit} قضايا/محررات مجانية.`,
         detail: null,
         trial_limit: limit,
         free_cases_limit: limit,

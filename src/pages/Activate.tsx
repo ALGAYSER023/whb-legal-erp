@@ -86,8 +86,8 @@ export default function Activate({ status }: { status: LicenseStatus }) {
 
         {status.trial && (
           <p className="muted small">
-            استخدمت {status.free_cases_used ?? 0} من {status.free_cases_limit ?? 8} قضايا مجانية، والمتبقي{' '}
-            {status.free_cases_left ?? 0}. تفعيل النسخة الكاملة مدى الحياة بلا حد للقضايا.
+            استخدمت {status.free_cases_used ?? 0} من {status.free_cases_limit ?? 8} قضايا/محررات مجانية، والمتبقي{' '}
+            {status.free_cases_left ?? 0}. تفعيل النسخة الكاملة مدى الحياة بلا حد للقضايا والمحررات.
           </p>
         )}
 

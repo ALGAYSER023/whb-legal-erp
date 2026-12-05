@@ -120,9 +120,15 @@ export function letterheadHeaderHtml(officeInput, { font } = {}) {
   const lawyer =
     o.profession === 'lawyer'
       ? [o.manager, o.managerTitle].filter(Boolean).join(' — ')
-      : professionTitle(o.profession, { manager: o.manager, name: o.name });
+      : professionTitle(o.profession, {
+          manager: o.manager,
+          name: o.name,
+          register: o.notaryRegister,
+          area: o.notaryArea,
+        });
+  /* سطر الأمين الشرعي يجمع الاسم ورقم القيد والمنطقة معًا؛ لا نكرّرها أدناه. */
   const registration =
-    o.profession === 'notary'
+    o.profession !== 'notary'
       ? [
           o.notaryRegister ? `رقم القيد/الترخيص: ${o.notaryRegister}` : '',
           o.notaryArea ? `المنطقة/العزلة: ${o.notaryArea}` : '',

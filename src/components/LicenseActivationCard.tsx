@@ -37,14 +37,14 @@ export default function LicenseActivationCard() {
         <div>
           <h3>ترخيص النظام</h3>
           <p className="muted small">
-            أنت في النسخة التجريبية المجانية: متبقي لك {left} من {limit} قضايا مجانية.
+            أنت في النسخة التجريبية المجانية: متبقي لك {left} من {limit} قضايا/محررات مجانية.
           </p>
         </div>
         <span className="pill trial">تجريبي</span>
       </header>
       <p className="muted small">
-        بعد استهلاك القضايا الثمانية تبقى كل السجلات متاحة للاطلاع والطباعة والنسخ الاحتياطي، ولا تُضاف قضية جديدة
-        حتى إدخال كود التفعيل.
+        بعد استهلاك المعاملات الثمانية تبقى كل السجلات متاحة للاطلاع والطباعة والنسخ الاحتياطي، ولا تُضاف قضية
+        أو محرر جديد حتى إدخال كود التفعيل.
       </p>
       <button type="button" className="btn primary small" onClick={openTrialActivation}>
         <KeyRound size={15} /> تفعيل النسخة الكاملة الآن
