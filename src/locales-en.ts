@@ -175,7 +175,7 @@ export const EN: Record<string, string> = {
 "سُجّل الإيداع وصارت القضية مودعة بالمحكمة": "The deposit was recorded and the case was filed with the court",
 "كلمة المرور يجب أن تكون 8 أحرف على الأقل.": "Password must be at least 8 characters.",
 "لا مواد في المفضلة بعد — أضفها من العارض.": "No favorite items yet — add them from the viewer.",
-"(( لدى محكمة ............... المحترمة ))": "((In the honorable court of ...............))",
+"(( لدى محكمة ............... ))": "((In the court of ...............))",
 "اختر ملفًا واحدًا على الأقل لرفعه كمسودة": "Choose at least one file to upload as a draft",
 "الصفة (مثال: المحامي والمستشار القانوني)": "Capacity (example: lawyer and legal advisor)",
 "الصفة (معيّن الطرف الأول / رئيس الهيئة…)": "Position (designate of the first party / Chairman of the Authority...)",

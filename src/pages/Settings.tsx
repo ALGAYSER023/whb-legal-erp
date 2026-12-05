@@ -546,7 +546,7 @@ export default function Settings() {
     font: settings.font,
     hideActions: true,
     bodyHtml: `<p class="basmala">بسم الله الرحمن الرحيم</p>
-      <p class="court-line">(( لدى محكمة ............... المحترمة ))</p>
+      <p class="court-line">(( لدى محكمة ............... ))</p>
       <p class="subject-line">الموضوع / ...............</p>
       <p>هكذا يخرج متن العريضة على ورق المكتب: حروف عربية متصلة، وضبط كامل للفقرات، وإطار مزدوج، وترويسة وتذييل وترقيم صفحات تلقائي.</p>
       <p class="section-head">أولاً / الوقائع :-</p>

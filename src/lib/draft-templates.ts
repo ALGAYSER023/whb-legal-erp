@@ -43,7 +43,7 @@ function signature(ctx: TemplateContext) {
 
 /** عريضة دعوى أمام المحكمة */
 export function lawsuitTemplate(ctx: TemplateContext) {
-  const courtLine = `(( لدى محكمة ${dots(ctx.court)} المحترمة ))`;
+  const courtLine = `(( لدى محكمة ${dots(ctx.court)} ))`;
   return `${basmala}
 <p class="court-line">${courtLine}</p>
 <p class="subject-line">الموضوع / ${dots(ctx.subject)}</p>
@@ -64,7 +64,7 @@ ${signature(ctx)}`;
 /** مذكرة دفع ورد */
 export function defenseTemplate(ctx: TemplateContext) {
   return `${basmala}
-<p class="court-line">(( لدى محكمة ${dots(ctx.court)} المحترمة ))</p>
+<p class="court-line">(( لدى محكمة ${dots(ctx.court)} ))</p>
 <p class="subject-line">الموضوع / مذكرة دفع ورد في القضية رقم ${dots(ctx.caseNumber)}</p>
 ${parties(ctx)}
 ${greeting(ctx)}
