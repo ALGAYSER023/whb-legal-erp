@@ -1,7 +1,7 @@
 /**
  * حد النسخة التجريبية عبر كل الأقسام:
- * يملأ الثمانية بقضايا عامة وتحكيم وتركات، ثم يثبت أن القضية التاسعة
- * تُرفض في التحكيم والتركات أيضًا — لا في القضايا العامة وحدها.
+ * يملأ الثمانية بقضايا عامة وتحكيم وتركات ومحررات توثيق، ثم يثبت أن
+ * المعاملة التاسعة تُرفض في كل نوع — لا في القضايا العامة وحدها.
  * يعمل على الـAPI الكامل نفسه الذي يعمل عليه سطح المكتب وأندرويد.
  */
 import test from 'node:test';
@@ -105,7 +105,20 @@ function estateCase(index) {
   };
 }
 
-test('حد الثمانية يمنع القضية التاسعة في التحكيم والتركات أيضًا', { timeout: 120000 }, async () => {
+function notaryDocument(index) {
+  return {
+    category: 'deed',
+    doc_type: index === 1 ? 'بصيرة بيع عقار' : 'وكالة شرعية',
+    doc_date: '2026-12-01',
+    party_a_name: `بائع ${index}`,
+    party_b_name: `مشتري ${index}`,
+    property_desc: `بيت في القرية ${index}`,
+    amount: 5000000,
+    witnesses: 'شاهد أول، شاهد ثان',
+  };
+}
+
+test('حد الثمانية يمنع المعاملة التاسعة في التحكيم والتركات والمحررات أيضًا', { timeout: 120000 }, async () => {
   const { dir, env } = makeEnv();
   try {
     await ensureSchema(env);
@@ -127,7 +140,7 @@ test('حد الثمانية يمنع القضية التاسعة في التحك
     const clientId = client.data.item?.id || client.data.id;
     assert.ok(clientId);
 
-    /* 2 قضايا عامة + 3 تحكيم + 3 تركات = 8 معاملات */
+    /* 2 قضايا عامة + 2 تحكيم + 2 تركات + 2 محررات = 8 معاملات */
     for (let index = 1; index <= 2; index += 1) {
       const created = await call(env, 'POST', '/api/cases', {
         token,
@@ -135,24 +148,32 @@ test('حد الثمانية يمنع القضية التاسعة في التحك
       });
       assert.ok([200, 201].includes(created.status), `القضية العامة ${index}: ${JSON.stringify(created.data)}`);
     }
-    for (let index = 1; index <= 3; index += 1) {
+    for (let index = 1; index <= 2; index += 1) {
       const created = await call(env, 'POST', '/api/arb/cases', {
         token,
         body: arbitrationCase(index),
       });
       assert.equal(created.status, 201, `التحكيم ${index}: ${JSON.stringify(created.data)}`);
     }
-    for (let index = 1; index <= 3; index += 1) {
+    for (let index = 1; index <= 2; index += 1) {
       const created = await call(env, 'POST', '/api/est/cases', {
         token,
         body: estateCase(index),
       });
       assert.equal(created.status, 201, `التركة ${index}: ${JSON.stringify(created.data)}`);
     }
+    for (let index = 1; index <= 2; index += 1) {
+      const created = await call(env, 'POST', '/api/notary', {
+        token,
+        body: notaryDocument(index),
+      });
+      assert.equal(created.status, 201, `المحرر ${index}: ${JSON.stringify(created.data)}`);
+    }
 
     const count = async () => {
       const row = await env.DB.prepare(
-        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) AS n`
+        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases)
+              + (SELECT COUNT(*) FROM est_cases) + (SELECT COUNT(*) FROM notary_docs) AS n`
       ).first();
       return Number(row?.n) || 0;
     };
@@ -174,12 +195,29 @@ test('حد الثمانية يمنع القضية التاسعة في التحك
     assert.equal(ninthEstate.data.code, 'TRIAL_LIMIT');
     assert.equal(await count(), 8, 'طلب التركة التاسع لم يُنشئ صفًا');
 
+    const ninthNotary = await call(env, 'POST', '/api/notary', {
+      token,
+      body: notaryDocument(9),
+    });
+    assert.equal(ninthNotary.status, 403, JSON.stringify(ninthNotary.data));
+    assert.equal(ninthNotary.data.code, 'TRIAL_LIMIT');
+    assert.equal(await count(), 8, 'طلب المحرر التاسع لم يُنشئ صفًا');
+
     const arbList = await call(env, 'GET', '/api/arb/cases', { token });
     assert.equal(arbList.status, 200);
-    assert.equal(arbList.data.total, 3, 'ملفات التحكيم السابقة تبقى متاحة');
+    assert.equal(arbList.data.total, 2, 'ملفات التحكيم السابقة تبقى متاحة');
     const estList = await call(env, 'GET', '/api/est/cases', { token });
     assert.equal(estList.status, 200, JSON.stringify(estList.data));
-    assert.equal((estList.data.cases || []).length, 3, 'ملفات التركات السابقة تبقى متاحة');
+    assert.equal((estList.data.cases || []).length, 2, 'ملفات التركات السابقة تبقى متاحة');
+    const notaryList = await call(env, 'GET', '/api/notary', { token });
+    assert.equal(notaryList.status, 200, JSON.stringify(notaryList.data));
+    assert.equal(notaryList.data.items.length, 2, 'المحررات السابقة تبقى متاحة');
+    assert.equal(notaryList.data.counts.deed, 2, 'سجل التوثيق السابق لم يُحذف');
+    assert.deepEqual(
+      notaryList.data.items.map((item) => item.doc_number).sort(),
+      ['DOC-2026-0001', 'DOC-2026-0002'],
+      'ترقيم المحررات السابقة بقي كما هو'
+    );
   } finally {
     try {
       env.DB.close();
