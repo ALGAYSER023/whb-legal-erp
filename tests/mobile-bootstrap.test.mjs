@@ -82,5 +82,9 @@ test('أول نداء لجوال المحاسب يعيد شكلًا كاملًا
   for (const bad of [null, undefined, '', [], {}, { role: 'accountant' }, { role: 'accountant', hearings: [], cases: [], tasks: [], drafts: [] }]) {
     assert.ok(mobileDataProblem(bad), `الشكل ${JSON.stringify(bad)} لم يُصنَّف خطأً`);
   }
-  fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* Windows يبقي ملف SQLite مقفولًا حتى انتهاء العملية */
+  }
 });
