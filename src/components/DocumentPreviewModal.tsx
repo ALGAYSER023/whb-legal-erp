@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export type PreviewTarget = { url: string; title?: string };
 
@@ -42,10 +42,11 @@ export default function DocumentPreviewModal({
 }) {
   const kind = kindHint && kindHint !== 'other' ? kindHint : documentKind(target.url);
   const [zoom, setZoom] = useState(100);
-  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     setZoom(100);
+    setNotice('');
   }, [target.url]);
 
   useEffect(() => {
@@ -68,67 +69,57 @@ export default function DocumentPreviewModal({
   const frameSrc = kind === 'pdf' ? `${target.url}${target.url.includes('#') ? '' : `#zoom=${zoom}`}` : target.url;
 
   /**
-   * الطباعة: الطباعة من داخل إطار PDF ممنوعة في كثير من المتصفحات (وتُفشَل
-   * صامتة في Electron). لذلك نجرّب أولًا الطباعة الأصلية عبر جسر سطح المكتب،
-   * ثم نفتح المستند في تبويب مخصص للطباعة (/viewer.html?print=1) يطبع نفسه
-   * بعد تحميله، ثم نرجع لطباعة الإطار كخيار أخير إن مُنع التبويب.
+   * الطباعة: الطباعة من داخل إطار PDF ممنوعة في كثير من المتصفحات.
+   * في سطح المكتب يطبعها النظام في نافذة مستقلة، وفي المتصفح نفتح تبويبًا
+   * واحدًا (/viewer.html?print=1) يطبع نفسه؛ لا مسار ثانٍ يفتح تبويبًا آخر.
    */
   const printDocument = async () => {
+    setNotice('');
     const desktop = (window as any).whbDesktop;
     if (typeof desktop?.printDocument === 'function') {
       try {
         const result = await desktop.printDocument(target.url);
-        /* الإلغاء من المستخدم ليس فشلًا — لا نفتح تبويبًا إضافيًا */
-        if (result?.ok !== false || result?.reason === 'cancelled') return;
+        if (result?.ok || result?.reason === 'cancelled') return;
       } catch {
-        /* نكمل إلى تبويب الطباعة */
+        /* نُظهر سبب الفشل بدل فتح نافذة أخرى */
       }
+      setNotice('تعذّرت الطباعة من التطبيق — احفظ نسخة واطبعها من الخارج.');
+      return;
     }
     const printUrl = new URL('/viewer.html', window.location.origin);
     printUrl.searchParams.set('url', target.url);
     if (target.title) printUrl.searchParams.set('title', target.title);
     printUrl.searchParams.set('print', '1');
-    const tab = window.open(printUrl.toString(), '_blank', 'noopener');
-    if (tab) return;
-    try {
-      const frame = frameRef.current;
-      frame?.contentWindow?.focus();
-      frame?.contentWindow?.print();
-    } catch {
-      window.open(target.url, '_blank', 'noopener');
-    }
+    /* بلا noopener كي نتحقق من الحجب؛ الصفحة المفتوحة من أصلنا وتفصل نفسها عن النافذة */
+    const tab = window.open(printUrl.toString(), '_blank');
+    if (tab) tab.opener = null;
+    else setNotice('اسمح بالنوافذ المنبثقة لإتمام الطباعة.');
   };
 
   /**
-   * الحفظ: ننزّل بايتات الملف ونحفظها باسمه الحقيقي (مع الامتداد).
-   * رابط <a download> وحده قد يُهمَل إذا جاء Content-Disposition: inline،
-   * أو يفتح الملف بدل تنزيله في Electron؛ لذلك نجلب الملف إلى Blob أولًا.
+   * الحفظ: نجلب بايتات الملف وننزّلها باسمه الحقيقي. لا يوجد مسار بديل يفتح
+   * الملف في تبويب إن فشل الجلب — نُظهر الخطأ فقط.
    */
   const saveCopy = async () => {
+    setNotice('');
     const fileName = downloadName(target.title, target.url);
+    let blob: Blob;
     try {
       const response = await fetch(target.url, { credentials: 'include' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = fileName;
-      link.rel = 'noopener';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      blob = await response.blob();
     } catch {
-      /* شبكة/مصادقة: نرجع إلى الرابط المباشر بدل إفشال الزر */
-      const link = document.createElement('a');
-      link.href = target.url;
-      link.download = fileName;
-      link.rel = 'noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      setNotice('تعذّر تنزيل نسخة من المستند — تحقّق من الاتصال ثم أعد المحاولة.');
+      return;
     }
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
   };
 
   return (
@@ -148,6 +139,11 @@ export default function DocumentPreviewModal({
           </strong>
 
           <div className="doc-viewer-actions">
+            {notice && (
+              <span className="muted small" role="status">
+                {notice}
+              </span>
+            )}
             {kind !== 'other' && (
               <div className="zoom">
                 <button className="btn ghost small" onClick={() => setZoom((z) => Math.max(50, z - 25))} aria-label="تصغير">
@@ -174,7 +170,6 @@ export default function DocumentPreviewModal({
         <div className="doc-viewer-body">
           {kind === 'pdf' && (
             <iframe
-              ref={frameRef}
               src={frameSrc}
               title={title}
               data-no-translate

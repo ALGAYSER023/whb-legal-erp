@@ -29,7 +29,6 @@
   <header class="bar">
     <strong class="title" id="title">عارض المستند</strong>
     <div class="actions">
-      <button id="back" title="رجوع للصفحة السابقة">→ رجوع</button>
       <button id="print" class="primary">🖨 طباعة المستند</button>
       <a id="save" class="btn" href="#" download>⤓ حفظ نسخة</a>
       <button id="close" class="close">✕ إغلاق والعودة للملف</button>
@@ -92,12 +91,9 @@
             setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
           })
           .catch(function () {
-            var link = document.createElement('a');
-            link.href = target;
-            link.download = fileName();
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
+            /* لا نفتح الملف في تبويب بديل عند فشل الجلب */
+            save.textContent = 'تعذّر التنزيل — أعد المحاولة';
+            setTimeout(function () { save.textContent = '⤓ حفظ نسخة'; }, 4000);
           });
       });
 
@@ -105,11 +101,8 @@
         /* إشارة للاختبار الآلي وللتطبيق المضيف بأن الطباعة طُلبت فعلًا */
         window.dispatchEvent(new CustomEvent('whb:print-requested'));
         try { frame.contentWindow.focus(); frame.contentWindow.print(); }
-        catch (e) { window.open(target, '_blank'); }
+        catch (e) { window.print(); }
       }
-      document.getElementById('back').addEventListener('click', function () {
-        try { frame.contentWindow.history.back(); } catch (e) { /* لا سجل داخل الإطار */ }
-      });
       document.getElementById('print').addEventListener('click', doPrint);
 
       /* تبويب الطباعة المخصص: يطبع تلقائيًا بعد تحميل المستند.

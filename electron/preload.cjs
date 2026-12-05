@@ -8,7 +8,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('whbDesktop', {
   exportPdf: (url, filename) => ipcRenderer.invoke('whb:export-pdf', { url, filename }),
   /* طباعة مستند واحد في نافذة مستقلة بدل الطباعة من داخل إطار PDF */
-  printDocument: (url, title) => ipcRenderer.invoke('whb:print-document', { url, title }),
+  printDocument: (url) => ipcRenderer.invoke('whb:print-document', { url }),
   windowControls: {
     minimize: () => ipcRenderer.send('whb:window-minimize'),
     toggleMaximize: () => ipcRenderer.send('whb:window-toggle-maximize'),

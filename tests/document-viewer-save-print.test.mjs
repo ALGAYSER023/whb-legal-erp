@@ -1,7 +1,8 @@
 /**
  * اختبار Chromium لزرّي العارض: «حفظ نسخة» ينزّل بايتات الملف نفسه من
- * /api/files بالاسم والامتداد الصحيحين، و/viewer.html?print=1 يطلب الطباعة
- * تلقائيًا بعد تحميل المستند (حتى لو لم يُطلق إطار PDF حدث load).
+ * /api/files بالاسم والامتداد الصحيحين دون مغادرة الصفحة أو فتح الملف،
+ * و«طباعة المستند» تفتح تبويبًا واحدًا يطلب الطباعة مرة واحدة بعد التحميل
+ * (حتى لو لم يُطلق إطار PDF حدث load)، وviewer.html دون ?print=1 لا يطبع.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -260,39 +261,42 @@ test('حفظ نسخة ينزّل PDF من /api/files بالاسم والامتد
       assert.equal(sha256(streamedBytes), sha256(sourceBytes), 'ملف التنزيل على القرص يختلف عن /api/files');
     }
 
-    /* ---- 2) إغلاق العارض ثم وضع الطباعة في تبويب مستقل ---- */
-    await page.keyboard.press('Escape');
-    await page.locator('.doc-viewer').waitFor({ state: 'detached', timeout: 5000 });
+    /* الحفظ لا يفتح الملف ولا يغادر الصفحة */
+    assert.equal(new URL(page.url()).pathname, '/clients', 'الحفظ غادر صفحة القضية');
 
-    const printCount = async (target, ms) => {
-      const p = await context.newPage();
-      await p.addInitScript(() => {
-        window.__whbPrintRequests = 0;
-        window.addEventListener('whb:print-requested', () => {
-          window.__whbPrintRequests += 1;
-        });
+    /* ---- 2) الطباعة من العارض: تبويب واحد فقط يطلب الطباعة مرة واحدة ---- */
+    await context.addInitScript(() => {
+      window.__whbPrintRequests = 0;
+      window.addEventListener('whb:print-requested', () => {
+        window.__whbPrintRequests += 1;
       });
-      await p.goto(target, { waitUntil: 'load' });
-      await p.waitForTimeout(ms);
-      const count = await p.evaluate(() => window.__whbPrintRequests);
-      const frameSrc = await p.evaluate(() => document.querySelector('iframe')?.getAttribute('src') || '');
-      await p.close();
-      return { count, frameSrc };
-    };
+    });
+    const beforePrint = context.pages().length;
+    const popupPromise = context.waitForEvent('page', { timeout: 10000 }).catch(() => null);
+    await page.getByRole('button', { name: /طباعة المستند/ }).click();
+    const popup = await popupPromise;
+    assert.ok(popup, 'لم يُفتح تبويب الطباعة');
+    await popup.waitForLoadState('load').catch(() => {});
+    await popup.waitForTimeout(3000);
+    assert.equal(context.pages().length, beforePrint + 1, 'الطباعة فتحت أكثر من تبويب');
+    assert.equal(new URL(page.url()).pathname, '/clients', 'الطباعة غادرت صفحة القضية');
+    assert.equal(await popup.evaluate(() => window.__whbPrintRequests), 1, 'تبويب الطباعة لم يطلب الطباعة مرة واحدة');
+    assert.match(
+      await popup.evaluate(() => document.querySelector('iframe')?.getAttribute('src') || ''),
+      /\/api\/files\/.*\.pdf$/i,
+      'تبويب الطباعة لا يعرض المستند'
+    );
 
-    const printUrl =
-      `${base}/viewer.html?url=${encodeURIComponent(fileUrl(pdfKey))}` +
-      `&title=${encodeURIComponent('ملف القضية للطباعة')}&print=1`;
-
-    const auto = await printCount(printUrl, 3000);
-    assert.match(auto.frameSrc, /\/api\/files\/.*\.pdf$/i, 'تبويب الطباعة لا يعرض المستند');
-    assert.equal(auto.count, 1, 'viewer.html?print=1 لم يطلب الطباعة تلقائيًا بعد التحميل');
-
-    const plainUrl =
-      `${base}/viewer.html?url=${encodeURIComponent(fileUrl(pdfKey))}` +
-      `&title=${encodeURIComponent('ملف القضية للطباعة')}`;
-    const plain = await printCount(plainUrl, 3000);
-    assert.equal(plain.count, 0, 'الطباعة طُلبت دون ?print=1');
+    /* ---- 3) وضع الطباعة دون ?print=1 لا يطبع ---- */
+    const plain = await context.newPage();
+    await plain.goto(
+      `${base}/viewer.html?url=${encodeURIComponent(fileUrl(pdfKey))}&title=${encodeURIComponent('ملف القضية للطباعة')}`,
+      { waitUntil: 'load' }
+    );
+    await plain.waitForTimeout(3000);
+    assert.equal(await plain.evaluate(() => window.__whbPrintRequests), 0, 'الطباعة طُلبت دون ?print=1');
+    await plain.close();
+    await popup.close();
   } finally {
     if (browser) await browser.close().catch(() => {});
     if (child && child.exitCode == null) {
