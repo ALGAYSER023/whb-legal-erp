@@ -9,6 +9,7 @@ import { offlineLicenseStatus, normalizeHardwareId, isHardwareId } from '../../.
 
 const DEVICE_KEY = 'whb.device.identity.v1';
 const LICENSE_KEY = 'whb.local.license.key';
+const TRIAL_KEY = 'whb.local.trial.started_at';
 const FALLBACK_DEVICE_KEY = 'whb.local.device.id';
 
 type DeviceInfo = { hardwareId: string; deviceName: string };
@@ -76,6 +77,18 @@ export async function deviceIdentity(): Promise<DeviceInfo> {
   return cached;
 }
 
+async function trialStart(caseCount: number): Promise<string> {
+  const existing = await storedValue(TRIAL_KEY);
+  if (existing && Number.isFinite(Date.parse(existing))) return existing;
+  /* ترقية جهاز فيه بيانات سابقة: لا نحجب عنه التطبيق؛ تبدأ التجربة من الآن. */
+  if (caseCount > 0) {
+    const migrated = new Date().toISOString();
+    await storeValue(TRIAL_KEY, migrated);
+    return migrated;
+  }
+  return '';
+}
+
 export async function localLicenseStatus(caseCount = 0) {
   const device = await deviceIdentity();
   const key = await storedValue(LICENSE_KEY);
@@ -84,7 +97,17 @@ export async function localLicenseStatus(caseCount = 0) {
     hardwareId: device.hardwareId,
     deviceName: device.deviceName,
     caseCount,
+    trialStartedAt: await trialStart(caseCount),
   });
+}
+
+/** يبدأ العد التنازلي للتجربة مرة واحدة فقط؛ لا يعيد ضبطه عند إعادة الفتح. */
+export async function startLocalTrial(caseCount = 0) {
+  const existing = await storedValue(TRIAL_KEY);
+  if (!existing || !Number.isFinite(Date.parse(existing))) {
+    await storeValue(TRIAL_KEY, new Date().toISOString());
+  }
+  return localLicenseStatus(caseCount);
 }
 
 export async function activateLocalLicense(text: string, caseCount = 0) {
@@ -94,6 +117,7 @@ export async function activateLocalLicense(text: string, caseCount = 0) {
     hardwareId: device.hardwareId,
     deviceName: device.deviceName,
     caseCount,
+    trialStartedAt: await trialStart(caseCount),
   });
   if (!checked.licensed) throw new Error(checked.message || 'تعذّر تفعيل التطبيق');
   await storeValue(LICENSE_KEY, String(text || '').trim());

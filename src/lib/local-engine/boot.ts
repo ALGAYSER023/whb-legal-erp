@@ -47,6 +47,10 @@ async function localLicenseResponse(
       const status = await mod.activateLocalLicense(String(body?.key || ''), await caseCount());
       return json(status);
     }
+    if (new URL(request.url).pathname === '/api/license/trial') {
+      const status = await mod.startLocalTrial(await caseCount());
+      return json(status);
+    }
     return json(await mod.localLicenseStatus(await caseCount()));
   } catch (error: any) {
     return json({ error: error?.message || 'تعذّر تفعيل التطبيق' }, 400);
@@ -63,25 +67,33 @@ export function localEngineEnabled(): boolean {
 }
 
 let installed = false;
+let enginePromise: Promise<any> | null = null;
+
+/**
+ * المحرّك المحلي الواحد للتطبيق — تستخدمه واجهة النسخ الاحتياطي أيضًا،
+ * فلا تُفتح قاعدة ثانية على ملفات IndexedDB نفسها.
+ */
+export function loadLocalEngine(): Promise<any> {
+  if (!localEngineEnabled()) {
+    return Promise.reject(new Error('المكتب المستقل غير مفعّل على هذا الجهاز'));
+  }
+  if (!enginePromise) {
+    enginePromise = import('./browser.js')
+      .then((module) => module.createBrowserEngine())
+      .catch((error) => {
+        enginePromise = null;
+        throw error;
+      });
+  }
+  return enginePromise;
+}
 
 export function installLocalEngine(): void {
   if (installed || typeof window === 'undefined' || !localEngineEnabled()) return;
   installed = true;
 
   const originalFetch = window.fetch.bind(window);
-  let enginePromise: Promise<any> | null = null;
-
-  const getEngine = () => {
-    if (!enginePromise) {
-      enginePromise = import('./browser.js')
-        .then((module) => module.createBrowserEngine())
-        .catch((error) => {
-          enginePromise = null;
-          throw error;
-        });
-    }
-    return enginePromise;
-  };
+  const getEngine = () => loadLocalEngine();
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     let url: URL;
@@ -91,7 +103,11 @@ export function installLocalEngine(): void {
       return originalFetch(input, init);
     }
     if (!url.pathname.startsWith('/api/')) return originalFetch(input, init);
-    if (url.pathname === '/api/license' || url.pathname === '/api/license/activate') {
+    if (
+      url.pathname === '/api/license' ||
+      url.pathname === '/api/license/activate' ||
+      url.pathname === '/api/license/trial'
+    ) {
       return localLicenseResponse(input, init, getEngine);
     }
     if (SERVER_ONLY_ROUTES.some((pattern) => pattern.test(url.pathname))) {

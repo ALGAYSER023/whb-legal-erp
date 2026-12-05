@@ -4,7 +4,7 @@ import { useAuth } from './lib/auth';
 import { api } from './lib/api';
 import { NAV, ROLE_LABELS, navForProfession } from '../shared/modules.js';
 import { professionInfo } from '../shared/professions.js';
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronLeft, Home, Menu, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, ChevronDown, ChevronLeft, DatabaseBackup, Home, Menu, Users, X } from 'lucide-react';
 import NavIcon from './components/NavIcon';
 import DesktopTitlebar from './components/DesktopTitlebar';
 import Breadcrumbs from './components/Breadcrumbs';
@@ -12,6 +12,7 @@ import BrandLogo, { BrandMark } from './components/BrandLogo';
 import LicenseNotice from './components/LicenseNotice';
 import TrialActivationModal from './components/TrialActivationModal';
 import NotificationBell from './components/NotificationBell';
+import AppLockGate from './components/AppLockGate';
 import OfficeLinks from './components/OfficeLinks';
 import LanguageSwitch from './components/LanguageSwitch';
 import { useI18n } from './lib/i18n';
@@ -32,7 +33,7 @@ import InviteLanding from './pages/InviteLanding';
 import ClientPage from './pages/ClientPage';
 import Welcome from './pages/Welcome';
 import { handleInviteUrl } from './lib/invite';
-import { readAppMode } from './lib/app-mode';
+import { appModeLabel, readAppMode } from './lib/app-mode';
 
 /** مسارات تبقى متاحة قبل اختيار وضع التشغيل (دعوة، ربط خادم، بوابة ميدان) */
 const MODE_FREE_PATHS = new Set(['/invite', '/connect', '/field']);
@@ -51,6 +52,7 @@ const Settings = lazy(() => import('./pages/Settings'));
 const DraftsPage = lazy(() => import('./pages/DraftsPage'));
 const LegalLibraryPage = lazy(() => import('./pages/LegalLibraryPage'));
 const NotaryPage = lazy(() => import('./pages/NotaryPage'));
+const BackupPage = lazy(() => import('./pages/BackupPage'));
 
 function RouteFallback() {
   return (
@@ -130,6 +132,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <DocumentViewerProvider>
+    <AppLockGate>
     <div className={desktop ? 'desktop-shell' : undefined}>
       {desktop && <DesktopTitlebar />}
       <div className="app">
@@ -258,6 +261,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       </main>
       </div>
     </div>
+    </AppLockGate>
     </DocumentViewerProvider>
   );
 }
@@ -269,7 +273,11 @@ function NativeShell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const { t, language } = useI18n();
   const [drawer, setDrawer] = useState(false);
-  const visibleNav = navForProfession(professionInfo(settings?.profession).id);
+  const appMode = readAppMode();
+  const standalone = appMode === 'standalone';
+  const modeLabel = t(appModeLabel(appMode));
+  /* المكتب المستقل يعرض كل أقسام النظام التي تسمح بها صلاحيات المدير، لا أقسام صفة واحدة. */
+  const visibleNav = standalone ? NAV : navForProfession(professionInfo(settings?.profession).id);
   const allowed = (path: string) => {
     if (path === '/' || path === '/mobile') return true;
     if (path === '/settings') return user?.role === 'admin';
@@ -288,6 +296,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
   };
   return (
     <DocumentViewerProvider>
+    <AppLockGate>
     <div className="native-shell">
       <header className="native-bar">
         <button
@@ -317,11 +326,21 @@ function NativeShell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
         </div>
+        <span
+          className={`native-mode-badge ${appMode || 'unset'}`}
+          title={t('وضع التشغيل على هذا الجهاز')}
+          aria-label={`${t('وضع التشغيل')}: ${modeLabel}`}
+        >
+          {standalone ? <Building2 size={12} /> : appMode === 'team' ? <Users size={12} /> : null}
+          {modeLabel}
+        </span>
         <div className="native-actions">
           <LanguageSwitch compact />
-          <button type="button" className="btn ghost small" onClick={() => navigate('/connect')}>
-            {t('الاتصال')}
-          </button>
+          {!standalone && (
+            <button type="button" className="btn ghost small" onClick={() => navigate('/connect')}>
+              {t('الاتصال')}
+            </button>
+          )}
           <button type="button" className="btn ghost small" onClick={() => logout()}> {t('خروج')} </button>
         </div>
         {user?.full_name && <span className="native-user muted small" data-no-translate>{user.full_name}</span>}
@@ -336,6 +355,16 @@ function NativeShell({ children }: { children: React.ReactNode }) {
                 <X size={16} />
               </button>
             </div>
+            {standalone && (
+              <button
+                type="button"
+                className={`native-nav-item${active('/backup') ? ' active' : ''}`}
+                onClick={() => go('/backup')}
+              >
+                <DatabaseBackup size={18} />
+                <span>{t('النسخ الاحتياطي والاسترجاع')}</span>
+              </button>
+            )}
             {visibleNav.filter(allowedItem).map((item: any) =>
               item.children ? (
                 <div key={item.path} className="native-nav-group">
@@ -368,9 +397,15 @@ function NativeShell({ children }: { children: React.ReactNode }) {
               <button type="button" className="btn ghost small" onClick={() => { setDrawer(false); navigate('/activate'); }}>
                 {license?.trial ? t('تفعيل النسخة') : t('الترخيص')}
               </button>
-              <button type="button" className="btn ghost small" onClick={() => { setDrawer(false); navigate('/connect'); }}>
-                {t('الاتصال بخادم المكتب')}
-              </button>
+              {standalone ? (
+                <p className="native-mode-note">
+                  {t('وضع المكتب المستقل — لا اتصال بخادم خارجي.')}
+                </p>
+              ) : (
+                <button type="button" className="btn ghost small" onClick={() => { setDrawer(false); navigate('/connect'); }}>
+                  {t('الاتصال بخادم المكتب')}
+                </button>
+              )}
             </div>
           </aside>
         </div>
@@ -384,6 +419,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
         <OfficeLinks />
       </footer>
     </div>
+    </AppLockGate>
     </DocumentViewerProvider>
   );
 }
@@ -420,15 +456,22 @@ export default function App() {
 
   /* تطبيق أندرويد المستقل: يبدأ من /mobile، ويطلب ربط الخادم قبل أي شيء */
   if (isNativeApp()) {
-    /* تطبيق الجوال يفتح دائمًا على شاشة الدخول؛ الاكتشاف يتم في الخلفية بلا QR. */
-    if (license && !license.licensed && !license.read_only) return <Activate status={license} />;
+    /* أول تشغيل لمكتب مستقل: شاشة التفعيل أولًا، وفيها بدء التجربة أو إدخال الكود. */
+    const standaloneDevice = readAppMode() === 'standalone';
+    if (
+      license &&
+      (!license.licensed || (standaloneDevice && license.activation_required)) &&
+      !license.read_only
+    ) {
+      return <Activate status={license} />;
+    }
     if (needsSetup) return <Setup />;
     if (!user) {
       return (
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/connect" element={<Connect />} />
-            <Route path="/field" element={<FieldPortal />} />
+            <Route path="/field" element={<AppLockGate><FieldPortal /></AppLockGate>} />
             <Route path="*" element={<Login />} />
           </Routes>
         </Suspense>
@@ -438,7 +481,7 @@ export default function App() {
       <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route path="/connect" element={<Connect />} />
-        <Route path="/field" element={<FieldPortal />} />
+        <Route path="/field" element={<AppLockGate><FieldPortal /></AppLockGate>} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="/" element={<NativeShell><Dashboard /></NativeShell>} />
         <Route path="/clients" element={<NativeShell><ModulePage moduleKey="clients" /></NativeShell>} />
@@ -454,6 +497,7 @@ export default function App() {
         <Route path="/documents" element={<NativeShell><ModulePage moduleKey="documents" /></NativeShell>} />
         <Route path="/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
         <Route path="/mobile" element={<NativeShell><MobileApp /></NativeShell>} />
+        <Route path="/backup" element={<NativeShell><BackupPage /></NativeShell>} />
         <Route path="/mobile/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
         <Route path="/mobile/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
         <Route path="/settings" element={<NativeShell><Settings /></NativeShell>} />
@@ -467,7 +511,7 @@ export default function App() {
   if (needsSetup) return <Setup />;
 
   /* بوابة الميدان شاشة مستقلة: تُفتح بمسارها قبل أي جلسة مكتب */
-  if (location.pathname === '/field') return <FieldPortal />;
+  if (location.pathname === '/field') return <AppLockGate><FieldPortal /></AppLockGate>;
 
   if (!user) return <Login />;
 

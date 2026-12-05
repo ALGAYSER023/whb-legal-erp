@@ -36,6 +36,9 @@ export type LicenseStatus = {
   device_name?: string | null;
   trial?: boolean;
   trial_days_left?: number | null;
+  trial_started_at?: string | null;
+  trial_expired?: boolean;
+  activation_required?: boolean;
   trial_limit?: number | null;
   free_cases_limit?: number | null;
   free_cases_used?: number | null;

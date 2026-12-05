@@ -44,8 +44,21 @@ export async function createLocalEngine({
     env,
     DB,
     FILES,
+    driver,
+    store,
     /** كل مسارات /api كما هي، على الجهاز */
     fetch: (request) => worker.fetch(request, env),
+    /** بايتات قاعدة SQLite الحالية للنسخ الاحتياطي. */
+    exportDatabase: () => driver.export(),
+    /** استبدال قاعدة البيانات بعد التحقق من بصمتها. */
+    async importDatabase(bytes) {
+      if (typeof driver.replace !== 'function') throw new Error('مشغّل SQLite لا يدعم استعادة القاعدة');
+      await driver.replace(bytes);
+    },
+    /** تبديل مفتاح تشفير المرفقات (بعد استعادة المفاتيح). */
+    setFileCrypto(nextCrypto) {
+      if (typeof FILES.setCrypto === 'function') FILES.setCrypto(nextCrypto);
+    },
     async close() {
       await driver.close?.();
     },

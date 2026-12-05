@@ -13,6 +13,7 @@ import { ROLE_LABELS } from '../../shared/modules.js';
 import BrandLogo, { SupportContact } from '../components/BrandLogo';
 import OfficeLinks from '../components/OfficeLinks';
 import AppModeCard from '../components/AppModeCard';
+import AppLockSettings from '../components/AppLockSettings';
 import { BRAND } from '../../shared/brand.js';
 
 const SETTINGS_TABS = ['office', 'staff', 'security', 'reminders', 'remote', 'db', 'about'] as const;
@@ -842,6 +843,7 @@ export default function Settings() {
       )}
 
       {tab === 'security' && (
+        <>
         <form className="card" onSubmit={changePassword}>
           <h3>تغيير كلمة المرور</h3>
           <div className="form-grid">
@@ -872,6 +874,8 @@ export default function Settings() {
             <button className="btn primary">تحديث كلمة المرور</button>
           </footer>
         </form>
+        <AppLockSettings />
+        </>
       )}
 
       {tab === 'reminders' && isAdmin && (

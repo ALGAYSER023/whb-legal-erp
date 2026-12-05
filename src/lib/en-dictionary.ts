@@ -121,6 +121,13 @@ const LEGAL_EN: Record<string, string> = {
   'قضايا عام': 'General cases',
   'القضايا عام': 'General cases',
   'التوثيق والمحررات': 'Notarisation & deeds',
+  'وضع التشغيل': 'Operating mode',
+  'وضع التشغيل على هذا الجهاز': 'Operating mode on this device',
+  'وضع المكتب المستقل': 'Standalone office mode',
+  'وضع المكتب المستقل — لا اتصال بخادم خارجي.': 'Standalone office mode — no external office server connection.',
+  'هذا الجهاز يدير بياناته بنفسه، ولا يحتاج الاتصال بخادم مكتب خارجي. لتبديل الوضع إلى «عضو فريق» استخدم الإعدادات ← حول النظام.':
+    'This device manages its own data and does not need an external office server. To switch to Team member, use Settings → About.',
+  'العودة إلى النظام': 'Back to the system',
   'مكتب محاماة واستشارات قانونية': 'Law office & legal consultancy',
   'أمين شرعي معتمد (توثيق وقسمة)': 'Certified Sharia notary (deeds & estate division)',
   'محكّم معتمد / مركز تحكيم': 'Certified arbitrator / arbitration centre',

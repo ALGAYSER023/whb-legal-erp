@@ -12,6 +12,8 @@ import MobileClerkSessions from '../components/MobileClerkSessions';
 import MobileArchive from '../components/MobileArchive';
 import MobileSmartUpload from '../components/MobileSmartUpload';
 import MobileFieldWorkspace from '../components/MobileFieldWorkspace';
+import AppLockSettings from '../components/AppLockSettings';
+import StandaloneBackup from '../components/StandaloneBackup';
 import BrandLogo from '../components/BrandLogo';
 import { BRAND } from '../../shared/brand.js';
 import { ROLE_LABELS } from '../../shared/modules.js';
@@ -211,6 +213,10 @@ export default function MobileApp() {
           </button>
         </section>
       )}
+
+      <StandaloneBackup />
+
+      <AppLockSettings compact />
 
       <InstallCard />
 

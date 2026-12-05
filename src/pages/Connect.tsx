@@ -10,6 +10,7 @@ import {
   saveServerUrl,
   serverFromQr,
 } from '../lib/connection';
+import { readAppMode } from '../lib/app-mode';
 
 /**
  * شاشة إعداد اتصال الهاتف بخادم المكتب.
@@ -20,6 +21,7 @@ import {
  * ولا إرسال أي إطار إلى خادم — التفكيك يجري داخل الجهاز عبر jsQR.
  */
 export default function Connect() {
+  const standalone = readAppMode() === 'standalone';
   const current = getServerUrl();
   const [url, setUrl] = useState(current);
   const [message, setMessage] = useState('');
@@ -208,6 +210,23 @@ export default function Connect() {
     setMessage('فُصل الاتصال. أدخل عنوان الخادم أو امسح الباركود.');
     window.location.reload();
   };
+
+  if (standalone) {
+    return (
+      <div className="auth-wrap">
+        <div className="auth-card connect-card">
+          <div className="auth-lang-row"><LanguageSwitch /></div>
+          <div className="brand-mark large">و</div>
+          <h1>وضع المكتب المستقل</h1>
+          <p className="muted">
+            هذا الجهاز يدير بياناته بنفسه، ولا يحتاج الاتصال بخادم مكتب خارجي. لتبديل الوضع إلى «عضو فريق»
+            استخدم الإعدادات ← حول النظام.
+          </p>
+          <a className="btn primary wide" href="/">العودة إلى النظام</a>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="auth-wrap">

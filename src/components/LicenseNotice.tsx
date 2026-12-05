@@ -25,16 +25,18 @@ export default function LicenseNotice() {
   if (license.trial) {
     const left = Number(license.free_cases_left) || 0;
     const limit = Number(license.free_cases_limit) || 8;
-    const exhausted = left === 0;
+    const daysLeft = Number(license.trial_days_left ?? 7);
+    const exhausted = Boolean(license.trial_expired) || left === 0;
+    const title = license.activation_required
+      ? 'ابدأ التجربة المجانية (7 أيام) أو فعّل النسخة الكاملة'
+      : exhausted
+        ? `انتهت الفترة التجريبية (${limit} قضايا أو 7 أيام) — السجلات الحالية محفوظة ومتاحة، والجديد يحتاج تفعيلًا.`
+        : `نسخة تجريبية مجانية — متبقي ${daysLeft} يومًا و${left} من ${limit} قضايا/محررات`;
     return (
       <div className={`license-notice trial-banner${exhausted ? ' exhausted' : ''}`} role="status">
         <div className="license-notice-head">
           <BrandMark size={34} />
-          <strong>
-            {exhausted
-              ? `انتهت القضايا والمحررات المجانية (${limit}) — السجلات الحالية محفوظة ومتاحة، والجديد يحتاج تفعيلًا.`
-              : `نسخة تجريبية مجانية — متبقي لك ${left} من ${limit} قضايا/محررات مجانية`}
-          </strong>
+          <strong>{title}</strong>
         </div>
         <div className="support-actions">
           <span className="trial-sep" aria-hidden="true">|</span>

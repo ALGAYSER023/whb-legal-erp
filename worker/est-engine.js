@@ -2096,6 +2096,116 @@ export async function handleEstRoutes(ctx) {
     return ok(await estDeadlineAlerts(env));
   }
 
+  /* ---------------- فحص سلامة تقارير الميدان (قراءة فقط) ---------------- */
+  if (seg[2] === 'reports' && seg[3] === 'integrity' && !seg[4] && method === 'GET') {
+    const rows = await loadAll(
+      env,
+      `SELECT r.id, r.case_id, r.kind, r.status, r.pdf_key, r.pdf_sha256, r.pdf_size,
+              r.pdf_version, r.pdf_generated_at, r.updated_at,
+              c.case_no, c.deceased_name, c.subject
+         FROM est_field_reports r
+         JOIN est_cases c ON c.id = r.case_id
+         ${isEstateFieldUser(user) ? `WHERE ${estateFieldScope}` : ''}
+         ORDER BY c.case_no, r.kind`,
+      ...(isEstateFieldUser(user) ? [user.id, user.username || '', user.name || ''] : [])
+    );
+
+    const items = [];
+    const counts = {
+      cases: 0,
+      reports: rows.length,
+      with_pdf: 0,
+      ok: 0,
+      missing: 0,
+      replaced: 0,
+      not_generated: 0,
+      record_incomplete: 0,
+      archive_mismatch: 0,
+    };
+    const seenCases = new Set();
+
+    for (const row of rows) {
+      seenCases.add(row.case_id);
+      const recordedSha = String(row.pdf_sha256 || '');
+      const recordedSize = Number(row.pdf_size || 0);
+      /* قراءة فقط: لا استدعاء لتوليد PDF ولا كتابة في المخزن أو قاعدة البيانات. */
+      let bytes = null;
+      if (row.pdf_key && env?.FILES?.get) {
+        const object = await env.FILES.get(row.pdf_key).catch(() => null);
+        if (object) bytes = await objectBytes(object);
+      }
+      const actualSha = bytes ? await sha256Hex(bytes) : '';
+      const actualSize = bytes ? bytes.length : 0;
+      const archived = row.pdf_key
+        ? await env.DB.prepare('SELECT id, arc_id, sha256 FROM arc_documents WHERE file_key = ?')
+            .bind(row.pdf_key)
+            .first()
+            .catch(() => null)
+        : null;
+      const archiveMatch = archived ? archived.sha256 === recordedSha : null;
+
+      let integrityStatus = 'ok';
+      let reason = '';
+      if (!row.pdf_key) {
+        integrityStatus = 'not_generated';
+        reason = 'لا توجد نسخة PDF مرتبطة بالتقرير';
+      } else {
+        counts.with_pdf += 1;
+        if (!bytes) {
+          integrityStatus = 'missing';
+          reason = 'ملف PDF غير موجود في المخزن';
+        } else if (!recordedSha) {
+          integrityStatus = 'record_incomplete';
+          reason = 'سجل التقرير لا يحمل بصمة للملف';
+        } else if (actualSha !== recordedSha || (recordedSize > 0 && actualSize !== recordedSize)) {
+          integrityStatus = 'replaced';
+          reason = 'بصمة الملف أو حجمه لا يطابق سجل التقرير';
+        } else if (archived && !archiveMatch) {
+          integrityStatus = 'archive_mismatch';
+          reason = 'بصمة وثيقة الأرشيف لا تطابق سجل التقرير';
+        }
+      }
+      counts[integrityStatus] += 1;
+
+      items.push({
+        report_id: row.id,
+        case_id: row.case_id,
+        case_no: row.case_no,
+        deceased_name: row.deceased_name,
+        subject: row.subject,
+        kind: row.kind,
+        title: fieldReportSpec(row.kind).label,
+        report_status: row.status || '',
+        pdf_key: row.pdf_key || '',
+        pdf_version: Number(row.pdf_version || 0),
+        pdf_generated_at: row.pdf_generated_at || '',
+        recorded_sha256: recordedSha,
+        recorded_size: recordedSize,
+        actual_sha256: actualSha,
+        actual_size: actualSize,
+        archive: archived
+          ? { id: archived.id, arc_id: archived.arc_id, sha256: archived.sha256 || '', match: archiveMatch }
+          : null,
+        status: integrityStatus,
+        ok: integrityStatus === 'ok',
+        reason,
+      });
+    }
+
+    counts.cases = seenCases.size;
+    const issues = items.filter((item) => item.status !== 'ok' && item.status !== 'not_generated');
+    return ok({
+      ok: issues.length === 0,
+      read_only: true,
+      checked_at: stamp(),
+      totals: counts,
+      items,
+      issues,
+      missing: issues.filter((item) => item.status === 'missing'),
+      replaced: issues.filter((item) => item.status === 'replaced'),
+    });
+  }
+
   /* معاينة فورية لحاسبة المواريث داخل شاشة الفتح (محاكي القسمة) */
   if (seg[2] === 'preview' && method === 'POST') {
     const body = await request.json().catch(() => ({}));

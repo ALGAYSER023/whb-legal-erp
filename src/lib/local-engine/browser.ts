@@ -100,10 +100,11 @@ export async function createBrowserEngine() {
   };
 
   driver = await createWasmDriver({ bytes: persisted, onWrite: scheduleSave });
+  let activeFileKey = toBase64(await fileKey());
   const engine = await createLocalEngine({
     driver,
     store,
-    fileCrypto: await createFileCrypto(await fileKey()),
+    fileCrypto: await createFileCrypto(fromBase64(activeFileKey)),
     /* النسخة التجريبية: 8 قضايا، والبوابة يفرضها worker قبل الإدراج */
     license: { trial: true, trial_limit: 8, office: '' },
   });
@@ -118,5 +119,26 @@ export async function createBrowserEngine() {
   }
 
   /* علامة صريحة لحارس الحزمة: هذا chunk محرّك الجهاز لا الحزمة الرئيسية */
-  return { ...engine, flush, engineTag: 'whb-local-engine' };
+  return {
+    ...engine,
+    flush,
+    engineTag: 'whb-local-engine',
+    /** المفتاح الحالي بصيغة base64 لملف النسخة الاحتياطية. */
+    async exportFileKey() {
+      return activeFileKey;
+    },
+    /** استعادة مفتاح المرفقات ثم إعادة تشفيرها عند استرجاع ZIP المستندات. */
+    async setFileKey(value: string) {
+      const bytes = fromBase64(String(value || ''));
+      if (bytes.length !== 32) throw new Error('مفتاح الملفات في النسخة ليس 32 بايت');
+      activeFileKey = toBase64(bytes);
+      engine.setFileCrypto(await createFileCrypto(bytes));
+      await writeStoredKey(activeFileKey);
+    },
+    /** استبدال القاعدة وحفظ لقطة فورية بدل انتظار المؤقت. */
+    async importDatabase(bytes: Uint8Array) {
+      await engine.importDatabase(bytes);
+      await flush();
+    },
+  };
 }

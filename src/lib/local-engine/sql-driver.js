@@ -32,7 +32,7 @@ function rowsFromStatement(statement) {
  * @param {{ bytes?: Uint8Array | null, onWrite?: (() => void) | null }} [options]
  */
 export function createSqlJsDriver(SQL, { bytes = null, onWrite = null } = {}) {
-  const db = bytes && bytes.length ? new SQL.Database(bytes) : new SQL.Database();
+  let db = bytes && bytes.length ? new SQL.Database(bytes) : new SQL.Database();
   const notify = () => {
     if (onWrite) onWrite();
   };
@@ -80,6 +80,25 @@ export function createSqlJsDriver(SQL, { bytes = null, onWrite = null } = {}) {
     /** بايتات القاعدة كاملة — للحفظ الدوري في تخزين الجهاز */
     export() {
       return db.export();
+    },
+    /** استبدال القاعدة ببايتات نسخة سبق التحقق من سلامتها. */
+    async replace(nextBytes) {
+      if (!nextBytes?.length) throw new Error('بايتات قاعدة البيانات فارغة');
+      const previous = db;
+      const next = new SQL.Database(nextBytes);
+      try {
+        next.exec('SELECT COUNT(*) FROM sqlite_master');
+      } catch (error) {
+        next.close();
+        throw new Error(`قاعدة البيانات المستعادة غير صالحة: ${error?.message || error}`);
+      }
+      db = next;
+      try {
+        previous.close();
+      } catch {
+        /* القاعدة السابقة قد تكون مغلقة */
+      }
+      notify();
     },
     async transaction(fn) {
       db.run('BEGIN');

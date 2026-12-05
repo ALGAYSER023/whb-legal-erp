@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { PROFESSIONS } from '../../shared/professions.js';
 import LanguageSwitch from '../components/LanguageSwitch';
+import StandaloneRestore from '../components/StandaloneRestore';
 
 export default function Setup() {
   const { refresh } = useAuth();
@@ -62,6 +63,7 @@ export default function Setup() {
           {busy ? 'جارٍ التهيئة…' : 'إنشاء الحساب والدخول'}
         </button>
       </form>
+      <StandaloneRestore />
     </div>
   );
 }

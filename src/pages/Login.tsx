@@ -20,11 +20,13 @@ import { handleInviteUrl } from '../lib/invite';
 import BrandLogo from '../components/BrandLogo';
 import LanguageSwitch from '../components/LanguageSwitch';
 import { useI18n } from '../lib/i18n';
+import { readAppMode } from '../lib/app-mode';
 
 export default function Login() {
   const { refresh, offlineLogin } = useAuth();
   const { t } = useI18n();
   const native = isNativeApp();
+  const standalone = readAppMode() === 'standalone';
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -219,7 +221,7 @@ export default function Login() {
           </>
         )}
 
-        {native && (
+        {native && !standalone && (
           <div className="native-login-advanced">
             <button
               type="button"

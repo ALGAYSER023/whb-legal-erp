@@ -88,6 +88,8 @@ export default function MobileFieldWorkspace({
   const [form, setForm] = useState<any>(() => (role === 'appraiser' ? emptyValuation() : emptySurvey()));
   const [busy, setBusy] = useState('');
   const [status, setStatus] = useState('');
+  const [pdfCheck, setPdfCheck] = useState<any>(null);
+  const [checkingPdf, setCheckingPdf] = useState(false);
 
   useEffect(() => {
     if (!caseId && cases[0]) setCaseId(cases[0].id);
@@ -158,6 +160,19 @@ export default function MobileFieldWorkspace({
       }
     } finally {
       setBusy('');
+    }
+  };
+
+  const verifyPdf = async () => {
+    if (!caseId) return;
+    setCheckingPdf(true);
+    setPdfCheck(null);
+    try {
+      setPdfCheck(await api.get(`/est/cases/${caseId}/${reportKind}/verify`));
+    } catch (e: any) {
+      flash(e?.message || 'تعذر التحقق من بصمة PDF');
+    } finally {
+      setCheckingPdf(false);
     }
   };
 
@@ -251,6 +266,28 @@ export default function MobileFieldWorkspace({
       )}
 
       {status && <div className="ok">{status}</div>}
+      {pdfCheck &&
+        (pdfCheck.ok ? (
+          <div className="ok small field-pdf-check">
+            ✓ بصمة PDF مطابقة لسجل التقرير · نسخة {pdfCheck.pdf_version || '—'} ·{' '}
+            <span dir="ltr">{String(pdfCheck.pdf_sha256 || '').slice(0, 16)}…</span>
+            {pdfCheck.archive
+              ? pdfCheck.archive.match
+                ? ' · مطابق لوثيقة الأرشيف'
+                : ' · ⚠ وثيقة الأرشيف مختلفة'
+              : ' · غير مؤرشف بعد'}
+          </div>
+        ) : (
+          <div className="alert small field-pdf-check">
+            ✗ {pdfCheck.reason || 'الملف لا يطابق سجل التقرير'}
+            {pdfCheck.actual_sha256 ? (
+              <>
+                {' '}— البصمة الحالية <span dir="ltr">{String(pdfCheck.actual_sha256).slice(0, 16)}…</span>
+                {' '}والسجل يتوقع <span dir="ltr">{String(pdfCheck.pdf_sha256 || '').slice(0, 16)}…</span>
+              </>
+            ) : null}
+          </div>
+        ))}
       {report?.pdf_key && (
         <a
           className="btn success wide"
@@ -264,6 +301,9 @@ export default function MobileFieldWorkspace({
       <div className="row-actions">
         <button className="btn primary" onClick={save} disabled={busy === 'save'}>
           {busy === 'save' ? 'جارٍ الحفظ…' : 'حفظ التقرير في ملف التركة'}
+        </button>
+        <button className="btn ghost" onClick={verifyPdf} disabled={!report || checkingPdf}>
+          {checkingPdf ? 'جارٍ التحقق…' : '🔎 تحقق من بصمة PDF'}
         </button>
         <button className="btn ghost" onClick={openPrint} disabled={!report}>
           🖨 طباعة / PDF

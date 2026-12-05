@@ -52,19 +52,24 @@ function writeMeta(store, key, meta) {
 
 export function createLocalBucket(store, { crypto = null } = {}) {
   if (!store) throw new Error('مخزن الملفات مطلوب');
+  let activeCrypto = crypto;
 
   return {
+    /** تبديل مفتاح التشفير بعد استعادة نسخة احتياطية. */
+    setCrypto(next) {
+      activeCrypto = next || null;
+    },
     async put(key, value, options = {}) {
       const clean = safeKey(key);
       const plain = await toBytes(value);
-      const stored = crypto ? await crypto.encrypt(plain) : plain;
+      const stored = activeCrypto ? await activeCrypto.encrypt(plain) : plain;
       await store.put(clean, stored);
       await writeMeta(store, clean, {
         customMetadata: options.customMetadata || {},
         httpMetadata: options.httpMetadata || {},
         size: plain.length,
-        encrypted: Boolean(crypto),
-        key_fingerprint: crypto ? crypto.fingerprint : null,
+        encrypted: Boolean(activeCrypto),
+        key_fingerprint: activeCrypto ? activeCrypto.fingerprint : null,
         etag: await etagOf(stored),
         uploadedAt: new Date().toISOString(),
       });
@@ -91,9 +96,9 @@ export function createLocalBucket(store, { crypto = null } = {}) {
       const stored = await store.get(clean);
       if (!stored) return null;
       const meta = (await readMeta(store, clean)) || {};
-      const encrypted = typeof meta.encrypted === 'boolean' ? meta.encrypted : Boolean(crypto);
-      if (encrypted && !crypto) throw new Error('ملف مشفّر ولا يوجد مفتاح تشفير متاح');
-      const bytes = encrypted ? await crypto.decrypt(stored) : stored;
+      const encrypted = typeof meta.encrypted === 'boolean' ? meta.encrypted : Boolean(activeCrypto);
+      if (encrypted && !activeCrypto) throw new Error('ملف مشفّر ولا يوجد مفتاح تشفير متاح');
+      const bytes = encrypted ? await activeCrypto.decrypt(stored) : stored;
       const httpMetadata = meta.httpMetadata || {};
       const makeBody = () => new Response(bytes).body;
       return {

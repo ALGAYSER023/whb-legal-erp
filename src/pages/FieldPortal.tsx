@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo';
 import MobileEstates from '../components/MobileEstates';
 import LanguageSwitch from '../components/LanguageSwitch';
+import AppLockSettings from '../components/AppLockSettings';
 
 /**
  * شاشة مستقلة لبوابة الميدان (العدول والمهندسون المساحون).
@@ -19,6 +20,8 @@ export default function FieldPortal() {
         </header>
 
         <MobileEstates />
+
+        <AppLockSettings compact />
 
         <footer className="field-portal-foot">
           <Link className="link" to="/">

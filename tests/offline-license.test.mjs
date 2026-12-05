@@ -116,25 +116,64 @@ test('كود جهاز آخر وتوقيع معدّل وانتهاء الصلاح
   assert.ok(licenseExpiry(expiring && { expires_at: '2026-02-01' }) instanceof Date);
 });
 
-test('النسخة التجريبية ثماني قضايا وتفتح النظام كاملًا', async () => {
+test('أول تشغيل يطلب بدء تجربة سبعة أيام قبل فتح النظام', async () => {
   const fresh = await offlineLicenseStatus({ hardwareId: DEVICE, caseCount: 0 });
   assert.equal(fresh.licensed, true);
   assert.equal(fresh.trial, true);
+  assert.equal(fresh.activation_required, true);
+  assert.equal(fresh.trial_days_left, 7);
   assert.equal(fresh.free_cases_limit, TRIAL_CASES);
   assert.equal(fresh.free_cases_left, TRIAL_CASES);
   assert.equal(fresh.can_create_case, true);
-  assert.match(fresh.message, /نسخة تجريبية مجانية/);
+  assert.match(fresh.message, /ابدأ تجربة مجانية/);
+});
 
-  const almost = await offlineLicenseStatus({ hardwareId: DEVICE, caseCount: 7 });
+test('التجربة ثماني قضايا وسبعة أيام ثم تمنع الجديد وتبقي البيانات', async () => {
+  const started = new Date('2026-06-01T08:00:00Z');
+  const trialStartedAt = started.toISOString();
+  const active = await offlineLicenseStatus({
+    hardwareId: DEVICE,
+    caseCount: 0,
+    trialStartedAt,
+    now: new Date('2026-06-02T08:00:00Z'),
+  });
+  assert.equal(active.activation_required, false);
+  assert.equal(active.trial_days_left, 6);
+  assert.equal(active.can_create_case, true);
+  assert.match(active.message, /نسخة تجريبية مجانية/);
+
+  const almost = await offlineLicenseStatus({
+    hardwareId: DEVICE,
+    caseCount: 7,
+    trialStartedAt,
+    now: new Date('2026-06-03T08:00:00Z'),
+  });
   assert.equal(almost.licensed, true);
   assert.equal(almost.free_cases_left, 1);
   assert.equal(almost.can_create_case, true);
 
-  const ended = await offlineLicenseStatus({ hardwareId: DEVICE, caseCount: 8 });
+  const ended = await offlineLicenseStatus({
+    hardwareId: DEVICE,
+    caseCount: 8,
+    trialStartedAt,
+    now: new Date('2026-06-03T08:00:00Z'),
+  });
   assert.equal(ended.licensed, true, 'البيانات تبقى متاحة بعد استهلاك القضايا');
   assert.equal(ended.free_cases_left, 0);
   assert.equal(ended.can_create_case, false);
   assert.match(ended.message, /انتهت القضايا والمحررات المجانية/);
+
+  const daySeven = await offlineLicenseStatus({
+    hardwareId: DEVICE,
+    caseCount: 0,
+    trialStartedAt,
+    now: new Date('2026-06-08T08:00:01Z'),
+  });
+  assert.equal(daySeven.licensed, true);
+  assert.equal(daySeven.trial_expired, true);
+  assert.equal(daySeven.trial_days_left, 0);
+  assert.equal(daySeven.can_create_case, false);
+  assert.match(daySeven.message, /انتهت فترة التجربة/);
 });
 
 test('بوابة الـAPI تمنع القضية التاسعة وتبقي الثماني مسموحة', async () => {

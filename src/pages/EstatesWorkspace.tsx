@@ -217,6 +217,8 @@ export default function EstatesWorkspace() {
   const [loading, setLoading] = useState(true);
   const [focusHeir, setFocusHeir] = useState<string>('');
   const [focusTick, setFocusTick] = useState(0);
+  const [integrity, setIntegrity] = useState<any>(null);
+  const [integrityBusy, setIntegrityBusy] = useState(false);
 
   const flash = (msg: string) => {
     setNotice(msg);
@@ -279,6 +281,18 @@ export default function EstatesWorkspace() {
     }
   };
 
+  const checkFieldIntegrity = async () => {
+    setIntegrityBusy(true);
+    setError('');
+    try {
+      setIntegrity(await api.get('/est/reports/integrity'));
+    } catch (e: any) {
+      setError(e?.message || 'تعذر فحص سلامة تقارير الميدان');
+    } finally {
+      setIntegrityBusy(false);
+    }
+  };
+
   const filtered = cases.filter((c) =>
     !query.trim() ? true : `${c.case_no} ${c.deceased_name} ${c.subject}`.includes(query.trim())
   );
@@ -318,6 +332,14 @@ export default function EstatesWorkspace() {
           </p>
         </div>
         <div className="module-tools">
+          <button
+            className="btn ghost small"
+            onClick={checkFieldIntegrity}
+            disabled={integrityBusy}
+            title="فحص بصمات كل ملفات PDF لتقارير الميدان مقابل سجلاتها — للقراءة فقط"
+          >
+            {integrityBusy ? 'جارٍ الفحص…' : '🔎 فحص سلامة تقارير الميدان'}
+          </button>
           <Link className="btn ghost small" to="/estates/legacy">
             الأرشيف القديم
           </Link>
@@ -331,6 +353,104 @@ export default function EstatesWorkspace() {
 
       {error && <div className="alert">{error}</div>}
       {notice && <div className="ok">{notice}</div>}
+
+      {integrity && (
+        <div className="card est-integrity">
+          <div className="est-integrity-head">
+            <div>
+              <h3>سلامة تقارير الميدان في ملفات التركة</h3>
+              <p className="muted small">
+                فحص للقراءة فقط يقارن بصمة SHA-256 وحجم كل ملف PDF بسجل تقريره. لا يعيد توليد أي نسخة ولا يعدّل أي ملف.
+              </p>
+            </div>
+            <div className="est-integrity-head-actions">
+              <span className={`est-integrity-verdict ${integrity.ok ? 'ok' : 'warn'}`}>
+                {integrity.ok ? '✓ لا مشاكل' : `⚠ ${integrity.issues?.length || 0} مشكلة`}
+              </span>
+              <button className="btn ghost small" onClick={() => setIntegrity(null)}>
+                إغلاق
+              </button>
+            </div>
+          </div>
+
+          <div className="est-integrity-stats">
+            {[
+              ['ملفات التركة', integrity.totals?.cases || 0],
+              ['التقارير', integrity.totals?.reports || 0],
+              ['ملفات PDF', integrity.totals?.with_pdf || 0],
+              ['سليمة', integrity.totals?.ok || 0],
+              ['مفقودة', integrity.totals?.missing || 0],
+              ['مستبدلة', integrity.totals?.replaced || 0],
+            ].map(([label, value]) => (
+              <div key={String(label)}>
+                <span>{label}</span>
+                <strong>{value}</strong>
+              </div>
+            ))}
+          </div>
+
+          {integrity.issues?.length ? (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>ملف التركة</th>
+                    <th>التقرير</th>
+                    <th>الحالة</th>
+                    <th>البصمة المسجلة</th>
+                    <th>البصمة الفعلية</th>
+                    <th>السبب</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {integrity.issues.map((item: AnyRow) => (
+                    <tr key={item.report_id}>
+                      <td>
+                        <strong dir="ltr">{item.case_no}</strong>
+                        <div className="muted small" data-no-translate>{item.deceased_name}</div>
+                      </td>
+                      <td>
+                        {item.title}
+                        <div className="muted small">نسخة {item.pdf_version || '—'} · {item.report_status}</div>
+                      </td>
+                      <td>
+                        <span className={`est-integrity-status ${item.status}`}>
+                          {({
+                            missing: 'مفقود',
+                            replaced: 'مستبدل',
+                            record_incomplete: 'سجل ناقص',
+                            archive_mismatch: 'أرشيف مختلف',
+                          } as Record<string, string>)[item.status] || item.status}
+                        </span>
+                      </td>
+                      <td className="mono small" dir="ltr">
+                        {item.recorded_sha256 ? `${String(item.recorded_sha256).slice(0, 16)}…` : '—'}
+                      </td>
+                      <td className="mono small" dir="ltr">
+                        {item.actual_sha256 ? `${String(item.actual_sha256).slice(0, 16)}…` : 'لا يوجد ملف'}
+                      </td>
+                      <td className="small">{item.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="ok small">
+              ✓ كل ملفات PDF الموجودة مطابقة لسجلات تقاريرها.{' '}
+              {integrity.totals?.not_generated
+                ? `ويوجد ${integrity.totals.not_generated} تقريرًا بلا نسخة PDF مولّدة بعد.`
+                : ''}
+            </p>
+          )}
+
+          <p className="muted small est-integrity-foot">
+            آخر فحص: {integrity.checked_at ? fmtDate(integrity.checked_at) : '—'}
+            {integrity.totals?.record_incomplete ? ` · سجلات ناقصة: ${integrity.totals.record_incomplete}` : ''}
+            {integrity.totals?.archive_mismatch ? ` · أرشيف مختلف: ${integrity.totals.archive_mismatch}` : ''}
+          </p>
+        </div>
+      )}
 
       <div className={`arb-workspace${selected ? ' has-case' : ''}`}>
         {/* ------------------------- الشجرة ------------------------- */}
