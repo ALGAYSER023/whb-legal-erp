@@ -100,8 +100,11 @@
       function doPrint() {
         /* إشارة للاختبار الآلي وللتطبيق المضيف بأن الطباعة طُلبت فعلًا */
         window.dispatchEvent(new CustomEvent('whb:print-requested'));
-        try { frame.contentWindow.focus(); frame.contentWindow.print(); }
-        catch (e) { window.print(); }
+        /* نطبع تبويب العارض نفسه: إطار PDF في Chromium لا يُطلق load دائمًا،
+           وprint على contentWindow قد يمرّ بلا نافذة طباعة. تبويب العارض
+           يعرض المستند وحده، وCSS الطباعة يخفي الشريط. */
+        try { window.focus(); window.print(); }
+        catch (e) { /* المتصفح منع الطباعة — لا نفتح تبويبًا آخر */ }
       }
       document.getElementById('print').addEventListener('click', doPrint);
 

@@ -1,8 +1,8 @@
 /**
  * اختبار Chromium لزرّي العارض: «حفظ نسخة» ينزّل بايتات الملف نفسه من
  * /api/files بالاسم والامتداد الصحيحين دون مغادرة الصفحة أو فتح الملف،
- * و«طباعة المستند» تفتح تبويبًا واحدًا يطلب الطباعة مرة واحدة بعد التحميل
- * (حتى لو لم يُطلق إطار PDF حدث load)، وviewer.html دون ?print=1 لا يطبع.
+ * و«طباعة المستند» تفتح تبويبًا واحدًا يطبع تبويب العارض نفسه مرة واحدة حتى
+ * لو لم يُطلق إطار PDF حدث load (مؤقّت بديل)، وviewer.html دون ?print=1 لا يطبع.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -267,6 +267,12 @@ test('حفظ نسخة ينزّل PDF من /api/files بالاسم والامتد
     /* ---- 2) الطباعة من العارض: تبويب واحد فقط يطلب الطباعة مرة واحدة ---- */
     await context.addInitScript(() => {
       window.__whbPrintRequests = 0;
+      /* نلتقط window.print على تبويب العارض نفسه بدل نافذة الطباعة الأصلية
+         (لا يمكن مراقبتها من الصفحة) */
+      window.__whbWindowPrintCalls = 0;
+      window.print = () => {
+        window.__whbWindowPrintCalls += 1;
+      };
       window.addEventListener('whb:print-requested', () => {
         window.__whbPrintRequests += 1;
       });
@@ -281,6 +287,12 @@ test('حفظ نسخة ينزّل PDF من /api/files بالاسم والامتد
     assert.equal(context.pages().length, beforePrint + 1, 'الطباعة فتحت أكثر من تبويب');
     assert.equal(new URL(page.url()).pathname, '/clients', 'الطباعة غادرت صفحة القضية');
     assert.equal(await popup.evaluate(() => window.__whbPrintRequests), 1, 'تبويب الطباعة لم يطلب الطباعة مرة واحدة');
+    assert.equal(
+      await popup.evaluate(() => window.__whbWindowPrintCalls),
+      1,
+      'تبويب الطباعة لم يطبع نفسه (window.print) رغم عدم إطلاق load للإطار'
+    );
+    assert.equal(await page.evaluate(() => window.__whbWindowPrintCalls), 0, 'الطباعة نُفّذت في صفحة القضية');
     assert.match(
       await popup.evaluate(() => document.querySelector('iframe')?.getAttribute('src') || ''),
       /\/api\/files\/.*\.pdf$/i,
@@ -295,6 +307,7 @@ test('حفظ نسخة ينزّل PDF من /api/files بالاسم والامتد
     );
     await plain.waitForTimeout(3000);
     assert.equal(await plain.evaluate(() => window.__whbPrintRequests), 0, 'الطباعة طُلبت دون ?print=1');
+    assert.equal(await plain.evaluate(() => window.__whbWindowPrintCalls), 0, 'viewer.html طبع دون ?print=1');
     await plain.close();
     await popup.close();
   } finally {
