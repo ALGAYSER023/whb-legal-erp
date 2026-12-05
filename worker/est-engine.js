@@ -1918,8 +1918,8 @@ async function loadFieldReport(env, caseId, kind) {
 }
 
 /**
- * يولّد PDF تقرير التثمين ويحفظه في مخزن الملفات ثم يربطه بسجل التقرير
- * (ليظهر تلقائيًا في مستندات ملف التركة بعد مزامنة الأرشيف).
+ * يولّد PDF تقرير المسح أو التثمين ويحفظه في مخزن الملفات ثم يربطه بسجل
+ * التقرير (ليظهر تلقائيًا في مستندات ملف التركة بعد مزامنة الأرشيف).
  * يعيد نتيجة الربط أو { error } دون إفشال حفظ بيانات التقرير.
  */
 async function attachFieldReportPdf(env, user, caseId, kind) {
@@ -2000,13 +2000,10 @@ async function saveFieldReport(env, user, caseId, kind, body) {
       .run();
   }
   await auditEst(env, user, caseId, `حفظ ${FIELD_REPORT_KINDS[kind === 'survey' ? 'field-survey' : 'valuation'].label}`, checked.slice(0, 160));
-  /* التثمين يُولّد PDF ويُربط بالمستندات عند كل حفظ — بلا تدخل من المستخدم */
-  if (kind === 'valuation') {
-    const pdf = await attachFieldReportPdf(env, user, caseId, kind).catch((e) => ({ error: e?.message || String(e) }));
-    if (pdf?.report) return { report: pdf.report, pdf: { key: pdf.file_key, sha256: pdf.sha256, size: pdf.size, version: pdf.report.pdf_version } };
-    return { report: await loadFieldReport(env, caseId, kind), pdf_error: pdf?.error || 'تعذر توليد PDF' };
-  }
-  return { report: await loadFieldReport(env, caseId, kind) };
+  /* التقريران (المسح والتثمين) يُولّدان PDF ويُربطان بالمستندات عند كل حفظ — بلا تدخل من المستخدم */
+  const pdf = await attachFieldReportPdf(env, user, caseId, kind).catch((e) => ({ error: e?.message || String(e) }));
+  if (pdf?.report) return { report: pdf.report, pdf: { key: pdf.file_key, sha256: pdf.sha256, size: pdf.size, version: pdf.report.pdf_version } };
+  return { report: await loadFieldReport(env, caseId, kind), pdf_error: pdf?.error || 'تعذر توليد PDF' };
 }
 
 const money = (v) => (Number(v) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });

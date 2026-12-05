@@ -138,11 +138,7 @@ export default function MobileFieldWorkspace({
         payload.methods = { ...payload.methods, cost: { ...cost, total } };
       }
       await api.post(`/est/cases/${caseId}/${kind}`, { report: payload, status: 'مرفوع للمكتب' });
-      setStatus(
-        role === 'appraiser'
-          ? '✓ حُفظ التقرير، ووُلّدت نسخة PDF وربطت بمستندات ملف التركة تلقائيًا.'
-          : '✓ حُفظ التقرير في ملف التركة وأصبح جاهزًا للطباعة والاعتماد.'
-      );
+      setStatus('✓ حُفظ التقرير، ووُلّدت نسخة PDF وربطت بمستندات ملف التركة تلقائيًا.');
       await load();
     } catch (e: any) {
       if (isNetworkError(e) && payload) {
@@ -255,10 +251,10 @@ export default function MobileFieldWorkspace({
       )}
 
       {status && <div className="ok">{status}</div>}
-      {role === 'appraiser' && report?.pdf_key && (
+      {report?.pdf_key && (
         <a
           className="btn success wide"
-          href={apiUrl(`/est/cases/${caseId}/valuation/pdf`)}
+          href={apiUrl(`/est/cases/${caseId}/${reportKind}/pdf`)}
           target="_blank"
           rel="noreferrer"
         >
