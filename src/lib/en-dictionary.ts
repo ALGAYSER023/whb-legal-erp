@@ -121,6 +121,19 @@ const LEGAL_EN: Record<string, string> = {
   'قضايا عام': 'General cases',
   'القضايا عام': 'General cases',
   'التوثيق والمحررات': 'Notarisation & deeds',
+  'مكتب محاماة واستشارات قانونية': 'Law office & legal consultancy',
+  'أمين شرعي معتمد (توثيق وقسمة)': 'Certified Sharia notary (deeds & estate division)',
+  'محكّم معتمد / مركز تحكيم': 'Certified arbitrator / arbitration centre',
+  'مكتب شامل (محاماة وتوثيق وتحكيم)': 'Full-service office (law, notarisation & arbitration)',
+  'محاماة': 'Law practice',
+  'قضايا، جلسات، تحكيم، تركات، أرشيف، مكتبة، محاسب وسكرتارية.':
+    'Cases, hearings, arbitration, estates, archive, library, accounting and secretarial.',
+  'التوثيق والمحررات وعقود الزواج، التركات والقسمة، الأرشيف الذكي، المكتبة والمحاسب.':
+    'Notarisation and marriage contracts, estates and division, smart archive, library and accounting.',
+  'قضايا التحكيم، الجلسات والمحاضر، الأرشيف الذكي، المكتبة والمحاسب.':
+    'Arbitration cases, hearings and minutes, smart archive, library and accounting.',
+  'جميع الأقسام معًا: محاماة، توثيق، تحكيم، تركات، أرشيف، مكتبة ومحاسب.':
+    'All sections together: law, notarisation, arbitration, estates, archive, library and accounting.',
   'قضايا تركات': 'Estate cases',
   'أمين شرعي': 'Certified notary',
   'محكّم': 'Arbitrator',
