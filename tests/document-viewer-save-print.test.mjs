@@ -253,7 +253,11 @@ test('حفظ نسخة ينزّل PDF، والطباعة تفتح /viewer.html ب
     assert.equal(handed.name, 'ملف القضية للطباعة.pdf', 'اسم التنزيل لا يطابق عنوان المستند');
 
     /* التنزيل الحقيقي وقع؛ وبايتاته تُقارن أيضًا حين يسلّمها المتصفح للاختبار */
-    assert.ok(download.suggestedFilename(), 'لم يصل اسم الملف إلى المتصفح');
+    assert.equal(
+      download.suggestedFilename(),
+      'ملف القضية للطباعة.pdf',
+      'المتصفح لا يقترح اسم المستند العربي بامتداد PDF'
+    );
     const streamed = [];
     for await (const chunk of await download.createReadStream()) streamed.push(chunk);
     const streamedBytes = Buffer.concat(streamed);
