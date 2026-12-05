@@ -1,0 +1,69 @@
+/**
+ * تشغيل محرّك البيانات المحلي داخل التطبيق — خلف راية تجريبية.
+ *
+ * الراية: localStorage['whb.local.engine'] = '1' أو VITE_LOCAL_ENGINE=1 وقت البناء.
+ * حين تكون مطفأة (الافتراضي) لا يُثبَّت أي اعتراض ولا يتغيّر سلوك fetch إطلاقًا.
+ *
+ * بعض المسارات ليست في worker/index.js أصلًا (الترخيص، معلومات الخادم، النسخ
+ * الاحتياطي، النفق) فيجب أن تبقى على خادم المكتب.
+ */
+const FLAG_KEY = 'whb.local.engine';
+
+const SERVER_ONLY_ROUTES = [
+  /^\/api\/license(\/|$)/,
+  /^\/api\/server\//,
+  /^\/api\/admin\/(backup|restore|remote-access)(\/|$)/,
+];
+
+export function localEngineEnabled(): boolean {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(FLAG_KEY) === '1') return true;
+  } catch {
+    /* تخزين محجوب */
+  }
+  return String((import.meta as any).env?.VITE_LOCAL_ENGINE || '') === '1';
+}
+
+let installed = false;
+
+export function installLocalEngine(): void {
+  if (installed || typeof window === 'undefined' || !localEngineEnabled()) return;
+  installed = true;
+
+  const originalFetch = window.fetch.bind(window);
+  let enginePromise: Promise<any> | null = null;
+
+  const getEngine = () => {
+    if (!enginePromise) {
+      enginePromise = import('./browser.js')
+        .then((module) => module.createBrowserEngine())
+        .catch((error) => {
+          enginePromise = null;
+          throw error;
+        });
+    }
+    return enginePromise;
+  };
+
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    let url: URL;
+    try {
+      url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    } catch {
+      return originalFetch(input, init);
+    }
+    if (!url.pathname.startsWith('/api/')) return originalFetch(input, init);
+    if (SERVER_ONLY_ROUTES.some((pattern) => pattern.test(url.pathname))) {
+      return originalFetch(input, init);
+    }
+
+    try {
+      const engine = await getEngine();
+      const request = input instanceof Request ? new Request(input) : new Request(url.toString(), init);
+      return await engine.fetch(request);
+    } catch (error) {
+      console.warn('local engine unavailable, falling back to the office server', error);
+      return originalFetch(input, init);
+    }
+  };
+}

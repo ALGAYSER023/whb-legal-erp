@@ -13,7 +13,7 @@
     "server": "node server/index.js",
     "start": "node server/index.js",
     "license:generate": "node scripts/generate-license.js",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && node scripts/prepare-sqljs.mjs && vite build",
     "typecheck": "tsc -b --noEmit false --emitDeclarationOnly false",
     "docs:check": "node scripts/check-docs.mjs",
     "bundle:check": "node scripts/check-bundle.mjs",
@@ -52,6 +52,7 @@
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.18.7",
     "sharp": "^0.35.5",
+    "sql.js": "^1.17.0",
     "tesseract.js": "^5.1.1",
     "unzipper": "^0.12.5"
   },

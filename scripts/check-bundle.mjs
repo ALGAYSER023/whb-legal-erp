@@ -63,8 +63,17 @@ if (files.length === 0) fail('البناء لم يُنتج أي ملفات في 
 const leaks = [];
 for (const file of files) {
   const content = readFileSync(file, 'utf8');
+  /*
+   * محرّك الجهاز (راية VITE_LOCAL_ENGINE) يشغّل مسارات worker/index.js كما هي،
+   * ومنها طباعة المحاضر، فيحمل المولّد داخل حزمة الجهاز وحدها. نسمح به فقط
+   * للـchunk المعروف بعلامته الصريحة واسمه؛ أي تسلّل إلى الحزمة الرئيسية يبقى فشلًا.
+   */
+  const isLocalEngineChunk =
+    /[/\\]browser-[^/\\]+\.js$/.test(file) && content.includes('whb-local-engine');
   for (const marker of MARKERS) {
-    if (content.includes(marker)) leaks.push(`${relative(ROOT, file)} — «${marker}»`);
+    if (content.includes(marker) && !isLocalEngineChunk) {
+      leaks.push(`${relative(ROOT, file)} — «${marker}»`);
+    }
   }
 }
 

@@ -46,3 +46,6 @@ android/app/whb-release.jks
 
 # مفتاح توقيع أندرويد المولّد — يُحفظ في GitHub Secrets فقط
 *.p12
+
+# أصول SQLite-WASM تُنسخ وقت البناء
+public/local-engine/
