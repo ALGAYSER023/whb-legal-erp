@@ -35,6 +35,7 @@
     "electron": "electron .",
     "electron:dir": "npm run build && electron-builder --dir --win",
     "dist:win": "npm run build && electron-builder --win nsis",
+    "test:trial-all": "node --test tests/trial-all-modules.test.mjs",
     "test:arb": "node --test tests/arb-engine.test.mjs",
     "test:est": "node --test tests/est-engine.test.mjs",
     "test:valuation-pdf": "node --test tests/valuation-pdf-encrypted.test.mjs",
