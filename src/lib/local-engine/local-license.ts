@@ -71,7 +71,8 @@ export async function deviceIdentity(): Promise<DeviceInfo> {
       await storeValue(FALLBACK_DEVICE_KEY, hardwareId);
     }
   }
-  deviceName = deviceName || (Capacitor.getPlatform() === 'android' ? 'هاتف أندرويد' : 'جهاز');
+  /* لا نخترع اسمًا: إن لم تُرجع الإضافة اسم الجهاز تظهر الواجهة بديلًا صريحًا. */
+  deviceName = String(deviceName || '').trim();
   cached = { hardwareId: hardwareId.toUpperCase(), deviceName };
   await storeValue(DEVICE_KEY, JSON.stringify(cached));
   return cached;

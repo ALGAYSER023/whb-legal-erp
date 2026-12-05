@@ -37,7 +37,11 @@ export default function TrialActivationModal() {
   if (!open) return null;
 
   const deviceId = license?.hardware_id || '';
-  const deviceName = license?.device_name || 'هذا الجهاز';
+  const systemDeviceName = String(license?.device_name || '').trim();
+  const deviceName =
+    systemDeviceName && systemDeviceName !== 'هذا الجهاز'
+      ? systemDeviceName
+      : 'اسم الجهاز غير متاح من النظام — استخدم كود الجهاز أدناه';
   const office =
     settings?.office_name ||
     (license?.office && license.office !== 'النسخة التجريبية المجانية' ? license.office : '');

@@ -56,6 +56,11 @@ test('شهادة الإخلاء موقّعة وصالحة وتحرّر التر�
     const manager = new LicenseManager({ dataDir: dir, hardwareId: HARDWARE_ID, keyStore });
     manager.activate(licenseKey);
     assert.equal(manager.getStatus().licensed, true);
+    assert.equal(
+      manager.getStatus().device_name,
+      os.hostname(),
+      'نافذة التفعيل يجب أن تعرض اسم جهاز سطح المكتب الحقيقي'
+    );
 
     const result = manager.releaseDevice({ reason: 'تغيير اللابتوب' });
     assert.ok(result.certificate.startsWith('WHBT1.'));

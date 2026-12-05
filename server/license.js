@@ -301,7 +301,7 @@ export class LicenseManager {
     this.reload();
     const base = {
       hardware_id: this.hardware,
-      device_name: os.hostname() || 'هذا الكمبيوتر',
+      device_name: String(os.hostname() || '').trim(),
       active_users: activeUsers,
       checked_at: new Date().toISOString(),
     };

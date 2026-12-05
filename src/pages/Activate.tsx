@@ -35,7 +35,7 @@ export default function Activate({ status }: { status: LicenseStatus }) {
     const phone = BRAND.phones[0]?.whatsapp || '';
     const message =
       `مرحبًا، أطلب كود تفعيل ${BRAND.full}.\n` +
-      `الجهاز: ${status.device_name || 'هاتف أندرويد'}\n` +
+      `الجهاز: ${status.device_name || 'اسم الجهاز غير متاح من النظام'}\n` +
       `كود الجهاز: ${status.hardware_id}`;
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank');
   };
@@ -64,7 +64,10 @@ export default function Activate({ status }: { status: LicenseStatus }) {
         <p className="muted">{status.message || REASON_TEXT[status.reason || 'NO_LICENSE'] || REASON_TEXT.NO_LICENSE}</p>
 
         <p className="muted small">
-          اسم الجهاز: <strong data-no-translate>{status.device_name || 'هاتف أندرويد'}</strong>
+          اسم الجهاز:{' '}
+          <strong data-no-translate={Boolean(status.device_name)}>
+            {status.device_name || 'غير متاح من النظام — استخدم كود الجهاز أدناه'}
+          </strong>
         </p>
 
         <label>
