@@ -3,7 +3,7 @@ import { Route, Routes, Navigate, useLocation, useNavigate } from 'react-router-
 import { useAuth } from './lib/auth';
 import { api } from './lib/api';
 import { NAV, ROLE_LABELS } from '../shared/modules.js';
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronLeft, Home, Menu } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronLeft, Home, Menu, X } from 'lucide-react';
 import NavIcon from './components/NavIcon';
 import DesktopTitlebar from './components/DesktopTitlebar';
 import Breadcrumbs from './components/Breadcrumbs';
@@ -256,13 +256,40 @@ function Shell({ children }: { children: React.ReactNode }) {
 
 /** غلاف تطبيق أندرويد — رأس خفيف بدل الشريط الجانبي، ومسار الجوال فقط */
 function NativeShell({ children }: { children: React.ReactNode }) {
-  const { user, logout, license } = useAuth();
+  const { user, perms, logout, license } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const { t, language } = useI18n();
+  const [drawer, setDrawer] = useState(false);
+  const allowed = (path: string) => {
+    if (path === '/' || path === '/mobile') return true;
+    if (path === '/settings') return user?.role === 'admin';
+    const item = NAV.find((entry: any) => entry.path === path);
+    const perm = item?.perm || 'read';
+    if (perm === 'read') return true;
+    return Boolean(perms?.modules.includes(perm));
+  };
+  const allowedItem = (item: any) =>
+    item.children ? item.children.some((child: any) => allowed(child.path)) : allowed(item.path);
+  const active = (path: string) =>
+    location.pathname === path || (path !== '/' && location.pathname.startsWith(`${path}/`));
+  const go = (path: string) => {
+    setDrawer(false);
+    navigate(path);
+  };
   return (
     <DocumentViewerProvider>
     <div className="native-shell">
       <header className="native-bar">
+        <button
+          type="button"
+          className="native-menu"
+          aria-label={t('القائمة')}
+          aria-expanded={drawer}
+          onClick={() => setDrawer((value) => !value)}
+        >
+          <Menu size={20} />
+        </button>
         <div className="native-brand">
           <BrandMark size={30} />
           <div>
@@ -290,6 +317,55 @@ function NativeShell({ children }: { children: React.ReactNode }) {
         </div>
         {user?.full_name && <span className="native-user muted small" data-no-translate>{user.full_name}</span>}
       </header>
+      {drawer && (
+        <div className="native-drawer-backdrop" onClick={() => setDrawer(false)} role="presentation">
+          <aside className="native-drawer" role="navigation" aria-label={t('أقسام النظام')} onClick={(event) => event.stopPropagation()}>
+            <div className="native-drawer-head">
+              <BrandMark size={32} />
+              <strong>{BRAND.nameAr}</strong>
+              <button type="button" className="btn ghost small" aria-label={t('إغلاق')} onClick={() => setDrawer(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            {NAV.filter(allowedItem).map((item: any) =>
+              item.children ? (
+                <div key={item.path} className="native-nav-group">
+                  <span className="native-nav-title">{t(item.label)}</span>
+                  {item.children.filter(allowed).map((child: any) => (
+                    <button
+                      key={child.path}
+                      type="button"
+                      className={`native-nav-item child${active(child.path) ? ' active' : ''}`}
+                      onClick={() => go(child.path)}
+                    >
+                      <NavIcon name={child.icon} size={17} />
+                      <span>{t(child.label)}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <button
+                  key={item.path}
+                  type="button"
+                  className={`native-nav-item${active(item.path) ? ' active' : ''}`}
+                  onClick={() => go(item.path)}
+                >
+                  <NavIcon name={item.icon} size={18} />
+                  <span>{t(item.label)}</span>
+                </button>
+              )
+            )}
+            <div className="native-drawer-foot">
+              <button type="button" className="btn ghost small" onClick={() => { setDrawer(false); navigate('/activate'); }}>
+                {license?.trial ? t('تفعيل النسخة') : t('الترخيص')}
+              </button>
+              <button type="button" className="btn ghost small" onClick={() => { setDrawer(false); navigate('/connect'); }}>
+                {t('الاتصال بخادم المكتب')}
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
       <main className="native-content">
         <LicenseNotice />
         {children}
@@ -354,11 +430,23 @@ export default function App() {
         <Route path="/connect" element={<Connect />} />
         <Route path="/field" element={<FieldPortal />} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
+        <Route path="/" element={<NativeShell><Dashboard /></NativeShell>} />
+        <Route path="/clients" element={<NativeShell><ModulePage moduleKey="clients" /></NativeShell>} />
+        <Route path="/clients/:id" element={<NativeShell><ClientPage /></NativeShell>} />
+        <Route path="/cases" element={<NativeShell><CasesPage /></NativeShell>} />
+        <Route path="/hearings" element={<NativeShell><HearingsPage /></NativeShell>} />
+        <Route path="/arbitration" element={<NativeShell><ArbitrationWorkspace /></NativeShell>} />
+        <Route path="/estates" element={<NativeShell><EstatesWorkspace /></NativeShell>} />
+        <Route path="/archive" element={<NativeShell><ArchiveWorkspace /></NativeShell>} />
+        <Route path="/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
+        <Route path="/finance" element={<NativeShell><FinancePage /></NativeShell>} />
+        <Route path="/documents" element={<NativeShell><ModulePage moduleKey="documents" /></NativeShell>} />
+        <Route path="/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
         <Route path="/mobile" element={<NativeShell><MobileApp /></NativeShell>} />
         <Route path="/mobile/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
         <Route path="/mobile/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
         <Route path="/settings" element={<NativeShell><Settings /></NativeShell>} />
-        <Route path="*" element={<Navigate to="/mobile" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       </Suspense>
     );

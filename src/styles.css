@@ -810,6 +810,91 @@ button:focus-visible, a:focus-visible {
 .native-user {
   display: none;
 }
+.native-menu {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: #fff;
+}
+.native-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(7, 16, 36, 0.55);
+  display: flex;
+}
+.native-drawer {
+  width: min(86vw, 330px);
+  height: 100%;
+  overflow-y: auto;
+  background: #fff;
+  padding: calc(14px + env(safe-area-inset-top)) 12px calc(18px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-shadow: 12px 0 30px rgba(0, 0, 0, 0.18);
+}
+.native-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  margin-bottom: 8px;
+}
+.native-drawer-head strong {
+  flex: 1;
+  font-size: 1rem;
+  color: #0d1f42;
+}
+.native-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #25324a;
+  text-align: start;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 0.93rem;
+}
+.native-nav-item.active,
+.native-nav-item:active {
+  background: #e8eef9;
+  color: #0d1f42;
+  font-weight: 700;
+}
+.native-nav-item.child {
+  padding-inline-start: 30px;
+  font-size: 0.89rem;
+}
+.native-nav-title {
+  display: block;
+  padding: 10px 12px 4px;
+  color: #6b7890;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.native-drawer-foot {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.native-drawer-foot .btn {
+  width: 100%;
+  justify-content: center;
+}
 .connect-actions {
   display: flex;
   gap: 8px;

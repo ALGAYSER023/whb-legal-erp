@@ -33,6 +33,9 @@ export type LicenseStatus = {
   message?: string | null;
   detail?: string | null;
   license_hardware_id?: string | null;
+  device_name?: string | null;
+  trial?: boolean;
+  trial_days_left?: number | null;
 };
 
 type Perms = { modules: string[]; canDelete: boolean; canEdit: boolean };
@@ -111,7 +114,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async () => {
     // داخل التطبيق وقبل ربط الخادم لا يوجد أصل خادم أصلًا: لا نُطلق طلبات إلى
     // https://localhost/api ونترك شاشة الربط تُعرض فورًا بدل تعليق شاشة التحميل.
-    if (isNativeApp() && !getServerUrl()) {
+    let localStandalone = false;
+    try {
+      localStandalone = localStorage.getItem('whb.local.engine') === '1';
+    } catch {
+      /* تخزين محجوب */
+    }
+    if (isNativeApp() && !getServerUrl() && !localStandalone) {
       // لا نطلب من المستخدم عنوان خادم. إن سبق أن اختار «تذكرني» نفتح آخر جلسة
       // محفوظة، وإلا تظهر شاشة الدخول مباشرة ويبدأ الاكتشاف التلقائي منها.
       const cached = (await isRememberLogin()) ? readAuthCache() : null;

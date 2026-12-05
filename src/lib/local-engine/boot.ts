@@ -10,10 +10,33 @@
 const FLAG_KEY = 'whb.local.engine';
 
 const SERVER_ONLY_ROUTES = [
-  /^\/api\/license(\/|$)/,
   /^\/api\/server\//,
   /^\/api\/admin\/(backup|restore|remote-access)(\/|$)/,
 ];
+
+/**
+ * الترخيص داخل التطبيق المستقل لا يمر بخادم: التحقق من توقيع المفتاح
+ * يجري محليًا، والتجربة سبعة أيام تبدأ عند أول تشغيل.
+ */
+async function localLicenseResponse(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const mod = await import('./local-license.js');
+  const request = input instanceof Request ? input : new Request(input, init);
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  try {
+    if (new URL(request.url).pathname === '/api/license/activate') {
+      const body = await request.json().catch(() => ({}));
+      const status = await mod.activateLocalLicense(String(body?.key || ''));
+      return json(status);
+    }
+    return json(await mod.localLicenseStatus());
+  } catch (error: any) {
+    return json({ error: error?.message || 'تعذّر تفعيل التطبيق' }, 400);
+  }
+}
 
 export function localEngineEnabled(): boolean {
   try {
@@ -53,6 +76,9 @@ export function installLocalEngine(): void {
       return originalFetch(input, init);
     }
     if (!url.pathname.startsWith('/api/')) return originalFetch(input, init);
+    if (url.pathname === '/api/license' || url.pathname === '/api/license/activate') {
+      return localLicenseResponse(input, init);
+    }
     if (SERVER_ONLY_ROUTES.some((pattern) => pattern.test(url.pathname))) {
       return originalFetch(input, init);
     }

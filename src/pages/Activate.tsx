@@ -10,6 +10,7 @@ const REASON_TEXT: Record<string, string> = {
   EXPIRED: 'انتهى اشتراك هذه النسخة. أدخل مفتاح تجديد مرتبطًا برقم الجهاز نفسه.',
   HARDWARE_MISMATCH: 'ملف الترخيص الحالي يخص جهازًا آخر. أرسل رقم الجهاز أدناه للحصول على ترخيص مطابق.',
   INVALID: 'ملف الترخيص تالف أو غير موقّع. أدخل مفتاح التفعيل الصحيح.',
+  TRIAL_EXPIRED: 'انتهت فترة التجربة المجانية (7 أيام). أرسل رقم الجهاز أدناه إلى مورّد النظام للحصول على كود التفعيل، وبياناتك محفوظة كما هي.',
 };
 
 export default function Activate({ status }: { status: LicenseStatus }) {
@@ -27,6 +28,16 @@ export default function Activate({ status }: { status: LicenseStatus }) {
     } catch {
       setCopied(false);
     }
+  };
+
+  /* مشاركة كود الجهاز مع المورّد عبر واتساب — بلا إنترنت على التطبيق نفسه */
+  const shareWhatsApp = () => {
+    const phone = BRAND.phones[0]?.whatsapp || '';
+    const message =
+      `مرحبًا، أطلب كود تفعيل ${BRAND.full}.\n` +
+      `الجهاز: ${status.device_name || 'هاتف أندرويد'}\n` +
+      `كود الجهاز: ${status.hardware_id}`;
+    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank');
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -51,16 +62,31 @@ export default function Activate({ status }: { status: LicenseStatus }) {
         <h1>تفعيل {BRAND.full}</h1>
         <p className="muted">{REASON_TEXT[status.reason || 'NO_LICENSE'] || status.message || REASON_TEXT.NO_LICENSE}</p>
 
+        {status.device_name && (
+          <p className="muted small">الجهاز: <strong data-no-translate>{status.device_name}</strong></p>
+        )}
+
         <label>
-          رقم الجهاز (Hardware ID)
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          كود الجهاز (Device ID)
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <input value={status.hardware_id} readOnly dir="ltr" style={{ flex: 1 }} onFocus={(e) => e.target.select()} />
             <button type="button" className="btn ghost small" onClick={copyId}>
               {copied ? 'تم النسخ' : 'نسخ'}
             </button>
+            <button type="button" className="btn primary small" onClick={shareWhatsApp}>
+              مشاركة عبر واتساب
+            </button>
           </div>
         </label>
-        <p className="muted small">هذا الرقم ثابت لهذا الجهاز ويُربط به الترخيص. لا تشاركه إلا مع مورّد النظام.</p>
+        <p className="muted small">
+          هذا الكود فريد وثابت لهذا الجهاز ويُربط به الترخيص. أرسله للمورّد عبر واتساب، ثم أدخل كود التفعيل
+          الذي يصلك — يعمل التفعيل دون إنترنت 100%. لا تشاركه مع أي جهة أخرى.
+        </p>
+        {status.trial && Number(status.trial_days_left) > 0 && (
+          <p className="muted small">
+            فترة التجربة سارية: تبقّى {status.trial_days_left} يومًا. يمكنك استخدام التطبيق الآن وتفعيله لاحقًا.
+          </p>
+        )}
 
         {status.licensed === false && status.expires_at && (
           <p className="muted small">

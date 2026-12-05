@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(DeviceIdentityPlugin.class);
         super.onCreate(savedInstanceState);
         pendingLink = inviteLink(getIntent());
         if (pendingLink != null) scheduleDeliver(pendingLink);

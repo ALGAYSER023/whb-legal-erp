@@ -1,5 +1,6 @@
 import { getDeviceToken, getOfficeTunnelUrl, getServerUrl, saveServerUrl } from './connection';
 import { getLanguage } from './language';
+import { localEngineEnabled } from './local-engine/boot';
 
 export type Json = Record<string, any>;
 
@@ -32,7 +33,7 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
   // دون شبكة أصلًا: لا نُعلّق شاشة الدخول 20 ثانية قبل فتح الوضع الميداني.
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && !localEngineEnabled()) {
     throw new TypeError('Failed to fetch');
   }
   const controller = new AbortController();

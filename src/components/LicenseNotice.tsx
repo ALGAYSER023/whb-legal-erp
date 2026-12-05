@@ -12,6 +12,26 @@ export default function LicenseNotice() {
   const { license } = useAuth();
   if (!license) return null;
 
+  if (license.trial) {
+    const left = Number(license.trial_days_left) || 0;
+    return (
+      <div className="license-notice" role="status">
+        <div className="license-notice-head">
+          <BrandMark size={34} />
+          <strong>
+            فترة تجربة {BRAND.full} — تبقّى {left} {left === 1 ? 'يوم' : 'أيام'}
+          </strong>
+        </div>
+        <p>كل الوظائف متاحة أثناء التجربة. فعّل النسخة بكود التفعيل قبل انتهائها للحفاظ على استمرار العمل.</p>
+        <div className="support-actions">
+          <a className="btn primary small" href="/activate">
+            إدخال كود التفعيل
+          </a>
+        </div>
+      </div>
+    );
+  }
+
   const readOnly = Boolean(license.read_only);
   const grace = license.state === 'grace';
   const days = Number(license.days_left);
