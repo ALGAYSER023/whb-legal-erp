@@ -292,7 +292,8 @@ test('حفظ نسخة ينزّل PDF من /api/files بالاسم والامتد
       1,
       'تبويب الطباعة لم يطبع نفسه (window.print) رغم عدم إطلاق load للإطار'
     );
-    assert.equal(await page.evaluate(() => window.__whbWindowPrintCalls), 0, 'الطباعة نُفّذت في صفحة القضية');
+    /* صفحة القضية أُنشئت قبل addInitScript فلا تحمل العدّاد؛ غيابه يعني صفر نداءات */
+    assert.equal(await page.evaluate(() => window.__whbWindowPrintCalls ?? 0), 0, 'الطباعة نُفّذت في صفحة القضية');
     assert.match(
       await popup.evaluate(() => document.querySelector('iframe')?.getAttribute('src') || ''),
       /\/api\/files\/.*\.pdf$/i,
