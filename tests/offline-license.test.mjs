@@ -52,7 +52,10 @@ function payload(overrides = {}) {
 }
 
 test('المفتاح العام في التطبيق هو نفسه مفتاح الخادم', () => {
-  const server = fs.readFileSync(path.join(ROOT, 'server', 'license-public.pem'), 'utf8').trim();
+  const server = fs
+    .readFileSync(path.join(ROOT, 'server', 'license-public.pem'), 'utf8')
+    .replace(/\r\n/g, '\n')
+    .trim();
   assert.equal(PUBLIC_KEY_PEM.trim(), server);
 });
 
