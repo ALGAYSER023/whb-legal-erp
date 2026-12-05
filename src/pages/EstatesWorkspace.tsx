@@ -1510,6 +1510,16 @@ function ExhibitsTab({
                       {r.pdf_generated_at ? fmtDate(r.pdf_generated_at) : '—'}
                     </span>
                   </a>
+                  {r.archive_doc_id && (
+                    <a
+                      className="btn ghost small"
+                      href={printUrl(`/arc/docs/${r.archive_doc_id}/print`)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      فتح من الأرشيف
+                    </a>
+                  )}
                   {canEdit && (
                     <button
                       className="btn ghost small"

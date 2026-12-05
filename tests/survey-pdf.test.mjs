@@ -139,6 +139,8 @@ test('حفظ المسح يولّد PDF ويربطه بمستندات ملف ال
   assert.equal(archived.title, 'تقرير المسح الميداني والحصر المساحي');
   assert.equal(archived.mime, 'application/pdf');
   assert.match(archived.arc_id, /\S+/);
+  const withArchive = await loadEstCase(env, caseId);
+  assert.equal(withArchive.field_reports.survey.archive_doc_id, archived.id);
 
   const downloaded = await call('GET', `/api/est/cases/${caseId}/survey/pdf`);
   assert.equal(downloaded.status, 200);
@@ -158,6 +160,13 @@ test('حفظ المسح يولّد PDF ويربطه بمستندات ملف ال
   assert.ok(refreshed);
   const latest = await env.DB.prepare('SELECT * FROM arc_documents WHERE file_key = ?').bind(updatedReport.pdf_key).first();
   assert.ok(latest, 'النسخة الثانية من تقرير المسح لم تُربط بالمستندات');
+
+  const stale = await env.DB.prepare('SELECT id FROM arc_documents WHERE file_key = ?').bind(report.pdf_key).first();
+  assert.equal(stale, null, 'النسخة الأولى من المسح بقيت في الأرشيف');
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM arc_documents WHERE file_key LIKE ?')
+    .bind(`prints/est/${caseId}/survey-%`)
+    .first();
+  assert.equal(count.n, 1);
 });
 
 test.after(() => {

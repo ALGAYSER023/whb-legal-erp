@@ -858,7 +858,7 @@ const loadAll = (env, sql, ...params) =>
 export async function loadEstCase(env, caseId, schoolOverride) {
   const row = await env.DB.prepare('SELECT * FROM est_cases WHERE id = ?').bind(caseId).first();
   if (!row) return null;
-  const [experts, heirs, assets, liabilities, survey, sessions, exhibits, distributions, fieldReports] = await Promise.all([
+  const [experts, heirs, assets, liabilities, survey, sessions, exhibits, distributions, fieldReports, archivedDocs] = await Promise.all([
     loadAll(env, 'SELECT * FROM est_experts WHERE case_id = ? ORDER BY sort_order ASC', caseId),
     loadAll(env, 'SELECT * FROM est_heirs WHERE case_id = ? ORDER BY heir_seq ASC, sort_order ASC', caseId),
     loadAll(env, 'SELECT * FROM est_assets WHERE case_id = ? ORDER BY sort_order ASC', caseId),
@@ -873,7 +873,16 @@ export async function loadEstCase(env, caseId, schoolOverride) {
          FROM est_field_reports WHERE case_id = ?`,
       caseId
     ),
+    /* وثيقة كل تقرير في الأرشيف — لفتح النسخة المؤرشفة من تبويب المستندات */
+    env.DB.prepare(
+      `SELECT id, file_key FROM arc_documents
+        WHERE file_key IN (SELECT pdf_key FROM est_field_reports WHERE case_id = ? AND pdf_key IS NOT NULL)`
+    )
+      .bind(caseId)
+      .all()
+      .catch(() => ({ results: [] })),
   ]);
+  const archiveDocByKey = new Map((archivedDocs.results || []).map((d) => [d.file_key, d.id]));
 
   const heirRows = heirs.map((h) => ({
     ...h,
@@ -942,7 +951,9 @@ export async function loadEstCase(env, caseId, schoolOverride) {
     sessions,
     exhibits,
     distributions: byKind,
-    field_reports: Object.fromEntries(fieldReports.map((r) => [r.kind, r])),
+    field_reports: Object.fromEntries(
+      fieldReports.map((r) => [r.kind, { ...r, archive_doc_id: archiveDocByKey.get(r.pdf_key) || null }])
+    ),
     distribution_locks: {
       tarkeaz: Boolean(byKind.tarkeaz?.locked),
       farz: Boolean(byKind.farz?.locked),

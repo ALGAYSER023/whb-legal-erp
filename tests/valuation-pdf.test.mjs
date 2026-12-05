@@ -138,6 +138,10 @@ test('حفظ التثمين يولّد PDF ويربطه بمستندات ملف 
   assert.equal(archived.mime, 'application/pdf');
   assert.match(archived.arc_id, /\S+/);
 
+  // بيانات الملف تعرف وثيقة الأرشيف — يفتح منها زر «فتح من الأرشيف»
+  const withArchive = await loadEstCase(env, caseId);
+  assert.equal(withArchive.field_reports.valuation.archive_doc_id, archived.id);
+
   // تنزيل النسخة من الموجّه يعيد نفس البايتات
   const downloaded = await call('GET', `/api/est/cases/${caseId}/valuation/pdf`);
   assert.equal(downloaded.status, 200);
@@ -158,6 +162,16 @@ test('حفظ التثمين يولّد PDF ويربطه بمستندات ملف 
   assert.ok(refreshed);
   const latest = await env.DB.prepare('SELECT * FROM arc_documents WHERE file_key = ?').bind(updatedReport.pdf_key).first();
   assert.ok(latest, 'النسخة الثانية لم تُربط بالمستندات');
+
+  // إعادة الحفظ تستبدل الوثيقة المؤرشفة ولا تكدّس نسخًا قديمة
+  const stale = await env.DB.prepare('SELECT id FROM arc_documents WHERE file_key = ?').bind(report.pdf_key).first();
+  assert.equal(stale, null, 'النسخة الأولى بقيت في الأرشيف بعد إعادة الحفظ');
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM arc_documents WHERE file_key LIKE ?')
+    .bind(`prints/est/${caseId}/valuation-%`)
+    .first();
+  assert.equal(count.n, 1, `الأرشيف يحتفظ بـ${count.n} نسخ بدل نسخة واحدة`);
+  const afterRefresh = await loadEstCase(env, caseId);
+  assert.equal(afterRefresh.field_reports.valuation.archive_doc_id, latest.id);
 
   // اسم الملف يحمل رقم الملف ونوعه ونسخته
   assert.match(report.pdf_key, new RegExp(`^prints/est/${caseId}/valuation-v1-`));

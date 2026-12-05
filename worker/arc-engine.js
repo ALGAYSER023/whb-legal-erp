@@ -971,12 +971,30 @@ export async function syncEstateToArchive(env, user, caseId) {
     env.DB.prepare('SELECT kind, title, signed_file_key, signed_file_name FROM est_distributions WHERE case_id = ?').bind(caseId).all(),
     /* نسخ PDF المولّدة تلقائيًا لتقارير الميدان (تثمين/مسح) */
     env.DB.prepare(
-      'SELECT kind, status, pdf_key, pdf_sha256, pdf_size FROM est_field_reports WHERE case_id = ? AND pdf_key IS NOT NULL'
+      'SELECT kind, status, pdf_key, pdf_sha256, pdf_size, pdf_version FROM est_field_reports WHERE case_id = ? AND pdf_key IS NOT NULL'
     )
       .bind(caseId)
       .all()
       .catch(() => ({ results: [] })),
   ]);
+  /* إعادة الحفظ تستبدل النسخة المؤرشفة: يبقى أحدث PDF لكل تقرير دون تكديس نسخ قديمة */
+  const pdfKeys = new Set((fieldReports.results || []).map((r) => r.pdf_key).filter(Boolean));
+  try {
+    const arc = await env.DB.prepare('SELECT id FROM arc_cases WHERE source_case_id = ?').bind(`est:${caseId}`).first();
+    if (arc) {
+      const old = await env.DB.prepare(
+        'SELECT id, file_key FROM arc_documents WHERE arc_id = ? AND (file_key LIKE ? OR file_key LIKE ?)'
+      )
+        .bind(arc.id, `prints/est/${caseId}/valuation-%`, `prints/est/${caseId}/survey-%`)
+        .all();
+      for (const d of old.results || []) {
+        if (pdfKeys.has(d.file_key)) continue;
+        await env.DB.prepare('DELETE FROM arc_documents WHERE id = ?').bind(d.id).run();
+      }
+    }
+  } catch {
+    /* وحدة الأرشيف غير مهيأة بعد — تتولى المزامنة إنشاءها */
+  }
   const docs = [
     { file_key: row.proof_file_key, file_name: row.proof_file_name, doc_kind: 'بصيرة ملكية', title: 'حصر الورثة', tags: 'قسمة تركة' },
     { file_key: row.commission_file_key, file_name: row.commission_file_name, doc_kind: 'أخرى', title: 'صورة التكليف', tags: 'قسمة تركة' },
