@@ -95,6 +95,51 @@ CREATE TABLE IF NOT EXISTS hearings (
   minutes_uploaded_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS notary_docs (
+  id TEXT PRIMARY KEY,
+  doc_number TEXT NOT NULL UNIQUE,
+  category TEXT NOT NULL DEFAULT 'deed',
+  doc_type TEXT NOT NULL,
+  registry_no TEXT,
+  doc_date TEXT NOT NULL,
+  party_a_name TEXT,
+  party_a_id TEXT,
+  party_a_phone TEXT,
+  party_b_name TEXT,
+  party_b_id TEXT,
+  party_b_phone TEXT,
+  property_desc TEXT,
+  boundaries TEXT,
+  area_value REAL,
+  area_unit TEXT DEFAULT 'متر',
+  amount REAL,
+  amount_currency TEXT DEFAULT 'YER',
+  amount_words TEXT,
+  witnesses TEXT,
+  husband_name TEXT,
+  wife_name TEXT,
+  guardian_name TEXT,
+  mahr_advance REAL,
+  mahr_deferred REAL,
+  conditions TEXT,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'موثّق',
+  file_key TEXT,
+  file_name TEXT,
+  file_mime TEXT,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  ocr_text TEXT NOT NULL DEFAULT '',
+  ocr_status TEXT NOT NULL DEFAULT 'pending',
+  locked INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notary_docs_date ON notary_docs(doc_date DESC);
+CREATE INDEX IF NOT EXISTS idx_notary_docs_category ON notary_docs(category);
+CREATE INDEX IF NOT EXISTS idx_notary_docs_number ON notary_docs(doc_number);
+
 CREATE TABLE IF NOT EXISTS case_documents (
   id TEXT PRIMARY KEY,
   case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,

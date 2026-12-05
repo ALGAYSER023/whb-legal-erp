@@ -22,6 +22,8 @@ export const LETTERHEAD_FONTS = [
 
 export const TEMPLATE_IDS = LETTERHEAD_TEMPLATES.map((t) => t.id);
 
+import { normalizeProfession, professionTitle } from './professions.js';
+
 const PALETTES = {
   royal: { ink: '#0d1f42', ink2: '#1c3f7d', gold: '#c1a24e', soft: '#fbf7ec', rule: '#c1a24e' },
   classic: { ink: '#1b1b1b', ink2: '#3c3c3c', gold: '#8a6d2f', soft: '#f7f6f2', rule: '#1b1b1b' },
@@ -88,6 +90,9 @@ export function normalizeOffice(office = {}) {
     email: String(office.email || '').trim(),
     website: String(office.website || '').trim(),
     footer: String(office.footer || office.letterhead || '').trim(),
+    profession: normalizeProfession(office.profession),
+    notaryRegister: String(office.notaryRegister || office.notary_register || '').trim(),
+    notaryArea: String(office.notaryArea || office.notary_area || '').trim(),
     logoSrc: String(office.logo || office.logoSrc || '').trim(),
     mark: office.mark === 'logo' || office.mark === 'scales' ? office.mark : 'both',
     template,
@@ -112,11 +117,24 @@ export function letterheadHeaderHtml(officeInput, { font } = {}) {
   const p = paletteOf(o.template);
   const showLogo = o.logoSrc && o.mark !== 'scales';
   const showScales = o.mark !== 'logo';
-  const lawyer = [o.manager, o.managerTitle].filter(Boolean).join(' — ');
+  const lawyer =
+    o.profession === 'lawyer'
+      ? [o.manager, o.managerTitle].filter(Boolean).join(' — ')
+      : professionTitle(o.profession, { manager: o.manager, name: o.name });
+  const registration =
+    o.profession === 'notary'
+      ? [
+          o.notaryRegister ? `رقم القيد/الترخيص: ${o.notaryRegister}` : '',
+          o.notaryArea ? `المنطقة/العزلة: ${o.notaryArea}` : '',
+        ]
+          .filter(Boolean)
+          .join(' — ')
+      : '';
   return `<header class="lh lh-${o.template}" style="font-family:${templateFont(o.template, font)}">
     <div class="lh-side lh-right">
       <div class="lh-ar">${esc(o.name)}</div>
       ${lawyer ? `<div class="lh-lawyer">${esc(lawyer)}</div>` : ''}
+      ${registration ? `<div class="lh-lawyer">${esc(registration)}</div>` : ''}
       ${o.specialties ? `<div class="lh-spec">${esc(o.specialties)}</div>` : ''}
     </div>
     <div class="lh-center">

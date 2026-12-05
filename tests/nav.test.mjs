@@ -12,6 +12,7 @@ test('ترتيب القائمة الجانبية ومسمياتها مطابق �
       'الجلسات',
       'قضايا تحكيم',
       'قضايا تركات',
+      'التوثيق والمحررات',
       'الأرشيف',
       'المكتبة القانونية',
       'المحاسب',
@@ -20,6 +21,25 @@ test('ترتيب القائمة الجانبية ومسمياتها مطابق �
       'الإعدادات',
     ]
   );
+});
+
+test('الصفة المهنية تكيّف الأقسام الظاهرة', async () => {
+  const { navForProfession } = await import('../shared/modules.js');
+  const notary = navForProfession('notary').map((i) => i.label);
+  assert.ok(notary.includes('التوثيق والمحررات'));
+  assert.ok(notary.includes('قضايا تركات'));
+  assert.ok(!notary.includes('القضايا عام'));
+  assert.ok(!notary.includes('قضايا تحكيم'));
+  const arbitrator = navForProfession('arbitrator').map((i) => i.label);
+  assert.ok(arbitrator.includes('قضايا تحكيم'));
+  assert.ok(arbitrator.includes('الجلسات'));
+  assert.ok(!arbitrator.includes('التوثيق والمحررات'));
+  const lawyer = navForProfession('lawyer').map((i) => i.label);
+  assert.ok(!lawyer.includes('التوثيق والمحررات'));
+  const mixed = navForProfession('mixed').map((i) => i.label);
+  for (const label of ['القضايا عام', 'قضايا تحكيم', 'قضايا تركات', 'التوثيق والمحررات', 'المحاسب']) {
+    assert.ok(mixed.includes(label), `المكتب الشامل يفقد ${label}`);
+  }
 });
 
 test('السكرتارية تضم تبويبين فرعيين بالترتيب', () => {

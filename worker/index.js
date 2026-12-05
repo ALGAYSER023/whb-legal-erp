@@ -19,6 +19,7 @@ import { trialGate } from './trial.js';
 import { buildPdfFromJpegs, jpegSize } from './pdf.js';
 import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
+import { handleNotaryRoutes } from './notary.js';
 import {
   handleArbRoutes,
   ensureArbSchema,
@@ -1228,8 +1229,19 @@ async function readOfficeSettings(env) {
   const configuredName = String(letter.officeName || '').trim();
   const proceduralName =
     configuredName === BRAND.full || /WHB\s*Lex/i.test(configuredName) || /وَهْب\s*ليكس/.test(configuredName);
+  /* الصفة المهنية تُضبط قبل الاسم: تُستخدم للاسم الافتراضي إن لم يُخصّص بعد */
+  const profession = ['lawyer', 'notary', 'arbitrator', 'mixed'].includes(letter.profession)
+    ? letter.profession
+    : 'lawyer';
+  const defaultName =
+    {
+      lawyer: 'مكتب المحاماة',
+      notary: 'الأمين الشرعي',
+      arbitrator: 'مركز التحكيم',
+      mixed: 'مكتب المحاماة والتوثيق',
+    }[profession] || 'مكتب المحاماة';
   const resolvedName =
-    configuredName && !proceduralName ? configuredName : licenseName || 'مكتب المحاماة';
+    configuredName && !proceduralName ? configuredName : licenseName || defaultName;
   const officeLinks = {};
   for (const field of OFFICE_LINK_FIELDS) {
     officeLinks[field.key] =
@@ -1237,6 +1249,9 @@ async function readOfficeSettings(env) {
   }
   return {
     office_name: resolvedName,
+    profession,
+    notary_register: letter.notaryRegister || '',
+    notary_area: letter.notaryArea || '',
     name_en: letter.officeNameEn || '',
     specialties: letter.specialties || letter.department || '',
     manager_name: letter.managerName || '',
@@ -2160,6 +2175,31 @@ async function handleApi(request, env, url) {
     if (!Number(inserted?.meta?.changes)) {
       return err('يوجد مدير مسجّل مسبقًا — استخدم تسجيل الدخول بدل التهيئة', 409);
     }
+    /* الصفة المهنية المختارة أثناء التهيئة تُحفظ فورًا لتكييف الأقسام والترويسة */
+    const profession = ['lawyer', 'notary', 'arbitrator', 'mixed'].includes(String(body.profession))
+      ? String(body.profession)
+      : 'lawyer';
+    try {
+      const row = await env.DB.prepare(
+        "SELECT setting_value FROM office_settings WHERE setting_key = 'minute_letterhead'"
+      ).first();
+      let letter = {};
+      try {
+        letter = JSON.parse(row?.setting_value || '{}') || {};
+      } catch {
+        letter = {};
+      }
+      letter.profession = profession;
+      await env.DB.prepare(
+        `INSERT INTO office_settings (setting_key, setting_value, updated_by, updated_at) VALUES ('minute_letterhead', ?, ?, ?)
+         ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value,
+           updated_by = excluded.updated_by, updated_at = excluded.updated_at`
+      )
+        .bind(JSON.stringify(letter), id, nowIso())
+        .run();
+    } catch {
+      /* لا تُفشل التهيئة إن تعذّر حفظ الصفة */
+    }
     const token = await createSession(request, env, id);
     return json(
       { ok: true, user: publicUser({ id, name, username, role: 'admin', active: 1, permissions: null }) },
@@ -2359,6 +2399,9 @@ async function handleApi(request, env, url) {
     }
     const map = {
       office_name: 'officeName',
+      profession: 'profession',
+      notary_register: 'notaryRegister',
+      notary_area: 'notaryArea',
       name_en: 'officeNameEn',
       specialties: 'specialties',
       manager_name: 'managerName',
@@ -2377,6 +2420,9 @@ async function handleApi(request, env, url) {
     };
     if ('template' in body && !['royal', 'classic', 'modern'].includes(String(body.template))) {
       return err('قالب الأكليشة غير معروف', 400);
+    }
+    if ('profession' in body && !['lawyer', 'notary', 'arbitrator', 'mixed'].includes(String(body.profession))) {
+      return err('الصفة المهنية غير معروفة', 400);
     }
     if ('mark' in body && !['both', 'logo', 'scales'].includes(String(body.mark))) {
       return err('خيار الشعار غير صالح', 400);
@@ -4553,6 +4599,10 @@ async function handleApi(request, env, url) {
     await syncModuleArchive(estateResponse, seg, method, (id) => ensureLegacyEstateArcFolder(env, user, id), 2);
     return estateResponse;
   }
+
+  /* ---- التوثيق والمحررات وعقود الزواج ---- */
+  const notaryResponse = await handleNotaryRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
+  if (notaryResponse) return notaryResponse;
 
   /* ---- الأرشيف الذكي والبحث النصي الفائق والربط بالسوابق ---- */
   const arcEngineResponse = await handleArcRoutes({ request, env, method, seg, user, perms, sameOrigin });

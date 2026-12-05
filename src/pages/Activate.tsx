@@ -84,8 +84,8 @@ export default function Activate({ status }: { status: LicenseStatus }) {
         </p>
         {status.trial && (
           <p className="muted small">
-            النسخة التجريبية المجانية: استخدمت {status.free_cases_used ?? 0} من {status.free_cases_limit ?? 8} قضايا،
-            والمتبقي {status.free_cases_left ?? 0}. كل الميزات الأخرى متاحة، وتفعيل النسخة الكاملة مدى الحياة بلا حد للقضايا.
+            النسخة التجريبية المجانية: استخدمت {status.free_cases_used ?? 0} من {status.free_cases_limit ?? 8} قضايا/محررات،
+            والمتبقي {status.free_cases_left ?? 0}. كل الميزات الأخرى متاحة، وتفعيل النسخة الكاملة مدى الحياة بلا حد للقضايا والمحررات.
           </p>
         )}
 

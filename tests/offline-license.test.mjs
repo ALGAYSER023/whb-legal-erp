@@ -134,7 +134,7 @@ test('النسخة التجريبية ثماني قضايا وتفتح النظ�
   assert.equal(ended.licensed, true, 'البيانات تبقى متاحة بعد استهلاك القضايا');
   assert.equal(ended.free_cases_left, 0);
   assert.equal(ended.can_create_case, false);
-  assert.match(ended.message, /انتهت القضايا المجانية/);
+  assert.match(ended.message, /انتهت القضايا والمحررات المجانية/);
 });
 
 test('بوابة الـAPI تمنع القضية التاسعة وتبقي الثماني مسموحة', async () => {

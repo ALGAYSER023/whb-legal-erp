@@ -592,12 +592,12 @@ export const ESTATE_DUTIES = {
 };
 
 export const ROLE_PERMS = {
-  admin: ['clients', 'cases', 'hearings', 'documents', 'archive', 'finance', 'arbitration', 'estates', 'library', 'tasks', 'staff', 'settings'],
+  admin: ['clients', 'cases', 'hearings', 'documents', 'archive', 'finance', 'arbitration', 'estates', 'notary', 'library', 'tasks', 'staff', 'settings'],
   // البيانات المالية مقصورة على المدير والمحاسب (RBAC صارم)
-  lawyer: ['clients', 'cases', 'hearings', 'documents', 'archive', 'arbitration', 'estates', 'library', 'tasks'],
+  lawyer: ['clients', 'cases', 'hearings', 'documents', 'archive', 'arbitration', 'estates', 'notary', 'library', 'tasks'],
   trainee: ['clients', 'cases', 'hearings', 'documents', 'library', 'tasks'],
   accountant: ['clients', 'finance'],
-  clerk: ['clients', 'documents', 'archive', 'tasks', 'hearings', 'estates'],
+  clerk: ['clients', 'documents', 'notary', 'archive', 'tasks', 'hearings', 'estates'],
   // الميدان: يرى ملفات التركة المكلّف بها فقط (تكليف صريح في est_case_assignments)
   divider: ['estates', 'tasks'],
   adel: ['estates', 'tasks'],
@@ -607,28 +607,41 @@ export const ROLE_PERMS = {
 
 /** الصفحات العشر الأساسية + الإعدادات */
 export const NAV = [
-  { path: '/', label: 'لوحة التحكم', icon: 'dashboard', perm: 'read' },
-  { path: '/clients', label: 'الموكلون', icon: 'users', perm: 'clients' },
-  { path: '/cases', label: 'القضايا عام', icon: 'folder', perm: 'cases' },
-  { path: '/hearings', label: 'الجلسات', icon: 'calendar', perm: 'hearings' },
-  { path: '/arbitration', label: 'قضايا تحكيم', icon: 'scale', perm: 'arbitration' },
-  { path: '/estates', label: 'قضايا تركات', icon: 'tree', perm: 'estates' },
-  { path: '/archive', label: 'الأرشيف', icon: 'archive', perm: 'archive' },
-  { path: '/library', label: 'المكتبة القانونية', icon: 'book', perm: 'library' },
-  { path: '/finance', label: 'المحاسب', icon: 'cash', perm: 'finance' },
+  { path: '/', label: 'لوحة التحكم', icon: 'dashboard', perm: 'read', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
+  { path: '/clients', label: 'الموكلون', icon: 'users', perm: 'clients', personas: ['lawyer', 'mixed'] },
+  { path: '/cases', label: 'القضايا عام', icon: 'folder', perm: 'cases', personas: ['lawyer', 'mixed'] },
+  { path: '/hearings', label: 'الجلسات', icon: 'calendar', perm: 'hearings', personas: ['lawyer', 'arbitrator', 'mixed'] },
+  { path: '/arbitration', label: 'قضايا تحكيم', icon: 'scale', perm: 'arbitration', personas: ['arbitrator', 'mixed'] },
+  { path: '/estates', label: 'قضايا تركات', icon: 'tree', perm: 'estates', personas: ['notary', 'mixed'] },
+  { path: '/notary', label: 'التوثيق والمحررات', icon: 'stamp', perm: 'notary', personas: ['notary', 'mixed'] },
+  { path: '/archive', label: 'الأرشيف', icon: 'archive', perm: 'archive', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
+  { path: '/library', label: 'المكتبة القانونية', icon: 'book', perm: 'library', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
+  { path: '/finance', label: 'المحاسب', icon: 'cash', perm: 'finance', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   {
     path: '/secretariat',
     label: 'السكرتارية',
     icon: 'pen',
     perm: 'documents',
+    personas: ['lawyer', 'mixed'],
     children: [
       { path: '/drafts', label: 'العرائض والمذكرات', icon: 'pen', perm: 'documents' },
       { path: '/documents', label: 'المستندات', icon: 'file', perm: 'documents' },
     ],
   },
-  { path: '/mobile', label: 'تطبيق الجوال', icon: 'mobile', perm: 'read' },
-  { path: '/settings', label: 'الإعدادات', icon: 'settings', perm: 'settings' },
+  { path: '/mobile', label: 'تطبيق الجوال', icon: 'mobile', perm: 'read', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
+  { path: '/settings', label: 'الإعدادات', icon: 'settings', perm: 'settings', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
 ];
+
+/** هل يظهر قسم NAV لهذه الصفة المهنية؟ */
+export function navAllowedForProfession(item, profession) {
+  if (!item?.personas) return true;
+  return item.personas.includes(profession);
+}
+
+/** القائمة الجانبية المكيّفة حسب الصفة — تُبقي العناصر الفرعية مع أقسامها */
+export function navForProfession(profession) {
+  return NAV.filter((item) => navAllowedForProfession(item, profession));
+}
 
 /** عنوان الصفحة من القائمة، بما فيها عناصر السكرتارية الفرعية */
 export function navLabel(pathname) {

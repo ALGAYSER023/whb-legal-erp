@@ -193,3 +193,22 @@ test('المتن الطويل: التنقية والطباعة وWord تحتفظ
   assert.ok(word.includes('خاتمة المذكرة: آخر فقرة في المستند الطويل.'));
   assert.ok((word.match(/<w:p>/g) || []).length > 1900);
 });
+
+test('الأكليشة: صفة الأمين الشرعي والمحكّم تظهر في الترويسة مع القيد والمنطقة', () => {
+  const notary = letterheadHeaderHtml({
+    ...office,
+    profession: 'notary',
+    manager: 'عبد الله الشرعي',
+    notaryRegister: 'REG-77',
+    notaryArea: 'صنعاء — السبعين',
+  });
+  assert.match(notary, /الأمين الشرعي \/ عبد الله الشرعي/);
+  assert.match(notary, /رقم القيد\/الترخيص: REG-77/);
+  assert.match(notary, /المنطقة\/العزلة: صنعاء — السبعين/);
+
+  const arbitrator = letterheadHeaderHtml({ ...office, profession: 'arbitrator', manager: 'مركز العدل' });
+  assert.match(arbitrator, /المحكّم \/ مركز العدل/);
+
+  const lawyer = letterheadHeaderHtml({ ...office, profession: 'lawyer' });
+  assert.doesNotMatch(lawyer, /الأمين الشرعي|المحكّم \//);
+});

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api, apiCredentials, apiUrl, authHeaders, fileUrl, uiLocale } from '../lib/api';
 import { LETTERHEAD_TEMPLATES, LETTERHEAD_FONTS, letterheadDocumentHtml } from '../../shared/letterhead-theme.js';
+import { PROFESSIONS, professionInfo } from '../../shared/professions.js';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import StaffManager from '../components/StaffManager';
@@ -365,7 +366,8 @@ export default function Settings() {
     try {
       const res = await api.patch('/settings', settings);
       if (res.settings) setSettings(res.settings);
-      setSaved('تم حفظ بيانات المكتب.');
+      await refresh();
+      setSaved('تم حفظ بيانات المكتب — حُدّثت الأقسام والترويسة وفق الصفة المهنية.');
     } catch (e: any) {
       setError(e.message);
     }
@@ -523,6 +525,9 @@ export default function Settings() {
     manager: settings.manager_name,
     managerTitle: settings.manager_title,
     license: settings.license_no,
+    profession: settings.profession,
+    notaryRegister: settings.notary_register,
+    notaryArea: settings.notary_area,
     address: settings.address,
     phone: settings.phone,
     mobile: settings.mobile,
@@ -582,6 +587,26 @@ export default function Settings() {
         <form className="card" onSubmit={saveSettings}>
           <h3>بيانات المكتب والترويسة</h3>
           <div className="form-grid">
+            <label className="span-2">
+              الصفة المهنية للمكتب (تتحكم في الأقسام الظاهرة في القائمة والترويسة)
+              <select
+                value={settings.profession || 'lawyer'}
+                onChange={(e) => setSettings({ ...settings, profession: e.target.value })}
+              >
+                {PROFESSIONS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <span className="muted small">{professionInfo(settings.profession).description}</span>
+            </label>
+            {['notary', 'mixed'].includes(settings.profession || '') && (
+              <>
+                {field('notary_register', 'رقم القيد / الترخيص لدى الأمين الشرعي')}
+                {field('notary_area', 'المنطقة / العزلة')}
+              </>
+            )}
             {field('office_name', 'اسم المكتب')}
             {field('department', 'القسم')}
             {field('phone', 'الهاتف')}
@@ -657,11 +682,26 @@ export default function Settings() {
           </p>
           <form onSubmit={saveSettings}>
             <div className="form-grid">
+              <label className="span-2">
+                الصفة المهنية (تغييرها يغيّر الأقسام وصيغة الترويسة)
+                <select
+                  value={settings.profession || 'lawyer'}
+                  onChange={(e) => setSettings({ ...settings, profession: e.target.value })}
+                >
+                  {PROFESSIONS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               {field('name_en', 'اسم المكتب بالإنجليزية')}
               {field('specialties', 'التخصصات (تحت الاسم العربي)')}
-              {field('manager_name', 'اسم المحامي / المدير')}
+              {field('manager_name', 'اسم المحامي / الأمين الشرعي / المحكّم')}
               {field('manager_title', 'الصفة (مثال: المحامي والمستشار القانوني)')}
               {field('license_no', 'رقم القيد / الترخيص')}
+              {['notary', 'mixed'].includes(settings.profession || '') && field('notary_register', 'رقم القيد/الترخيص لدى الأمين الشرعي')}
+              {['notary', 'mixed'].includes(settings.profession || '') && field('notary_area', 'المنطقة / العزلة')}
               <label>
                 قالب الأكليشة
                 <select

@@ -813,6 +813,64 @@ export async function syncCaseToArchive(env, user, caseId) {
   return { arc_id: arc.id, archive_no: arc.archive_no, linked: linked.length, case: await loadCase(env, arc.id) };
 }
 
+/**
+ * قراءة ضوئية لملف في المخزن (صورة أو PDF) — تُستخدم في الأرشيف والتوثيق.
+ * تعيد النص والصفحات بلا كتابة في قاعدة البيانات.
+ */
+export async function recognizeStoredFile(env, { fileKey, mime, fileName } = {}) {
+  const isPdf = isPdfDoc(mime, fileName);
+  if (!isImageDoc(mime) && !isPdf) {
+    const error = new Error('القراءة الضوئية متاحة للصور وملفات PDF الممسوحة فقط');
+    error.status = 422;
+    throw error;
+  }
+  const bytes = await fileBytes(env, fileKey);
+  if (!bytes) {
+    const error = new Error('ملف المستند غير موجود في المخزن');
+    error.status = 404;
+    throw error;
+  }
+  let pdf = null;
+  if (isPdf) {
+    pdf = await pdfPagesToImages(bytes, {
+      maxPages: Math.max(1, num(process.env.WHB_OCR_PDF_MAX_PAGES, 100)),
+      dpi: Math.max(96, Math.min(400, num(process.env.WHB_OCR_PDF_DPI, 200))),
+    });
+    if (!pdf.images.length) {
+      const error = new Error('ملف PDF بلا صفحات قابلة للقراءة');
+      error.status = 422;
+      throw error;
+    }
+  }
+  let worker;
+  try {
+    const tesseract = await loadTesseract();
+    worker = await tesseract.createWorker('ara', 1, {
+      langPath: process.env.WHB_OCR_LANG_PATH || undefined,
+      cachePath: process.env.WHB_OCR_CACHE || undefined,
+      gzip: false,
+    });
+    const parts = [];
+    const inputs = pdf ? pdf.images : [bytes];
+    for (const input of inputs) {
+      try {
+        const prepared = pdf ? input : await preprocessScan(input);
+        const result = await worker.recognize(Buffer.from(prepared));
+        parts.push(String(result?.data?.text || '').trim());
+      } catch {
+        parts.push('');
+      }
+    }
+    return {
+      text: parts.join('\n\f\n').trim(),
+      pages: pdf ? pdf.rendered : 1,
+      pdf: Boolean(pdf),
+    };
+  } finally {
+    await worker?.terminate?.().catch?.(() => {});
+  }
+}
+
 /** نسخة صامتة للمزامنة التلقائية — لا تُفشل حفظ القضية */
 export async function ensureArcFolder(env, user, caseId) {
   try {

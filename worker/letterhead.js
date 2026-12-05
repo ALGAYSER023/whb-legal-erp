@@ -62,7 +62,17 @@ export async function readOffice(env) {
   const name = String(letter.officeName || '').trim();
   /* اسم النظام القديم لا يظهر أبدًا على الورق: يُعامَل كأنه غير مضبوط */
   const proceduralName = name === BRAND.full || /WHB\s*Lex/i.test(name) || /وَهْب\s*ليكس/.test(name);
-  const resolvedName = name && !proceduralName ? name : licenseName || 'مكتب المحاماة';
+  const profession = ['lawyer', 'notary', 'arbitrator', 'mixed'].includes(letter.profession)
+    ? letter.profession
+    : 'lawyer';
+  const defaultName =
+    {
+      lawyer: 'مكتب المحاماة',
+      notary: 'الأمين الشرعي',
+      arbitrator: 'مركز التحكيم',
+      mixed: 'مكتب المحاماة والتوثيق',
+    }[profession] || 'مكتب المحاماة';
+  const resolvedName = name && !proceduralName ? name : licenseName || defaultName;
   const office = {
     name: resolvedName,
     department: String(letter.department || '').trim(),
@@ -76,6 +86,11 @@ export async function readOffice(env) {
     manager: String(letter.managerName || '').trim(),
     managerTitle: String(letter.managerTitle || '').trim(),
     license: String(letter.licenseNo || '').trim(),
+    profession: ['lawyer', 'notary', 'arbitrator', 'mixed'].includes(letter.profession)
+      ? letter.profession
+      : 'lawyer',
+    notaryRegister: String(letter.notaryRegister || '').trim(),
+    notaryArea: String(letter.notaryArea || '').trim(),
     template: TEMPLATE_IDS.includes(letter.template) ? letter.template : 'royal',
     mark: letter.mark === 'logo' || letter.mark === 'scales' ? letter.mark : 'both',
     logoKey: String(letter.logoKey || '').trim(),

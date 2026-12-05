@@ -44,12 +44,21 @@ export type LicenseStatus = {
 };
 
 type Perms = { modules: string[]; canDelete: boolean; canEdit: boolean };
+/** إعدادات المكتب المرسلة مع bootstrap — أهمها الصفة المهنية للأقسام والترويسة. */
+export type OfficeSettings = {
+  profession?: string;
+  office_name?: string;
+  notary_register?: string;
+  notary_area?: string;
+  [key: string]: any;
+};
 
 type Ctx = {
   user: Staff | null;
   perms: Perms | null;
   needsSetup: boolean;
   license: LicenseStatus | null;
+  settings: OfficeSettings | null;
   loading: boolean;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -101,6 +110,7 @@ const AuthContext = createContext<Ctx>({
   perms: null,
   needsSetup: false,
   license: null,
+  settings: null,
   loading: true,
   logout: async () => {},
   refresh: async () => {},
@@ -114,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [perms, setPerms] = useState<Perms | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [license, setLicense] = useState<LicenseStatus | null>(null);
+  const [settings, setSettings] = useState<OfficeSettings | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
@@ -160,10 +171,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const boot = await api.get('/bootstrap');
         setUser(boot.user);
         setPerms(boot.perms);
+        setSettings(boot.settings || null);
         if (lic) saveAuthCache(boot.user, boot.perms, lic);
       } else {
         setUser(null);
         setPerms(null);
+        setSettings(null);
         clearAuthCache();
       }
     } catch (e) {
@@ -229,7 +242,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, perms, needsSetup, license, loading, logout, refresh, offlineLogin }}>
+    <AuthContext.Provider value={{ user, perms, needsSetup, license, settings, loading, logout, refresh, offlineLogin }}>
       {children}
     </AuthContext.Provider>
   );

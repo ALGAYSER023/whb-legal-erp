@@ -120,6 +120,11 @@ const LEGAL_EN: Record<string, string> = {
   'التحكيم': 'Arbitration',
   'قضايا عام': 'General cases',
   'القضايا عام': 'General cases',
+  'التوثيق والمحررات': 'Notarisation & deeds',
+  'قضايا تركات': 'Estate cases',
+  'أمين شرعي': 'Certified notary',
+  'محكّم': 'Arbitrator',
+  'مكتب شامل': 'Full-service office',
   'إدارة القضايا مع فحص تعارض المصالح تلقائيًا عند إدخال الخصم، وحاسبة مهل الطعون والاستئناف لكل قضية.':
     'Manage cases with automatic conflict-of-interest checking when entering the opposing party, plus a limitation and appeal deadlines calculator for each case.',
   'جدولة الجلسات مع منع تعارض المواعيد لنفس المحامي، ومتابعة المهل ومواعيد الطعون قبل انتهائها.':

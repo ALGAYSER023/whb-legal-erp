@@ -324,8 +324,8 @@ export class LicenseManager {
         reason: null,
         message:
           used >= limit
-            ? `انتهت القضايا المجانية (${limit}) — فعّل النسخة الكاملة مدى الحياة للمتابعة.`
-            : `نسخة تجريبية مجانية — متبقي لك ${limit - used} من ${limit} قضايا مجانية.`,
+            ? `انتهت القضايا والمحررات المجانية (${limit}) — فعّل النسخة الكاملة مدى الحياة للمتابعة.`
+            : `نسخة تجريبية مجانية — متبقي لك ${limit - used} من ${limit} قضايا/محررات مجانية.`,
         detail: null,
         trial_limit: limit,
         free_cases_limit: limit,

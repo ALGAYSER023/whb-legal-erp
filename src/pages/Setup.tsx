@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { PROFESSIONS } from '../../shared/professions.js';
 import LanguageSwitch from '../components/LanguageSwitch';
 
 export default function Setup() {
@@ -8,6 +9,7 @@ export default function Setup() {
   const [fullName, setFullName] = useState('وهيب عبده علي الجمالي');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [profession, setProfession] = useState('lawyer');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -16,7 +18,7 @@ export default function Setup() {
     setBusy(true);
     setError('');
     try {
-      await api.post('/auth/setup', { full_name: fullName, username, password });
+      await api.post('/auth/setup', { full_name: fullName, username, password, profession });
       await refresh();
     } catch (e: any) {
       setError(e.message);
@@ -43,6 +45,17 @@ export default function Setup() {
         <label>
           كلمة المرور (8 أحرف على الأقل)
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
+        </label>
+        <label>
+          الصفة المهنية
+          <select value={profession} onChange={(e) => setProfession(e.target.value)}>
+            {PROFESSIONS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+          <span className="muted small">تُكيَّف الأقسام والترويسة تلقائيًا، ويمكن تعديلها لاحقًا من الإعدادات.</span>
         </label>
         {error && <div className="alert">{error}</div>}
         <button className="btn primary" disabled={busy}>

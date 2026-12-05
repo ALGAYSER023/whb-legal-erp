@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Route, Routes, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { api } from './lib/api';
-import { NAV, ROLE_LABELS } from '../shared/modules.js';
+import { NAV, ROLE_LABELS, navForProfession } from '../shared/modules.js';
+import { professionInfo } from '../shared/professions.js';
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronLeft, Home, Menu, X } from 'lucide-react';
 import NavIcon from './components/NavIcon';
 import DesktopTitlebar from './components/DesktopTitlebar';
@@ -49,6 +50,7 @@ const MobileApp = lazy(() => import('./pages/MobileApp'));
 const Settings = lazy(() => import('./pages/Settings'));
 const DraftsPage = lazy(() => import('./pages/DraftsPage'));
 const LegalLibraryPage = lazy(() => import('./pages/LegalLibraryPage'));
+const NotaryPage = lazy(() => import('./pages/NotaryPage'));
 
 function RouteFallback() {
   return (
@@ -73,18 +75,21 @@ const PERM_OF: Record<string, string> = {
   '/arbitration/legacy': 'arbitration',
   '/estates': 'estates',
   '/estates/legacy': 'estates',
+  '/notary': 'notary',
   '/library': 'library',
   '/mobile': 'read',
   '/settings': 'settings',
 };
 
 function Shell({ children }: { children: React.ReactNode }) {
-  const { user, perms, logout } = useAuth();
+  const { user, perms, logout, settings } = useAuth();
   const { language, t } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [secretariatOpen, setSecretariatOpen] = useState(true);
+  const profession = professionInfo(settings?.profession);
+  const visibleNav = navForProfession(profession.id);
   const allowed = (path: string) => {
     const perm = PERM_OF[path] ?? 'read';
     if (perm === 'read') return true;
@@ -131,9 +136,10 @@ function Shell({ children }: { children: React.ReactNode }) {
       <aside className={`sidebar${open ? ' open' : ''}`}>
         <div className="brand">
           <BrandLogo size={42} />
+          <span className="brand-persona" title={profession.description}>{profession.short}</span>
         </div>
         <nav>
-          {NAV.filter(allowedItem).map((item) =>
+          {visibleNav.filter(allowedItem).map((item) =>
             item.children ? (
               <div key={item.path} className="nav-group">
                 <button
@@ -258,11 +264,12 @@ function Shell({ children }: { children: React.ReactNode }) {
 
 /** غلاف تطبيق أندرويد — رأس خفيف بدل الشريط الجانبي، ومسار الجوال فقط */
 function NativeShell({ children }: { children: React.ReactNode }) {
-  const { user, perms, logout, license } = useAuth();
+  const { user, perms, logout, license, settings } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { t, language } = useI18n();
   const [drawer, setDrawer] = useState(false);
+  const visibleNav = navForProfession(professionInfo(settings?.profession).id);
   const allowed = (path: string) => {
     if (path === '/' || path === '/mobile') return true;
     if (path === '/settings') return user?.role === 'admin';
@@ -329,7 +336,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
                 <X size={16} />
               </button>
             </div>
-            {NAV.filter(allowedItem).map((item: any) =>
+            {visibleNav.filter(allowedItem).map((item: any) =>
               item.children ? (
                 <div key={item.path} className="native-nav-group">
                   <span className="native-nav-title">{t(item.label)}</span>
@@ -440,6 +447,7 @@ export default function App() {
         <Route path="/hearings" element={<NativeShell><HearingsPage /></NativeShell>} />
         <Route path="/arbitration" element={<NativeShell><ArbitrationWorkspace /></NativeShell>} />
         <Route path="/estates" element={<NativeShell><EstatesWorkspace /></NativeShell>} />
+        <Route path="/notary" element={<NativeShell><NotaryPage /></NativeShell>} />
         <Route path="/archive" element={<NativeShell><ArchiveWorkspace /></NativeShell>} />
         <Route path="/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
         <Route path="/finance" element={<NativeShell><FinancePage /></NativeShell>} />
@@ -479,6 +487,7 @@ export default function App() {
         <Route path="/arbitration/legacy" element={<ArbitrationPage />} />
         <Route path="/estates" element={<EstatesWorkspace />} />
         <Route path="/estates/legacy" element={<EstatesPage />} />
+        <Route path="/notary" element={<NotaryPage />} />
         <Route path="/documents" element={<ModulePage moduleKey="documents" />} />
         <Route path="/drafts" element={<DraftsPage />} />
         <Route path="/mobile" element={<MobileApp />} />

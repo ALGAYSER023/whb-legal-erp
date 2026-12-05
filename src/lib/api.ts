@@ -89,7 +89,7 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
     /* إنشاء قضية يستهلك رصيد التجربة — نحدّث الشريط فورًا */
     if (
       typeof window !== 'undefined' &&
-      ['/cases', '/arb/cases', '/est/cases'].includes(path) &&
+      ['/cases', '/arb/cases', '/est/cases', '/notary'].includes(path) &&
       typeof init?.method === 'string' &&
       init.method.toUpperCase() === 'POST'
     ) {
@@ -119,6 +119,25 @@ export function isNetworkError(e: unknown): boolean {
 
 export const api = {
   get: (path: string) => request(path),
+  /** صفحة HTML معتمدة (طباعة محرر أو نموذج) — تعمل على الخادم والمحرك المحلي */
+  html: async (path: string): Promise<string> => {
+    const token = getDeviceToken();
+    const res = await fetch(apiBase() + path, {
+      credentials: token ? 'omit' : 'same-origin',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let message = 'تعذّر تجهيز صفحة الطباعة';
+      try {
+        message = JSON.parse(text)?.error || message;
+      } catch {
+        /* html */
+      }
+      throw new Error(message);
+    }
+    return text;
+  },
   post: (path: string, body?: unknown) => request(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   patch: (path: string, body: unknown) => request(path, { method: 'PATCH', body: JSON.stringify(body) }),
   put: (path: string, body: unknown) => request(path, { method: 'PUT', body: JSON.stringify(body) }),
