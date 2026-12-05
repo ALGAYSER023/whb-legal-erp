@@ -23,6 +23,8 @@ export const LICENSE_REASONS = {
 export const RENEWAL_WARNING_DAYS = 15;
 /** بعد الانتهاء تبقى نسخة سماح 7 أيام، ثم وضع القراءة والنسخ الاحتياطي فقط */
 export const GRACE_DAYS = 7;
+/** قضايا النسخة التجريبية المجانية (عامة + تحكيم + تركات) */
+export const FREE_TRIAL_CASES = 8;
 const DAY_MS = 864e5;
 
 /**
@@ -98,6 +100,7 @@ export class LicenseManager {
     this.detail = null;
     this.foreignHardwareId = null;
     this.mtime = -1;
+    this.trialDisabled = fs.existsSync(path.join(this.dataDir, 'trial-disabled'));
     this.reload(true);
   }
 
@@ -242,6 +245,12 @@ export class LicenseManager {
     this.reason = 'NO_LICENSE';
     this.mtime = -1;
     this.foreignHardwareId = null;
+    this.trialDisabled = true;
+    try {
+      fs.writeFileSync(path.join(this.dataDir, 'trial-disabled'), new Date().toISOString(), { mode: 0o600 });
+    } catch {
+      /* لا نُفشل الإخلاء إن تعذّر إنشاء العلامة */
+    }
 
     return {
       certificate,
@@ -287,7 +296,7 @@ export class LicenseManager {
   /**
    * @param {number|null} activeUsers
    */
-  getStatus(activeUsers = null) {
+  getStatus(activeUsers = null, trialCases = 0) {
     this.reload();
     const base = {
       hardware_id: this.hardware,
@@ -295,6 +304,36 @@ export class LicenseManager {
       checked_at: new Date().toISOString(),
     };
     const p = this.payload;
+    /*
+     * التجربة الجديدة تبدأ فقط عند غياب أي ترخيص (تثبيت أول). ترخيص جهاز
+     * آخر أو ملف تالف لا يمنح تجربة، والجهاز المُخلّى لا يعود إلى التجربة.
+     */
+    if (!p && this.reason === 'NO_LICENSE' && !this.trialDisabled) {
+      /*
+       * التجربة العملية قبل الشراء: 8 قضايا مجانية مهما كان نوعها، والنظام
+       * كامل الميزات. بلوغ الحد لا يقفل البيانات؛ يمنع إنشاء قضية جديدة فقط
+       * حتى يُدخل كود التفعيل.
+       */
+      const limit = FREE_TRIAL_CASES;
+      const used = Math.max(0, Number(trialCases) || 0);
+      return {
+        ...base,
+        licensed: true,
+        trial: true,
+        office: 'النسخة التجريبية المجانية',
+        reason: null,
+        message:
+          used >= limit
+            ? `انتهت القضايا المجانية (${limit}) — فعّل النسخة الكاملة مدى الحياة للمتابعة.`
+            : `نسخة تجريبية مجانية — متبقي لك ${limit - used} من ${limit} قضايا مجانية.`,
+        detail: null,
+        trial_limit: limit,
+        free_cases_limit: limit,
+        free_cases_used: used,
+        free_cases_left: Math.max(0, limit - used),
+        can_create_case: used < limit,
+      };
+    }
     if (!p) {
       return {
         ...base,

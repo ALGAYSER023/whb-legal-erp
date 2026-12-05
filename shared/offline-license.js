@@ -8,7 +8,7 @@
 
 export const KEY_PREFIX = 'WHB1';
 export const KEY_ID = 'whb-legal-v1';
-export const TRIAL_DAYS = 7;
+export const TRIAL_CASES = 8;
 export const HARDWARE_RE = /^WHB-[0-9A-F]{4}(?:-[0-9A-F]{4}){4}$/;
 
 export const PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
@@ -132,15 +132,15 @@ function daysBetween(from, to) {
 }
 
 /**
- * حالة الترخيص الكاملة للجهاز: ترخيص دائم/مؤقت إن وُجد، وإلا فترة تجربة
- * سبعة أيام تبدأ عند أول تشغيل. التجربة تسمح بكل الوظائف ثم تطلب التفعيل.
- * @param {{ key?: string, hardwareId: string, deviceName?: string, trialStartedAt?: string, now?: Date, publicKeyPem?: string }} [options]
+ * حالة الترخيص الكاملة للجهاز: ترخيص دائم/مؤقت إن وُجد، وإلا نسخة تجريبية
+ * بـ8 قضايا مجانية مهما كان نوعها. قراءة القضايا السابقة تبقى متاحة دائمًا.
+ * @param {{ key?: string, hardwareId: string, deviceName?: string, caseCount?: number, now?: Date, publicKeyPem?: string }} [options]
  */
 export async function offlineLicenseStatus({
   key = '',
   hardwareId,
   deviceName = '',
-  trialStartedAt = '',
+  caseCount = 0,
   now = new Date(),
   publicKeyPem = PUBLIC_KEY_PEM,
 } = {}) {
@@ -183,25 +183,23 @@ export async function offlineLicenseStatus({
     return { ...base, reason: checked.reason, message: checked.message, detail: checked.detail };
   }
 
-  const started = Date.parse(trialStartedAt || '');
-  const start = Number.isFinite(started) ? new Date(started) : now;
-  const elapsed = Math.max(0, daysBetween(start, now));
-  const left = TRIAL_DAYS - elapsed;
-  if (left > 0) {
-    return {
-      ...base,
-      licensed: true,
-      office: 'فترة تجربة',
-      trial: true,
-      trial_days_left: left,
-      expires_at: new Date(start.getTime() + TRIAL_DAYS * 86400000).toISOString().slice(0, 10),
-      message: `فترة تجربة مجانية — تبقّى ${left} ${left === 1 ? 'يوم' : 'أيام'}. فعّل التطبيق بكود التفعيل في أي وقت.`,
-      warning: true,
-    };
-  }
+  const limit = TRIAL_CASES;
+  const used = Math.max(0, Math.trunc(Number(caseCount) || 0));
+  const left = Math.max(0, limit - used);
   return {
     ...base,
-    reason: 'TRIAL_EXPIRED',
-    message: 'انتهت فترة التجربة المجانية. أرسل رقم الجهاز للمورّد للحصول على كود التفعيل.',
+    /* النسخة التجريبية تفتح النظام كاملًا؛ القيد على إنشاء قضية جديدة فقط */
+    licensed: true,
+    office: 'النسخة التجريبية المجانية',
+    trial: true,
+    free_cases_limit: limit,
+    free_cases_used: used,
+    free_cases_left: left,
+    can_create_case: left > 0,
+    message:
+      left > 0
+        ? `نسخة تجريبية مجانية — متبقي لك ${left} من ${limit} قضايا مجانية.`
+        : `انتهت القضايا المجانية (${limit}) — فعّل النسخة الكاملة مدى الحياة لإضافة قضايا جديدة.`,
+    warning: true,
   };
 }

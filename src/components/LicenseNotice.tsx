@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { useAuth } from '../lib/auth';
 import { BRAND, supportWhatsApp } from '../../shared/brand.js';
 import { BrandMark } from './BrandLogo';
+import { openTrialActivation } from './TrialActivationModal';
 
 /**
  * تنبيه الاشتراك السنوي:
@@ -9,24 +11,36 @@ import { BrandMark } from './BrandLogo';
  * - بعد السماح: وضع القراءة والنسخ الاحتياطي فقط، مع رابط إدخال مفتاح التجديد.
  */
 export default function LicenseNotice() {
-  const { license } = useAuth();
+  const { license, refresh } = useAuth();
+
+  useEffect(() => {
+    if (!license?.trial) return;
+    const update = () => refresh();
+    window.addEventListener('whb:trial-count-changed', update);
+    return () => window.removeEventListener('whb:trial-count-changed', update);
+  }, [license?.trial, refresh]);
+
   if (!license) return null;
 
   if (license.trial) {
-    const left = Number(license.trial_days_left) || 0;
+    const left = Number(license.free_cases_left) || 0;
+    const limit = Number(license.free_cases_limit) || 8;
+    const exhausted = left === 0;
     return (
-      <div className="license-notice" role="status">
+      <div className={`license-notice trial-banner${exhausted ? ' exhausted' : ''}`} role="status">
         <div className="license-notice-head">
           <BrandMark size={34} />
           <strong>
-            فترة تجربة {BRAND.full} — تبقّى {left} {left === 1 ? 'يوم' : 'أيام'}
+            {exhausted
+              ? `انتهت القضايا المجانية (${limit}) — القضايا الحالية محفوظة ومتاحة، والجديد يحتاج تفعيلًا.`
+              : `نسخة تجريبية مجانية — متبقي لك ${left} من ${limit} قضايا مجانية`}
           </strong>
         </div>
-        <p>كل الوظائف متاحة أثناء التجربة. فعّل النسخة بكود التفعيل قبل انتهائها للحفاظ على استمرار العمل.</p>
         <div className="support-actions">
-          <a className="btn primary small" href="/activate">
-            إدخال كود التفعيل
-          </a>
+          <span className="trial-sep" aria-hidden="true">|</span>
+          <button type="button" className="btn primary small" onClick={openTrialActivation}>
+            فعّل النسخة الكاملة الآن
+          </button>
         </div>
       </div>
     );

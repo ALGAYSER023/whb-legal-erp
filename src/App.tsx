@@ -9,6 +9,7 @@ import DesktopTitlebar from './components/DesktopTitlebar';
 import Breadcrumbs from './components/Breadcrumbs';
 import BrandLogo, { BrandMark } from './components/BrandLogo';
 import LicenseNotice from './components/LicenseNotice';
+import TrialActivationModal from './components/TrialActivationModal';
 import NotificationBell from './components/NotificationBell';
 import OfficeLinks from './components/OfficeLinks';
 import LanguageSwitch from './components/LanguageSwitch';
@@ -245,6 +246,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         </header>
         <div className="content">
           <LicenseNotice />
+          <TrialActivationModal />
           {children}
         </div>
       </main>
@@ -368,6 +370,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
       )}
       <main className="native-content">
         <LicenseNotice />
+        <TrialActivationModal />
         {children}
       </main>
       <footer className="native-office">

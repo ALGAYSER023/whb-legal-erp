@@ -9,7 +9,6 @@ import { offlineLicenseStatus, normalizeHardwareId, isHardwareId } from '../../.
 
 const DEVICE_KEY = 'whb.device.identity.v1';
 const LICENSE_KEY = 'whb.local.license.key';
-const TRIAL_KEY = 'whb.local.license.trial_started';
 const FALLBACK_DEVICE_KEY = 'whb.local.device.id';
 
 type DeviceInfo = { hardwareId: string; deviceName: string };
@@ -77,35 +76,24 @@ export async function deviceIdentity(): Promise<DeviceInfo> {
   return cached;
 }
 
-/** يبدأ ساعة التجربة عند أول تشغيل فعلي ويعيد تاريخ البداية */
-export async function trialStartedAt(): Promise<string> {
-  const stored = await storedValue(TRIAL_KEY);
-  if (stored) return stored;
-  const started = new Date().toISOString();
-  await storeValue(TRIAL_KEY, started);
-  return started;
-}
-
-export async function localLicenseStatus() {
+export async function localLicenseStatus(caseCount = 0) {
   const device = await deviceIdentity();
   const key = await storedValue(LICENSE_KEY);
-  const started = await trialStartedAt();
-  const status = await offlineLicenseStatus({
+  return offlineLicenseStatus({
     key,
     hardwareId: device.hardwareId,
     deviceName: device.deviceName,
-    trialStartedAt: started,
+    caseCount,
   });
-  return status;
 }
 
-export async function activateLocalLicense(text: string) {
+export async function activateLocalLicense(text: string, caseCount = 0) {
   const device = await deviceIdentity();
   const checked = await offlineLicenseStatus({
     key: text,
     hardwareId: device.hardwareId,
     deviceName: device.deviceName,
-    trialStartedAt: await trialStartedAt(),
+    caseCount,
   });
   if (!checked.licensed) throw new Error(checked.message || 'تعذّر تفعيل التطبيق');
   await storeValue(LICENSE_KEY, String(text || '').trim());

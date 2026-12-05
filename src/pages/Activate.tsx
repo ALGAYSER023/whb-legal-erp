@@ -82,9 +82,10 @@ export default function Activate({ status }: { status: LicenseStatus }) {
           هذا الكود فريد وثابت لهذا الجهاز ويُربط به الترخيص. أرسله للمورّد عبر واتساب، ثم أدخل كود التفعيل
           الذي يصلك — يعمل التفعيل دون إنترنت 100%. لا تشاركه مع أي جهة أخرى.
         </p>
-        {status.trial && Number(status.trial_days_left) > 0 && (
+        {status.trial && (
           <p className="muted small">
-            فترة التجربة سارية: تبقّى {status.trial_days_left} يومًا. يمكنك استخدام التطبيق الآن وتفعيله لاحقًا.
+            النسخة التجريبية المجانية: استخدمت {status.free_cases_used ?? 0} من {status.free_cases_limit ?? 8} قضايا،
+            والمتبقي {status.free_cases_left ?? 0}. كل الميزات الأخرى متاحة، وتفعيل النسخة الكاملة مدى الحياة بلا حد للقضايا.
           </p>
         )}
 

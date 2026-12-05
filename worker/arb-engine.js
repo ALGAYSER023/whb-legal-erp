@@ -18,6 +18,7 @@ import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
 import { signedMinutesProblem } from './minute-seal.js';
 import { BRAND } from '../shared/brand.js';
+import { trialGate } from './trial.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -996,6 +997,8 @@ export async function handleArbRoutes(ctx) {
   if (!seg[3] && method === 'POST') {
     if (clerkScoped) return fail('إنشاء ملفات التحكيم من عمل المكتب', 403);
     if (!canEditArb(perms)) return fail('صلاحيتك للقراءة فقط — لا إنشاء', 403);
+    const gate = await trialGate(env);
+    if (gate) return gate;
     const body = await request.json().catch(() => ({}));
     const subject = text(body.subject, 1000);
     if (!subject) return fail('موضوع النزاع مطلوب', 400);

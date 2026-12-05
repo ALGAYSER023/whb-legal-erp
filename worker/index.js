@@ -15,6 +15,7 @@ import {
   DEFAULT_REMINDER_TEMPLATE,
 } from '../shared/modules.js';
 import { SCHEMA_SQL, ADDITIVE_COLUMNS, ADDITIVE_INDEXES } from './schema.js';
+import { trialGate } from './trial.js';
 import { buildPdfFromJpegs, jpegSize } from './pdf.js';
 import { handleEstateRoutes } from './estates-extra.js';
 import { handleArbitrationRoutes } from './arbitration-extra.js';
@@ -4769,6 +4770,10 @@ async function handleApi(request, env, url) {
 
     if (method === 'POST') {
       if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+      if (moduleKey === 'cases') {
+        const gate = await trialGate(env);
+        if (gate) return gate;
+      }
       const body = await request.json().catch(() => ({}));
       const { values, error } = cleanBody(moduleKey, body, { partial: false });
       if (error) return err(error);

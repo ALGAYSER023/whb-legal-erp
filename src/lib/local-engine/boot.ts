@@ -18,9 +18,24 @@ const SERVER_ONLY_ROUTES = [
  * الترخيص داخل التطبيق المستقل لا يمر بخادم: التحقق من توقيع المفتاح
  * يجري محليًا، والتجربة سبعة أيام تبدأ عند أول تشغيل.
  */
-async function localLicenseResponse(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+async function localLicenseResponse(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  getEngine: () => Promise<any>
+): Promise<Response> {
   const mod = await import('./local-license.js');
   const request = input instanceof Request ? input : new Request(input, init);
+  const caseCount = async () => {
+    try {
+      const engine = await getEngine();
+      const row = await engine.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) AS n`
+      ).first();
+      return Math.max(0, Number(row?.n) || 0);
+    } catch {
+      return 0;
+    }
+  };
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
       status,
@@ -29,10 +44,10 @@ async function localLicenseResponse(input: RequestInfo | URL, init?: RequestInit
   try {
     if (new URL(request.url).pathname === '/api/license/activate') {
       const body = await request.json().catch(() => ({}));
-      const status = await mod.activateLocalLicense(String(body?.key || ''));
+      const status = await mod.activateLocalLicense(String(body?.key || ''), await caseCount());
       return json(status);
     }
-    return json(await mod.localLicenseStatus());
+    return json(await mod.localLicenseStatus(await caseCount()));
   } catch (error: any) {
     return json({ error: error?.message || 'تعذّر تفعيل التطبيق' }, 400);
   }
@@ -77,7 +92,7 @@ export function installLocalEngine(): void {
     }
     if (!url.pathname.startsWith('/api/')) return originalFetch(input, init);
     if (url.pathname === '/api/license' || url.pathname === '/api/license/activate') {
-      return localLicenseResponse(input, init);
+      return localLicenseResponse(input, init, getEngine);
     }
     if (SERVER_ONLY_ROUTES.some((pattern) => pattern.test(url.pathname))) {
       return originalFetch(input, init);

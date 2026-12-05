@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PUBLIC_KEY_PEM,
-  TRIAL_DAYS,
+  TRIAL_CASES,
   isHardwareId,
   normalizeHardwareId,
   offlineLicenseStatus,
@@ -116,29 +116,38 @@ test('كود جهاز آخر وتوقيع معدّل وانتهاء الصلاح
   assert.ok(licenseExpiry(expiring && { expires_at: '2026-02-01' }) instanceof Date);
 });
 
-test('فترة التجربة سبعة أيام ثم تُقفل بالتفعيل المطلوب', async () => {
-  const start = new Date('2026-04-01T08:00:00Z');
-
-  const fresh = await offlineLicenseStatus({ hardwareId: DEVICE, trialStartedAt: start.toISOString(), now: start });
+test('النسخة التجريبية ثماني قضايا وتفتح النظام كاملًا', async () => {
+  const fresh = await offlineLicenseStatus({ hardwareId: DEVICE, caseCount: 0 });
   assert.equal(fresh.licensed, true);
   assert.equal(fresh.trial, true);
-  assert.equal(fresh.trial_days_left, TRIAL_DAYS);
-  assert.match(fresh.message, /فترة تجربة/);
+  assert.equal(fresh.free_cases_limit, TRIAL_CASES);
+  assert.equal(fresh.free_cases_left, TRIAL_CASES);
+  assert.equal(fresh.can_create_case, true);
+  assert.match(fresh.message, /نسخة تجريبية مجانية/);
 
-  const thirdDay = await offlineLicenseStatus({
-    hardwareId: DEVICE,
-    trialStartedAt: start.toISOString(),
-    now: new Date('2026-04-03T12:00:00Z'),
-  });
-  assert.equal(thirdDay.licensed, true);
-  assert.equal(thirdDay.trial_days_left, TRIAL_DAYS - 2);
+  const almost = await offlineLicenseStatus({ hardwareId: DEVICE, caseCount: 7 });
+  assert.equal(almost.licensed, true);
+  assert.equal(almost.free_cases_left, 1);
+  assert.equal(almost.can_create_case, true);
 
-  const ended = await offlineLicenseStatus({
-    hardwareId: DEVICE,
-    trialStartedAt: start.toISOString(),
-    now: new Date('2026-04-09T00:00:00Z'),
+  const ended = await offlineLicenseStatus({ hardwareId: DEVICE, caseCount: 8 });
+  assert.equal(ended.licensed, true, 'البيانات تبقى متاحة بعد استهلاك القضايا');
+  assert.equal(ended.free_cases_left, 0);
+  assert.equal(ended.can_create_case, false);
+  assert.match(ended.message, /انتهت القضايا المجانية/);
+});
+
+test('بوابة الـAPI تمنع القضية التاسعة وتبقي الثماني مسموحة', async () => {
+  const { trialGate } = await import('../worker/trial.js');
+  const envWith = (n) => ({
+    LICENSE: { trial: true, trial_limit: TRIAL_CASES },
+    DB: { prepare: () => ({ first: async () => ({ n }) }) },
   });
-  assert.equal(ended.licensed, false);
-  assert.equal(ended.reason, 'TRIAL_EXPIRED');
-  assert.match(ended.message, /انتهت فترة التجربة/);
+  assert.equal(await trialGate(envWith(7)), null, 'القضية الثامنة مسموحة');
+  const blocked = await trialGate(envWith(8));
+  assert.ok(blocked, 'القضية التاسعة يجب أن تُرفض عند وجود ثماني قضايا');
+  assert.equal(blocked.status, 403);
+  const body = await blocked.json();
+  assert.equal(body.code, 'TRIAL_LIMIT');
+  assert.equal(body.trial.limit, TRIAL_CASES);
 });

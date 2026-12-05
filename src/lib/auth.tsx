@@ -36,6 +36,11 @@ export type LicenseStatus = {
   device_name?: string | null;
   trial?: boolean;
   trial_days_left?: number | null;
+  trial_limit?: number | null;
+  free_cases_limit?: number | null;
+  free_cases_used?: number | null;
+  free_cases_left?: number | null;
+  can_create_case?: boolean;
 };
 
 type Perms = { modules: string[]; canDelete: boolean; canEdit: boolean };

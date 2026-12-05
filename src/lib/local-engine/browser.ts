@@ -104,6 +104,8 @@ export async function createBrowserEngine() {
     driver,
     store,
     fileCrypto: await createFileCrypto(await fileKey()),
+    /* النسخة التجريبية: 8 قضايا، والبوابة يفرضها worker قبل الإدراج */
+    license: { trial: true, trial_limit: 8, office: '' },
   });
 
   if (typeof window !== 'undefined') {

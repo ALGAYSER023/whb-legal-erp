@@ -67,10 +67,19 @@ const env = {
   /** يستخدمه worker لفرض حد المستخدمين في الترخيص */
   LICENSE: {
     get maxUsers() {
-      return license.getStatus().max_users ?? null;
+      const status = license.getStatus();
+      return status.trial ? null : status.max_users ?? null;
     },
     get office() {
-      return license.getStatus().office ?? null;
+      const status = license.getStatus();
+      return status.trial ? null : status.office ?? null;
+    },
+    /* النسخة التجريبية: حد 8 قضايا يفرضه worker نفسه عند الإنشاء */
+    get trial() {
+      return Boolean(license.getStatus().trial);
+    },
+    get trial_limit() {
+      return license.getStatus().trial ? license.getStatus().free_cases_limit : null;
     },
   },
 };
@@ -196,7 +205,7 @@ function sameOriginRequest(c) {
   if (!origin) return true;
   // تطبيق أندرويد يعمل من https://localhost (أو capacitor://localhost) وهو أصل
   // مختلف عن خادم المكتب، فكان تفعيل الترخيص من التطبيق يُرفض بـ403.
-  if (APP_ORIGINS.has(origin)) return true;
+  if (APP_ORIGINS.has(origin) || EXTRA_ORIGINS.has(origin)) return true;
   try {
     return new URL(origin).host === new URL(c.req.url).host;
   } catch {
@@ -217,14 +226,29 @@ function licenseAttemptAllowed(ip) {
   return true;
 }
 
+/** مجموع القضايا الثلاثة — أساس حد النسخة التجريبية */
+async function trialCaseCount() {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) AS n`
+      )
+      .first();
+    return Number(row?.n) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 app.get('/api/license', async (c) => {
-  return c.json(license.getStatus(await activeUserCount()));
+  return c.json(license.getStatus(await activeUserCount(), await trialCaseCount()));
 });
 
 app.post('/api/license/activate', async (c) => {
   if (!sameOriginRequest(c)) return c.json({ error: 'طلب غير مسموح' }, 403);
   // بعد التفعيل لا يُغيّر الترخيص إلا مدير مسجّل — قبل التفعيل يُسمح بالتفعيل الأول
-  if (license.getStatus().licensed) {
+  const current = license.getStatus();
+  if (current.licensed && !current.trial) {
     const user = await currentUser(c.req.raw, env).catch(() => null);
     if (!user || user.role !== 'admin') return c.json({ error: 'للمدير فقط' }, 403);
   }

@@ -23,6 +23,7 @@ import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
 import { signedMinutesProblem } from './minute-seal.js';
 import { BRAND } from '../shared/brand.js';
+import { trialGate } from './trial.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
 import { LAND_UNITS, toSquareMeters } from '../shared/land-units.js';
 
@@ -2134,6 +2135,8 @@ export async function handleEstRoutes(ctx) {
   /* ---------------- إنشاء ملف تركة ---------------- */
   if (!seg[3] && method === 'POST') {
     if (!canEditEst(perms)) return fail('صلاحيتك للقراءة فقط — لا إنشاء', 403);
+    const gate = await trialGate(env);
+    if (gate) return gate;
     const body = await request.json().catch(() => ({}));
     const fields = caseFieldsFrom(body);
     if (!fields.subject) return fail('موضوع القسمة مطلوب', 400);

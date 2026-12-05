@@ -79,7 +79,21 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
     if (!res.ok) {
       const error: any = new Error(data?.error || `خطأ ${res.status}`);
       error.status = res.status;
+      if (data?.code) error.code = data.code;
+      /* القضية التاسعة: تفتح نافذة التفعيل في أي صفحة كانت */
+      if (data?.code === 'TRIAL_LIMIT' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('whb:trial-limit', { detail: data.trial || null }));
+      }
       throw error;
+    }
+    /* إنشاء قضية يستهلك رصيد التجربة — نحدّث الشريط فورًا */
+    if (
+      typeof window !== 'undefined' &&
+      ['/cases', '/arb/cases', '/est/cases'].includes(path) &&
+      typeof init?.method === 'string' &&
+      init.method.toUpperCase() === 'POST'
+    ) {
+      window.dispatchEvent(new CustomEvent('whb:trial-count-changed'));
     }
     return data;
   } catch (e: any) {
