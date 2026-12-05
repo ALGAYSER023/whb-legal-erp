@@ -23,6 +23,9 @@ jobs:
     name: بناء مثبّت Windows (NSIS x64)
     runs-on: windows-latest
     timeout-minutes: 45
+    # رفع المخرجات إلى GitHub Release يحتاج الكتابة
+    permissions:
+      contents: write
 
     steps:
       - name: جلب المستودع
@@ -68,10 +71,30 @@ jobs:
           "BUILD_SHA=$sha" >> $env:GITHUB_ENV
           Get-ChildItem -Path release -Filter *.exe | Format-Table Name, Length
 
-      - name: رفع مثبّت الويندوز إلى Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: WHB-Lex-Setup-${{ env.APP_VERSION }}-${{ env.BUILD_SHA }}
-          path: release/WHB-Lex-Setup-${{ env.APP_VERSION }}-${{ env.BUILD_SHA }}.exe
-          if-no-files-found: error
-          retention-days: 90
+      # لا نستخدم Artifacts: حصة التخزين على مستوى الحساب قد تمتلئ فتفشل
+      # حتى بعد نجاح البناء. أصول GitHub Release لا تُحتسب من حصة Artifacts.
+      - name: نشر مثبّت الويندوز للتنزيل في GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: latest-build
+          ASSET_NAME: WHB-Lex-Setup.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = "release/WHB-Lex-Setup-$env:APP_VERSION-$env:BUILD_SHA.exe"
+          if (-not (Test-Path $src)) { throw "لم يُعثر على المثبّت: $src" }
+          Copy-Item $src "release/$env:ASSET_NAME" -Force
+          gh release view $env:TAG 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG `
+              --title "WHB Lex — أحدث ملفات البناء" `
+              --notes "أحدث APK ومثبّت Windows الناتج عن بناء فرع main. تُستبدل الملفات مع كل بناء ناجح." `
+              --prerelease
+            if ($LASTEXITCODE -ne 0) {
+              gh release view $env:TAG 2>$null | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "تعذّر إنشاء أو العثور على إصدار $env:TAG" }
+            }
+          }
+          gh release upload $env:TAG "release/$env:ASSET_NAME" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "فشل رفع المثبّت إلى GitHub Release" }
+          Write-Host "::notice::رابط التنزيل: https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/$env:ASSET_NAME"
