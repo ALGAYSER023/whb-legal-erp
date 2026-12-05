@@ -2498,6 +2498,56 @@ export async function handleEstRoutes(ctx) {
   }
 
   /* ---------------- الكتل الإلزامية للصياغة ---------------- */
+  /* ---------------- تحقق ظاهر: بصمة PDF ونسخته وربطه بسجل التقرير ---------------- */
+  if ((resource === 'valuation' || resource === 'survey') && seg[5] === 'verify') {
+    if (method !== 'GET') return fail('طريقة غير مدعومة', 405);
+    const kind = resource;
+    const report = await loadFieldReport(env, caseId, kind);
+    if (!report) return fail('لا يوجد تقرير محفوظ للتحقق منه', 404);
+    const recorded = {
+      pdf_key: report.pdf_key || '',
+      pdf_sha256: report.pdf_sha256 || '',
+      pdf_size: Number(report.pdf_size || 0),
+      pdf_version: Number(report.pdf_version || 0),
+      pdf_generated_at: report.pdf_generated_at || '',
+    };
+    /* التحقق للقراءة فقط: لا يعيد التوليد، وإلا لخفى استبدال الملف */
+    let bytes = null;
+    if (recorded.pdf_key && env?.FILES?.get) {
+      const object = await env.FILES.get(recorded.pdf_key).catch(() => null);
+      if (object) bytes = await objectBytes(object);
+    }
+    const actual_sha256 = bytes ? await sha256Hex(bytes) : '';
+    const match = Boolean(
+      bytes && recorded.pdf_sha256 && actual_sha256 === recorded.pdf_sha256 && bytes.length === recorded.pdf_size
+    );
+    const archived = await env.DB.prepare('SELECT id, arc_id, sha256 FROM arc_documents WHERE file_key = ?')
+      .bind(recorded.pdf_key)
+      .first()
+      .catch(() => null);
+    return ok({
+      ok: match,
+      kind,
+      report_id: report.id,
+      title: kind === 'valuation' ? 'تقرير التثمين العقاري' : 'تقرير المسح الميداني والحصر المساحي',
+      status: report.status || '',
+      ...recorded,
+      stored: Boolean(bytes),
+      actual_sha256,
+      actual_size: bytes ? bytes.length : 0,
+      match,
+      archive: archived
+        ? { id: archived.id, arc_id: archived.arc_id, sha256: archived.sha256, match: archived.sha256 === recorded.pdf_sha256 }
+        : null,
+      checked_at: stamp(),
+      reason: !bytes
+        ? 'ملف PDF غير موجود في المخزن'
+        : match
+          ? ''
+          : 'بصمة الملف أو حجمه لا يطابق سجل التقرير',
+    });
+  }
+
   /* ---------------- نسخة PDF المرتبطة بتقرير التثمين/المسح ---------------- */
   if ((resource === 'valuation' || resource === 'survey') && seg[5] === 'pdf') {
     const kind = resource;

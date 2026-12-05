@@ -129,6 +129,16 @@ test('حفظ التثمين يولّد PDF ويربطه بمستندات ملف 
   const bundle = await loadEstCase(env, caseId);
   assert.equal(bundle.field_reports.valuation.pdf_key, report.pdf_key);
 
+  // التحقق الظاهر: البصمة والنسخة تطابقان سجل التقرير قبل الأرشفة
+  const verified = await call('GET', `/api/est/cases/${caseId}/valuation/verify`);
+  assert.equal(verified.status, 200, JSON.stringify(verified.data));
+  assert.equal(verified.data.ok, true, JSON.stringify(verified.data));
+  assert.equal(verified.data.match, true);
+  assert.equal(verified.data.pdf_version, 1);
+  assert.equal(verified.data.pdf_sha256, report.pdf_sha256);
+  assert.equal(verified.data.report_id, report.id);
+  assert.equal(verified.data.archive, null);
+
   // الأرشيف/مستندات الملف: إدراج تلقائي بنفس مفتاح الملف
   const archive = await syncEstateToArchive(env, ADMIN, caseId);
   assert.ok(archive, 'تعذرت مزامنة الأرشيف');
@@ -141,12 +151,28 @@ test('حفظ التثمين يولّد PDF ويربطه بمستندات ملف 
   // بيانات الملف تعرف وثيقة الأرشيف — يفتح منها زر «فتح من الأرشيف»
   const withArchive = await loadEstCase(env, caseId);
   assert.equal(withArchive.field_reports.valuation.archive_doc_id, archived.id);
+  const archivedCheck = await call('GET', `/api/est/cases/${caseId}/valuation/verify`);
+  assert.equal(archivedCheck.data.archive?.id, archived.id);
+  assert.equal(archivedCheck.data.archive?.match, true, 'بصمة وثيقة الأرشيف لا تطابق سجل التقرير');
 
   // تنزيل النسخة من الموجّه يعيد نفس البايتات
   const downloaded = await call('GET', `/api/est/cases/${caseId}/valuation/pdf`);
   assert.equal(downloaded.status, 200);
   assert.equal(downloaded.contentType, 'application/pdf');
   assert.deepEqual(Buffer.from(downloaded.bytes), Buffer.from(object.bytes));
+
+  // العبث ببايتات الملف بعد الحفظ يُكشف: البصمة لا تطابق السجل
+  stored.set(report.pdf_key, {
+    bytes: new TextEncoder().encode('%PDF-1.7 تم استبدال هذا الملف'),
+    contentType: 'application/pdf',
+  });
+  const tampered = await call('GET', `/api/est/cases/${caseId}/valuation/verify`);
+  assert.equal(tampered.status, 200);
+  assert.equal(tampered.data.ok, false, 'التحقق لم يكشف استبدال الملف');
+  assert.equal(tampered.data.match, false);
+  assert.notEqual(tampered.data.actual_sha256, report.pdf_sha256);
+  assert.match(tampered.data.reason, /لا يطابق/);
+  stored.set(report.pdf_key, object);
 
   // إعادة الحفظ تولّد نسخة جديدة وتربطها بدل الاكتفاء بالبيانات
   const updated = await call('POST', `/api/est/cases/${caseId}/valuation`, {
@@ -172,6 +198,13 @@ test('حفظ التثمين يولّد PDF ويربطه بمستندات ملف 
   assert.equal(count.n, 1, `الأرشيف يحتفظ بـ${count.n} نسخ بدل نسخة واحدة`);
   const afterRefresh = await loadEstCase(env, caseId);
   assert.equal(afterRefresh.field_reports.valuation.archive_doc_id, latest.id);
+
+  // التحقق يتبع النسخة الجديدة ووثيقتها المؤرشفة
+  const rechecked = await call('GET', `/api/est/cases/${caseId}/valuation/verify`);
+  assert.equal(rechecked.data.ok, true, JSON.stringify(rechecked.data));
+  assert.equal(rechecked.data.pdf_version, 2);
+  assert.equal(rechecked.data.pdf_sha256, updatedReport.pdf_sha256);
+  assert.equal(rechecked.data.archive?.id, latest.id);
 
   // اسم الملف يحمل رقم الملف ونوعه ونسخته
   assert.match(report.pdf_key, new RegExp(`^prints/est/${caseId}/valuation-v1-`));

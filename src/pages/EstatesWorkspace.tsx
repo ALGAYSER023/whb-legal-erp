@@ -1382,6 +1382,20 @@ function ExhibitsTab({
     minute_page: '',
   });
   const [docs, setDocs] = useState<PickedDoc[]>([]);
+  const [checks, setChecks] = useState<Record<string, any>>({});
+  const [checking, setChecking] = useState('');
+
+  const verifyPdf = async (kind: string) => {
+    setChecking(kind);
+    try {
+      const res = await api.get(`/est/cases/${id}/${kind}/verify`);
+      setChecks((c) => ({ ...c, [kind]: res }));
+    } catch (e: any) {
+      setChecks((c) => ({ ...c, [kind]: { ok: false, reason: e?.message || 'تعذر التحقق' } }));
+    } finally {
+      setChecking('');
+    }
+  };
 
   useEffect(() => {
     if (!focusHeir) return;
@@ -1510,6 +1524,13 @@ function ExhibitsTab({
                       {r.pdf_generated_at ? fmtDate(r.pdf_generated_at) : '—'}
                     </span>
                   </a>
+                  <button
+                    className="btn ghost small"
+                    onClick={() => verifyPdf(r.kind)}
+                    disabled={checking === r.kind}
+                  >
+                    {checking === r.kind ? 'جارٍ التحقق…' : 'تحقق من البصمة'}
+                  </button>
                   {r.archive_doc_id && (
                     <a
                       className="btn ghost small"
@@ -1533,6 +1554,31 @@ function ExhibitsTab({
                       إعادة توليد
                     </button>
                   )}
+                  {checks[r.kind] &&
+                    (!checks[r.kind].pdf_sha256 || checks[r.kind].pdf_sha256 === r.pdf_sha256) &&
+                    (checks[r.kind].ok ? (
+                      <p className="ok small est-pdf-check">
+                        ✓ مطابق لسجل التقرير · نسخة {checks[r.kind].pdf_version} ·{' '}
+                        <span dir="ltr">{String(checks[r.kind].pdf_sha256 || '').slice(0, 16)}…</span>
+                        {' · '}
+                        {!checks[r.kind].archive
+                          ? 'غير مؤرشف بعد'
+                          : checks[r.kind].archive.match
+                            ? 'مطابق لوثيقة الأرشيف'
+                            : '⚠ وثيقة الأرشيف مختلفة'}
+                      </p>
+                    ) : (
+                      <p className="warn small est-pdf-check">
+                        ✗ {checks[r.kind].reason || 'الملف لا يطابق سجل التقرير'}
+                        {checks[r.kind].actual_sha256 ? (
+                          <>
+                            {' '}
+                            — البصمة الحالية <span dir="ltr">{String(checks[r.kind].actual_sha256).slice(0, 16)}…</span>{' '}
+                            والسجل يتوقع <span dir="ltr">{String(checks[r.kind].pdf_sha256 || '').slice(0, 16)}…</span>
+                          </>
+                        ) : null}
+                      </p>
+                    ))}
                 </li>
               ))}
             </ul>
