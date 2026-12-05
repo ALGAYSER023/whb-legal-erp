@@ -421,6 +421,42 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; colo
 }
 .auth-card h1 { font-size: 17px; margin: 0; line-height: 1.5; color: var(--ink); }
 .auth-card p { margin: 0; font-size: 12.5px; }
+
+/* ---------------- شاشة أول تشغيل ---------------- */
+.welcome-wrap { align-items: flex-start; padding-top: clamp(20px, 7vh, 72px); }
+.welcome-card { width: min(880px, 100%); gap: 16px; }
+.welcome-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.welcome-card h1 { font-size: clamp(19px, 2.4vw, 24px); }
+.welcome-question { line-height: 1.8; }
+.mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 2px; }
+.mode-card {
+  text-align: start; display: flex; flex-direction: column; gap: 9px; padding: 20px 18px;
+  border-radius: 18px; border: 1.5px solid var(--line);
+  background: linear-gradient(180deg, #fff, var(--bg)); color: var(--ink); cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.mode-card:hover:not(:disabled) { border-color: var(--gold); box-shadow: var(--shadow); transform: translateY(-2px); }
+.mode-card:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.mode-card:disabled { opacity: .6; cursor: progress; }
+.mode-icon { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--gold-soft); color: #92400e; }
+.mode-icon.team { background: #e0e7ff; color: #3730a3; }
+.mode-card strong { font-size: 15px; }
+.mode-desc { font-size: 12.5px; line-height: 1.75; color: var(--muted); }
+.mode-card ul { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.mode-go { margin-top: auto; padding-top: 8px; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--gold); }
+.welcome-foot { text-align: center; line-height: 1.7; margin-top: 2px; }
+
+/* بطاقة وضع التشغيل في الإعدادات */
+.app-mode-options { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.app-mode-option {
+  flex: 1 1 220px; text-align: start; display: flex; flex-direction: column; gap: 5px;
+  padding: 13px 15px; border-radius: 14px; border: 1.5px solid var(--line); background: #fff; cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.app-mode-option:hover { border-color: var(--gold); }
+.app-mode-option.active { border-color: var(--gold); background: var(--gold-soft); }
+.app-mode-option-title { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; }
+.app-mode-hint { margin-top: 10px; line-height: 1.7; }
 .mobile-auth-wrap {
   align-items: start; padding: calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
 }
