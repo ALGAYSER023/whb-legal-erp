@@ -32,19 +32,21 @@ function section(doc, heading, lines = []) {
   doc.rule(LINE, 0.5, 4);
 }
 
-function signatures(doc) {
+function signatures(doc, kind) {
   doc.y -= 18;
   doc.ensure(60);
   doc.rightLine('أعدّه:', 10, MUTED);
   doc.y -= 6;
   doc.rightLine('................................................', 10, NAVY);
   doc.y -= 10;
-  const labels = ['المهندس المثمّن', 'مدير المكتب', 'ختم المكتب'];
-  labels.forEach((label) => doc.rightLine(`${label}: ........................`, 9.5, MUTED));
+  const engineer = kind === 'survey' ? 'المهندس المساح' : 'المهندس المثمّن';
+  [engineer, 'مدير المكتب', 'ختم المكتب'].forEach((label) =>
+    doc.rightLine(`${label}: ........................`, 9.5, MUTED)
+  );
 }
 
 export async function buildFieldReportPdf({ kind, report, caseRow, office, stamp }) {
-  const title = TITLES[kind] || 'تقرير فني';
+  const title = TITLES[kind];
   const doc = new PdfDoc(loadFont());
   const version = stamp?.version || 1;
   header(doc, office, { title, ref: caseRow?.case_no || caseRow?.subject || '', version });
@@ -90,7 +92,7 @@ export async function buildFieldReportPdf({ kind, report, caseRow, office, stamp
     section(doc, 'القيمة السوقية النهائية', [`${money(d.final_value)} ${d.currency || 'ريال يمني'}`]);
   }
 
-  signatures(doc);
+  signatures(doc, kind);
   doc.footer(office);
   if (stamp?.contentHash) {
     doc.stampPages(

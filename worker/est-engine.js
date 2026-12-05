@@ -609,9 +609,7 @@ export async function ensureEstSchema(env) {
     ['est_field_reports', 'pdf_sha256', 'TEXT'],
     ['est_field_reports', 'pdf_size', 'INTEGER'],
     ['est_field_reports', 'pdf_version', 'INTEGER'],
-    ['est_field_reports', 'pdf_content_sha256', 'TEXT'],
     ['est_field_reports', 'pdf_generated_at', 'TEXT'],
-    ['est_field_reports', 'pdf_by', 'TEXT'],
   ];
   for (const [table, column, def] of additions) {
     try {
@@ -1905,17 +1903,14 @@ export const FIELD_REPORT_KINDS = {
   valuation: { kind: 'valuation', duties: ['valuation'], label: 'تقرير التثمين العقاري' },
 };
 
-const FIELD_REPORTS_SQL = {
-  survey: {
-    find: `SELECT * FROM est_field_reports WHERE case_id = ? AND kind = 'survey' ORDER BY updated_at DESC LIMIT 1`,
-  },
-  valuation: {
-    find: `SELECT * FROM est_field_reports WHERE case_id = ? AND kind = 'valuation' ORDER BY updated_at DESC LIMIT 1`,
-  },
-};
+const fieldReportSpec = (kind) => FIELD_REPORT_KINDS[kind === 'survey' ? 'field-survey' : 'valuation'];
 
 async function loadFieldReport(env, caseId, kind) {
-  const row = await env.DB.prepare(FIELD_REPORTS_SQL[kind].find).bind(caseId).first();
+  const row = await env.DB.prepare(
+    'SELECT * FROM est_field_reports WHERE case_id = ? AND kind = ? ORDER BY updated_at DESC LIMIT 1'
+  )
+    .bind(caseId, kind)
+    .first();
   if (!row) return null;
   const by = row.user_id
     ? await env.DB.prepare('SELECT name, role FROM users WHERE id = ?').bind(row.user_id).first()
@@ -1959,11 +1954,9 @@ async function attachFieldReportPdf(env, user, caseId, kind) {
   });
   const sha256 = await sha256Hex(bytes);
   const fileKey = `prints/est/${caseId}/${kind}-v${version}-${sha256.slice(0, 8)}.pdf`;
-  let stored = false;
   if (env?.FILES?.put) {
     try {
       await env.FILES.put(fileKey, bytes, { httpMetadata: { contentType: 'application/pdf' } });
-      stored = true;
     } catch {
       /* مخزن غير مربوط — يبقى الملف قابلًا للتوليد من الرابط */
     }
@@ -1971,9 +1964,9 @@ async function attachFieldReportPdf(env, user, caseId, kind) {
   const now = stamp();
   await env.DB.prepare(
     `UPDATE est_field_reports SET pdf_key = ?, pdf_sha256 = ?, pdf_size = ?, pdf_version = ?,
-       pdf_content_sha256 = ?, pdf_generated_at = ?, pdf_by = ?, updated_at = ? WHERE id = ?`
+       pdf_generated_at = ?, updated_at = ? WHERE id = ?`
   )
-    .bind(fileKey, sha256, bytes.length, version, contentHash, now, user.name || user.username || '', now, report.id)
+    .bind(fileKey, sha256, bytes.length, version, now, now, report.id)
     .run();
   await auditEst(
     env,
@@ -1984,7 +1977,13 @@ async function attachFieldReportPdf(env, user, caseId, kind) {
     'est_field_reports',
     report.id
   );
-  return { report: await loadFieldReport(env, caseId, kind), file_key: fileKey, sha256, size: bytes.length, stored };
+  /* نفس الصف بعد التحديث — بلا استعلام تحميل إضافي */
+  return {
+    report: { ...report, pdf_key: fileKey, pdf_sha256: sha256, pdf_size: bytes.length, pdf_version: version, pdf_generated_at: now, updated_at: now },
+    file_key: fileKey,
+    sha256,
+    size: bytes.length,
+  };
 }
 
 async function saveFieldReport(env, user, caseId, kind, body) {
@@ -2010,10 +2009,10 @@ async function saveFieldReport(env, user, caseId, kind, body) {
       .bind(uid(), caseId, user.id, kind, text(body?.status, 40) || 'مسودة', checked, now, now)
       .run();
   }
-  await auditEst(env, user, caseId, `حفظ ${FIELD_REPORT_KINDS[kind === 'survey' ? 'field-survey' : 'valuation'].label}`, checked.slice(0, 160));
+  await auditEst(env, user, caseId, `حفظ ${fieldReportSpec(kind).label}`, checked.slice(0, 160));
   /* التقريران (المسح والتثمين) يُولّدان PDF ويُربطان بالمستندات عند كل حفظ — بلا تدخل من المستخدم */
   const pdf = await attachFieldReportPdf(env, user, caseId, kind).catch((e) => ({ error: e?.message || String(e) }));
-  if (pdf?.report) return { report: pdf.report, pdf: { key: pdf.file_key, sha256: pdf.sha256, size: pdf.size, version: pdf.report.pdf_version } };
+  if (pdf?.report) return { report: pdf.report };
   return { report: await loadFieldReport(env, caseId, kind), pdf_error: pdf?.error || 'تعذر توليد PDF' };
 }
 
@@ -2503,7 +2502,7 @@ export async function handleEstRoutes(ctx) {
   if ((resource === 'valuation' || resource === 'survey') && seg[5] === 'pdf') {
     const kind = resource;
     if (method === 'POST') {
-      const denied = fieldWriteDenied(user, FIELD_REPORT_KINDS[kind === 'survey' ? 'field-survey' : 'valuation'].duties);
+      const denied = fieldWriteDenied(user, fieldReportSpec(kind).duties);
       if (denied) return fail('توليد نسخة PDF من عمل صاحب التقرير', 403);
       const pdf = await attachFieldReportPdf(env, user, caseId, kind);
       if (pdf.error) return fail(pdf.error, 400);
