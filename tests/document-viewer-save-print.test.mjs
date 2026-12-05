@@ -145,7 +145,7 @@ async function recordDownload(page) {
   });
 }
 
-test('حفظ نسخة ينزّل PDF من /api/files بالاسم والامتداد، ووضع الطباعة يطبع', { timeout: 180000 }, async () => {
+test('حفظ نسخة ينزّل PDF، والطباعة تفتح /viewer.html بالـPDF وتطبع', { timeout: 180000 }, async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'whb-save-print-e2e-'));
   const logs = [];
   let child;
@@ -294,11 +294,36 @@ test('حفظ نسخة ينزّل PDF من /api/files بالاسم والامتد
     );
     /* صفحة القضية أُنشئت قبل addInitScript فلا تحمل العدّاد؛ غيابه يعني صفر نداءات */
     assert.equal(await page.evaluate(() => window.__whbWindowPrintCalls ?? 0), 0, 'الطباعة نُفّذت في صفحة القضية');
-    assert.match(
-      await popup.evaluate(() => document.querySelector('iframe')?.getAttribute('src') || ''),
-      /\/api\/files\/.*\.pdf$/i,
-      'تبويب الطباعة لا يعرض المستند'
-    );
+    /* تبويب الطباعة هو /viewer.html نفسه مع المستند ووضع print=1 */
+    const printUrl = new URL(popup.url());
+    assert.equal(printUrl.pathname, '/viewer.html', 'زر الطباعة لم يفتح /viewer.html');
+    assert.equal(printUrl.searchParams.get('print'), '1', 'تبويب الطباعة بلا print=1');
+    assert.equal(printUrl.searchParams.get('title'), 'ملف القضية للطباعة', 'عنوان تبويب الطباعة لا يطابق المستند');
+
+    const frameSrc = await popup.evaluate(() => document.querySelector('iframe')?.getAttribute('src') || '');
+    assert.match(frameSrc, /\/api\/files\/.*\.pdf$/i, 'تبويب الطباعة لا يعرض المستند');
+
+    /* المستند محمّل فعلًا داخل التبويب: طلب الإطار يعيد بايتات PDF نفسها */
+    const framed = await popup.evaluate(async (src) => {
+      const res = await fetch(src, { credentials: 'include' });
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      let text = '';
+      for (const byte of bytes) text += String.fromCharCode(byte);
+      return {
+        status: res.status,
+        type: res.headers.get('content-type') || '',
+        size: bytes.length,
+        bytes: btoa(text),
+      };
+    }, frameSrc);
+    assert.equal(framed.status, 200, 'إطار تبويب الطباعة لم يحمّل المستند');
+    assert.match(framed.type, /application\/pdf/, 'إطار تبويب الطباعة ليس PDF');
+    assert.equal(framed.size, PDF.length, 'حجم PDF في تبويب الطباعة مختلف');
+    const framedBytes = Buffer.from(framed.bytes, 'base64');
+    assert.equal(sha256(framedBytes), sha256(PDF), 'بايتات PDF في تبويب الطباعة مختلفة');
+    assert.equal(framedBytes.subarray(0, 5).toString(), '%PDF-', 'محتوى تبويب الطباعة ليس PDF');
+    const box = await popup.locator('iframe').boundingBox();
+    assert.ok(box && box.width > 100 && box.height > 100, 'إطار المستند غير مرئي في تبويب الطباعة');
 
     /* ---- 3) وضع الطباعة دون ?print=1 لا يطبع ---- */
     const plain = await context.newPage();
