@@ -18,7 +18,6 @@ export default function Activate({ status }: { status: LicenseStatus }) {
   const [key, setKey] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [trialBusy, setTrialBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const copyId = async () => {
@@ -55,22 +54,6 @@ export default function Activate({ status }: { status: LicenseStatus }) {
     }
   };
 
-  const startTrial = async () => {
-    setTrialBusy(true);
-    setError('');
-    try {
-      await api.post('/license/trial', {});
-      await refresh();
-    } catch (e: any) {
-      setError(e?.message || 'تعذّر بدء التجربة المجانية');
-    } finally {
-      setTrialBusy(false);
-    }
-  };
-
-  const trialAvailable =
-    Boolean(status.activation_required && status.trial && !status.trial_expired) &&
-    Number(status.trial_days_left ?? 0) > 0;
 
   return (
     <div className="auth-wrap">
@@ -101,23 +84,10 @@ export default function Activate({ status }: { status: LicenseStatus }) {
           الذي يصلك — يعمل التفعيل دون إنترنت 100%. لا تشاركه مع أي جهة أخرى.
         </p>
 
-        {trialAvailable && (
-          <div className="trial-start-box">
-            <strong>التجربة المجانية: {status.trial_days_left ?? 7} أيام</strong>
-            <p className="muted small">
-              كل الأقسام متاحة، مع حد {status.free_cases_limit ?? 8} قضايا/محررات. تبدأ المهلة مرة واحدة ولا تُعاد
-              عند إغلاق التطبيق.
-            </p>
-            <button type="button" className="btn ghost" onClick={startTrial} disabled={trialBusy || busy}>
-              {trialBusy ? 'جارٍ بدء التجربة…' : `بدء التجربة المجانية (${status.trial_days_left ?? 7} أيام)`}
-            </button>
-          </div>
-        )}
-
-        {!status.activation_required && status.trial && (
+        {status.trial && (
           <p className="muted small">
-            استخدمت {status.free_cases_used ?? 0} من {status.free_cases_limit ?? 8} قضايا/محررات، والمتبقي{' '}
-            {status.free_cases_left ?? 0}. تفعيل النسخة الكاملة مدى الحياة بلا حد للقضايا والمحررات.
+            استخدمت {status.free_cases_used ?? 0} من {status.free_cases_limit ?? 8} قضايا مجانية، والمتبقي{' '}
+            {status.free_cases_left ?? 0}. تفعيل النسخة الكاملة مدى الحياة بلا حد للقضايا.
           </p>
         )}
 

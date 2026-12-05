@@ -77,16 +77,13 @@ export async function deviceIdentity(): Promise<DeviceInfo> {
   return cached;
 }
 
-async function trialStart(caseCount: number): Promise<string> {
+async function trialStart(): Promise<string> {
   const existing = await storedValue(TRIAL_KEY);
   if (existing && Number.isFinite(Date.parse(existing))) return existing;
-  /* ترقية جهاز فيه بيانات سابقة: لا نحجب عنه التطبيق؛ تبدأ التجربة من الآن. */
-  if (caseCount > 0) {
-    const migrated = new Date().toISOString();
-    await storeValue(TRIAL_KEY, migrated);
-    return migrated;
-  }
-  return '';
+  /* التجربة تبدأ تلقائيًا من أول فتح، بلا شاشة تفعيل أو مهلة أيام. */
+  const started = new Date().toISOString();
+  await storeValue(TRIAL_KEY, started);
+  return started;
 }
 
 export async function localLicenseStatus(caseCount = 0) {
@@ -97,7 +94,7 @@ export async function localLicenseStatus(caseCount = 0) {
     hardwareId: device.hardwareId,
     deviceName: device.deviceName,
     caseCount,
-    trialStartedAt: await trialStart(caseCount),
+    trialStartedAt: await trialStart(),
   });
 }
 
@@ -117,7 +114,7 @@ export async function activateLocalLicense(text: string, caseCount = 0) {
     hardwareId: device.hardwareId,
     deviceName: device.deviceName,
     caseCount,
-    trialStartedAt: await trialStart(caseCount),
+    trialStartedAt: await trialStart(),
   });
   if (!checked.licensed) throw new Error(checked.message || 'تعذّر تفعيل التطبيق');
   await storeValue(LICENSE_KEY, String(text || '').trim());

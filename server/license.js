@@ -7,6 +7,7 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { getHardwareId } from './hardware-id.js';
 import { decodeLicense, licenseExpiryDate } from './license-format.js';
@@ -300,6 +301,7 @@ export class LicenseManager {
     this.reload();
     const base = {
       hardware_id: this.hardware,
+      device_name: os.hostname() || 'هذا الكمبيوتر',
       active_users: activeUsers,
       checked_at: new Date().toISOString(),
     };
@@ -324,8 +326,8 @@ export class LicenseManager {
         reason: null,
         message:
           used >= limit
-            ? `انتهت القضايا والمحررات المجانية (${limit}) — فعّل النسخة الكاملة مدى الحياة للمتابعة.`
-            : `نسخة تجريبية مجانية — متبقي لك ${limit - used} من ${limit} قضايا/محررات مجانية.`,
+            ? `انتهت القضايا المجانية الثمانية (${limit}) — فعّل النسخة الكاملة مدى الحياة للمتابعة.`
+            : `نسخة تجريبية مجانية — متبقي لك ${limit - used} من ${limit} قضايا مجانية.`,
         detail: null,
         trial_limit: limit,
         free_cases_limit: limit,

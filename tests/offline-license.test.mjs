@@ -1,6 +1,6 @@
 /**
  * التفعيل دون إنترنت: التحقق بمفتاح عام عبر WebCrypto، وربط الجهاز،
- * والانتهاء، وفترة التجربة سبعة أيام — نفس المنطق الذي يعمل في APK.
+ * والانتهاء، وتجربة عملية تلقائية بثماني قضايا — نفس منطق APK.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -116,32 +116,21 @@ test('كود جهاز آخر وتوقيع معدّل وانتهاء الصلاح
   assert.ok(licenseExpiry(expiring && { expires_at: '2026-02-01' }) instanceof Date);
 });
 
-test('أول تشغيل يطلب بدء تجربة سبعة أيام قبل فتح النظام', async () => {
+test('التجربة تبدأ تلقائيًا من أول تشغيل بلا شاشة تفعيل', async () => {
   const fresh = await offlineLicenseStatus({ hardwareId: DEVICE, caseCount: 0 });
   assert.equal(fresh.licensed, true);
   assert.equal(fresh.trial, true);
-  assert.equal(fresh.activation_required, true);
-  assert.equal(fresh.trial_days_left, 7);
+  assert.equal(fresh.activation_required, false);
+  assert.equal(fresh.trial_days_left, null);
+  assert.equal(fresh.trial_expired, false);
   assert.equal(fresh.free_cases_limit, TRIAL_CASES);
   assert.equal(fresh.free_cases_left, TRIAL_CASES);
   assert.equal(fresh.can_create_case, true);
-  assert.match(fresh.message, /ابدأ تجربة مجانية/);
+  assert.match(fresh.message, /نسخة تجريبية مجانية/);
 });
 
-test('التجربة ثماني قضايا وسبعة أيام ثم تمنع الجديد وتبقي البيانات', async () => {
-  const started = new Date('2026-06-01T08:00:00Z');
-  const trialStartedAt = started.toISOString();
-  const active = await offlineLicenseStatus({
-    hardwareId: DEVICE,
-    caseCount: 0,
-    trialStartedAt,
-    now: new Date('2026-06-02T08:00:00Z'),
-  });
-  assert.equal(active.activation_required, false);
-  assert.equal(active.trial_days_left, 6);
-  assert.equal(active.can_create_case, true);
-  assert.match(active.message, /نسخة تجريبية مجانية/);
-
+test('التجربة ثماني قضايا فقط ثم تمنع الجديد وتبقي البيانات', async () => {
+  const trialStartedAt = new Date('2026-06-01T08:00:00Z').toISOString();
   const almost = await offlineLicenseStatus({
     hardwareId: DEVICE,
     caseCount: 7,
@@ -161,19 +150,35 @@ test('التجربة ثماني قضايا وسبعة أيام ثم تمنع ا�
   assert.equal(ended.licensed, true, 'البيانات تبقى متاحة بعد استهلاك القضايا');
   assert.equal(ended.free_cases_left, 0);
   assert.equal(ended.can_create_case, false);
-  assert.match(ended.message, /انتهت القضايا والمحررات المجانية/);
+  assert.match(ended.message, /انتهت القضايا المجانية الثمانية/);
 
-  const daySeven = await offlineLicenseStatus({
+  const later = await offlineLicenseStatus({
     hardwareId: DEVICE,
-    caseCount: 0,
+    caseCount: 8,
     trialStartedAt,
-    now: new Date('2026-06-08T08:00:01Z'),
+    now: new Date('2027-06-08T08:00:01Z'),
   });
-  assert.equal(daySeven.licensed, true);
-  assert.equal(daySeven.trial_expired, true);
-  assert.equal(daySeven.trial_days_left, 0);
-  assert.equal(daySeven.can_create_case, false);
-  assert.match(daySeven.message, /انتهت فترة التجربة/);
+  assert.equal(later.licensed, true);
+  assert.equal(later.trial_expired, false, 'لا يوجد حد زمني للتجربة');
+  assert.equal(later.can_create_case, false);
+});
+
+test('عدّاد التجربة يشمل القضايا العامة والتحكيم والتركات فقط', async () => {
+  const { trialCaseCount } = await import('../worker/trial.js');
+  let sql = '';
+  const env = {
+    DB: {
+      prepare(query) {
+        sql = query;
+        return { first: async () => ({ n: 3 }) };
+      },
+    },
+  };
+  assert.equal(await trialCaseCount(env), 3);
+  assert.match(sql, /FROM cases/);
+  assert.match(sql, /FROM arb_cases/);
+  assert.match(sql, /FROM est_cases/);
+  assert.doesNotMatch(sql, /notary_docs/);
 });
 
 test('بوابة الـAPI تمنع القضية التاسعة وتبقي الثماني مسموحة', async () => {

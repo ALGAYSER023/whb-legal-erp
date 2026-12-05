@@ -16,7 +16,7 @@ const SERVER_ONLY_ROUTES = [
 
 /**
  * الترخيص داخل التطبيق المستقل لا يمر بخادم: التحقق من توقيع المفتاح
- * يجري محليًا، والتجربة سبعة أيام تبدأ عند أول تشغيل.
+ * يجري محليًا، والتجربة (8 قضايا) تبدأ تلقائيًا عند أول تشغيل.
  */
 async function localLicenseResponse(
   input: RequestInfo | URL,
@@ -29,7 +29,7 @@ async function localLicenseResponse(
     try {
       const engine = await getEngine();
       const row = await engine.DB.prepare(
-        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) + (SELECT COUNT(*) FROM notary_docs) AS n`
+        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) AS n`
       ).first();
       return Math.max(0, Number(row?.n) || 0);
     } catch {

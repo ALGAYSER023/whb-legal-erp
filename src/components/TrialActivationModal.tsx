@@ -15,7 +15,7 @@ export function openTrialActivation() {
  * وتفعّل بكود موقّع يعمل دون إنترنت. لا تغلق إلا بإغلاق صريح.
  */
 export default function TrialActivationModal() {
-  const { license, refresh } = useAuth();
+  const { license, settings, refresh } = useAuth();
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,9 @@ export default function TrialActivationModal() {
 
   const deviceId = license?.hardware_id || '';
   const deviceName = license?.device_name || 'هذا الجهاز';
-  const office = license?.office && license.office !== 'النسخة التجريبية المجانية' ? license.office : '';
+  const office =
+    settings?.office_name ||
+    (license?.office && license.office !== 'النسخة التجريبية المجانية' ? license.office : '');
   const message =
     `مرحبًا، أطلب كود تفعيل ${BRAND.full}.\n` +
     `${office ? `المكتب: ${office}\n` : ''}` +
@@ -87,12 +89,12 @@ export default function TrialActivationModal() {
         </button>
         <h2 id="trial-modal-title">تفعيل ترخيص النظام</h2>
         <p className="muted">
-          استخدمت القضايا والمحررات المجانية الثمانية. السجلات الحالية تبقى متاحة للاطلاع والطباعة والنسخ الاحتياطي،
-          وإضافة أي قضية أو محرر جديد تحتاج كود التفعيل.
+          استخدمت القضايا المجانية الثمانية. السجلات الحالية تبقى متاحة للاطلاع والطباعة والنسخ الاحتياطي،
+          وإضافة أي قضية جديدة تحتاج كود التفعيل.
         </p>
 
         {done ? (
-          <div className="alert ok">تم تفعيل النسخة الكاملة مدى الحياة. يمكنك إضافة قضايا ومحررات بلا حدود.</div>
+          <div className="alert ok">تم تفعيل النسخة الكاملة مدى الحياة. يمكنك إضافة قضايا بلا حدود.</div>
         ) : (
           <>
             <dl className="trial-device">

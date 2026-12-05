@@ -14,6 +14,7 @@ import BrandLogo, { SupportContact } from '../components/BrandLogo';
 import OfficeLinks from '../components/OfficeLinks';
 import AppModeCard from '../components/AppModeCard';
 import AppLockSettings from '../components/AppLockSettings';
+import LicenseActivationCard from '../components/LicenseActivationCard';
 import { BRAND } from '../../shared/brand.js';
 
 const SETTINGS_TABS = ['office', 'staff', 'security', 'reminders', 'remote', 'db', 'about'] as const;
@@ -1240,6 +1241,7 @@ export default function Settings() {
 
       {tab === 'about' && (
         <div className="stack">
+          <LicenseActivationCard />
           <AppModeCard />
           <div className="card language-card">
             <div>

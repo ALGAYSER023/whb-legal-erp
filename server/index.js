@@ -231,7 +231,7 @@ async function trialCaseCount() {
   try {
     const row = await db
       .prepare(
-        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) + (SELECT COUNT(*) FROM notary_docs) AS n`
+        `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) AS n`
       )
       .first();
     return Number(row?.n) || 0;

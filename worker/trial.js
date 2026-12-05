@@ -9,7 +9,7 @@ export const FREE_TRIAL_CASES = 8;
 export async function trialCaseCount(env) {
   try {
     const row = await env.DB.prepare(
-      `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) + (SELECT COUNT(*) FROM notary_docs) AS n`
+      `SELECT (SELECT COUNT(*) FROM cases) + (SELECT COUNT(*) FROM arb_cases) + (SELECT COUNT(*) FROM est_cases) AS n`
     ).first();
     return Math.max(0, Number(row?.n) || 0);
   } catch {
@@ -25,7 +25,7 @@ export async function trialGate(env) {
   if (used < limit) return null;
   return Response.json(
     {
-      error: `انتهت القضايا والمحررات المجانية (${limit}) في النسخة التجريبية — فعّل النسخة الكاملة مدى الحياة لإضافة قضايا أو محررات جديدة. السجلات الحالية متاحة للاطلاع والنسخ الاحتياطي.`,
+      error: `انتهت القضايا المجانية الثمانية (${limit}) في النسخة التجريبية — فعّل النسخة الكاملة مدى الحياة لإضافة قضية جديدة. السجلات الحالية متاحة للاطلاع والنسخ الاحتياطي.`,
       code: 'TRIAL_LIMIT',
       trial: { limit, used, left: 0 },
     },

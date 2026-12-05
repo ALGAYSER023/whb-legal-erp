@@ -9,7 +9,6 @@
 export const KEY_PREFIX = 'WHB1';
 export const KEY_ID = 'whb-legal-v1';
 export const TRIAL_CASES = 8;
-export const TRIAL_DAYS = 7;
 export const HARDWARE_RE = /^WHB-[0-9A-F]{4}(?:-[0-9A-F]{4}){4}$/;
 
 export const PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
@@ -135,7 +134,7 @@ function daysBetween(from, to) {
 /**
  * حالة الترخيص الكاملة للجهاز: ترخيص دائم/مؤقت إن وُجد، وإلا نسخة تجريبية
  * بـ8 قضايا مجانية مهما كان نوعها. قراءة القضايا السابقة تبقى متاحة دائمًا.
- * @param {{ key?: string, hardwareId: string, deviceName?: string, caseCount?: number, trialStartedAt?: string|null, trialDays?: number, now?: Date, publicKeyPem?: string }} [options]
+ * @param {{ key?: string, hardwareId: string, deviceName?: string, caseCount?: number, trialStartedAt?: string|null, now?: Date, publicKeyPem?: string }} [options]
  */
 export async function offlineLicenseStatus({
   key = '',
@@ -143,7 +142,6 @@ export async function offlineLicenseStatus({
   deviceName = '',
   caseCount = 0,
   trialStartedAt = null,
-  trialDays = TRIAL_DAYS,
   now = new Date(),
   publicKeyPem = PUBLIC_KEY_PEM,
 } = {}) {
@@ -193,36 +191,30 @@ export async function offlineLicenseStatus({
   const used = Math.max(0, Math.trunc(Number(caseCount) || 0));
   const left = Math.max(0, limit - used);
 
-  /* التجربة سبعة أيام تبدأ عند ضغط المستخدم «بدء التجربة» في شاشة التفعيل. */
-  const started = trialStartedAt ? new Date(trialStartedAt) : null;
+  /*
+   * تجربة عملية تلقائية من أول تشغيل: لا شاشة حجب ولا مهلة أيام.
+   * الحد الوحيد هو 8 قضايا مجانية، وبعدها تبقى السجلات متاحة.
+   */
+  const started = trialStartedAt ? new Date(trialStartedAt) : now;
   const startedValid = Boolean(started && Number.isFinite(started.getTime()));
-  const elapsedDays = startedValid ? Math.max(0, daysBetween(started, now)) : 0;
-  const daysLeft = startedValid ? Math.max(0, Math.max(0, Number(trialDays) || TRIAL_DAYS) - elapsedDays) : TRIAL_DAYS;
-  const trialExpired = startedValid && daysLeft <= 0;
-  const activationRequired = !startedValid;
-  const canCreate = !trialExpired && left > 0;
 
   return {
     ...base,
-    /* التجربة تفتح النظام كاملًا؛ القيد على إنشاء قضية جديدة ومدة الأيام فقط */
     licensed: true,
-    office: startedValid ? 'النسخة التجريبية المجانية' : 'بانتظار بدء التجربة',
+    office: 'النسخة التجريبية المجانية',
     trial: true,
-    trial_started_at: startedValid ? started.toISOString() : null,
-    trial_days_left: daysLeft,
-    trial_expired: trialExpired,
-    activation_required: activationRequired,
+    trial_started_at: startedValid ? started.toISOString() : now.toISOString(),
+    trial_days_left: null,
+    trial_expired: false,
+    activation_required: false,
     free_cases_limit: limit,
     free_cases_used: used,
     free_cases_left: left,
-    can_create_case: canCreate,
-    message: activationRequired
-      ? `ابدأ تجربة مجانية ${TRIAL_DAYS} أيام، أو أدخل كود التفعيل الدائم.`
-      : trialExpired
-        ? `انتهت فترة التجربة (${TRIAL_DAYS} أيام) — بياناتك محفوظة، وفعّل النسخة الكاملة لإضافة جديد.`
-        : left > 0
-          ? `نسخة تجريبية مجانية — متبقي ${daysLeft} يومًا و${left} من ${limit} قضايا/محررات.`
-          : `انتهت القضايا والمحررات المجانية (${limit}) — فعّل النسخة الكاملة مدى الحياة لإضافة جديد.`,
+    can_create_case: left > 0,
+    message:
+      left > 0
+        ? `نسخة تجريبية مجانية — متبقي لك ${left} من ${limit} قضايا مجانية.`
+        : `انتهت القضايا المجانية الثمانية (${limit}) — فعّل النسخة الكاملة مدى الحياة لإضافة قضية جديدة.`,
     warning: true,
   };
 }
