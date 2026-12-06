@@ -1,7 +1,7 @@
 /**
- * بوابة أول تشغيل: شاشة الترحيب تظهر فقط عند غياب الجلسة وغياب الوضع المحفوظ.
- * تتحقق أيضًا من حفظ الوضع عند اختياره، ومن تبديله لاحقًا من الإعدادات،
- * ومن أن الوضع المحفوظ وحده يكفي لتجاوز شاشة الترحيب بعد تسجيل الخروج.
+ * بوابة أول تشغيل:لا شاشة اختيار وضع — النظام يثبّت الوضع تلقائيًا
+ * (سطح المكتب/الجوال بلا خادم = مكتب مستقل) ويفتح التهيئة أو الدخول مباشرة.
+ * يتحقق أيضًا من بقاء الدخول ظاهرًا بعد الخروج، ومن حفظ الوضع تلقائيًا.
  *
  * يعمل على خادم معزول ومجلد بيانات مؤقت وترخيص موقّع اختباري،
  * بمفتاح تشفير مؤقت حتى لا يلمس مخزن مفاتيح الجهاز أو بيانات المكتب.
@@ -76,13 +76,7 @@ function makeLicense(dataDir) {
   return { publicKeyFile, licenseFile };
 }
 
-async function clickAndReload(page, locator, timeout = 15000) {
-  const navigation = page.waitForNavigation({ waitUntil: 'networkidle', timeout }).catch(() => null);
-  await locator.click();
-  return navigation;
-}
-
-test('شاشة الترحيب تظهر عند أول تشغيل وتُتجاوز بالجلسة أو بالوضع المحفوظ', async () => {
+test('أول تشغيل يفتح التهيئة أو الدخول مباشرة بلا شاشة اختيار وضع', async () => {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) {
     throw new Error('مجلد dist غير مبني؛ شغّل npm run build قبل اختبار بوابة أول تشغيل.');
   }
@@ -134,24 +128,19 @@ test('شاشة الترحيب تظهر عند أول تشغيل وتُتجاوز
     const context = await browser.newContext();
     const page = await context.newPage();
 
-    /* 1) لا جلسة ولا وضع محفوظ: شاشة الترحيب. */
+    /* 1) أول تشغيل: لا شاشة اختيار، بل تهيئة المكتب مباشرة. */
     await page.goto(base, { waitUntil: 'networkidle' });
-    await page.locator('.welcome-wrap').waitFor({ state: 'visible' });
-    assert.equal(await page.locator('.welcome-wrap').count(), 1, 'يجب أن تظهر شاشة الترحيب عند أول تشغيل');
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), MODE_KEY), null);
-
-    /* 2) اختيار «مكتب مستقل» يحفظ الوضع ويعيد التحميل إلى التهيئة. */
-    const standalone = page.locator('.mode-card', { hasText: 'مكتب مستقل' }).first();
-    await clickAndReload(page, standalone);
-    await page.locator('form.auth-card').waitFor({ state: 'visible' });
+    await page.locator('form.auth-card').waitFor({ state: 'visible', timeout: 15000 });
+    assert.equal(await page.locator('.welcome-wrap').count(), 0, 'لا شاشة ترحيب/اختيار وضع');
+    assert.equal(await page.locator('.mode-card').count(), 0, 'لا بطاقتي «مكتب مستقل / عضو فريق»');
     assert.equal(
       await page.evaluate((key) => localStorage.getItem(key), MODE_KEY),
       'standalone',
-      'اختيار الوضع من شاشة الترحيب يجب أن يُحفظ محليًا'
+      'الوضع يثبت تلقائيًا كجهاز مستقل'
     );
-    assert.equal(await page.locator('.welcome-wrap').count(), 0, 'لا تعود شاشة الترحيب بعد حفظ الوضع');
+    await page.locator('form.auth-card input[type="password"]').waitFor({ state: 'visible' });
 
-    /* 3) جلسة صالحة تتجاوز الترحيب حتى مع غياب الوضع المحفوظ. */
+    /* 2) بعد إنشاء حساب المدير: الخروج يعيد شاشة الدخول نفسها بلا اختيار وضع. */
     const setup = await fetch(`${base}/api/auth/setup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: base },
@@ -163,44 +152,15 @@ test('شاشة الترحيب تظهر عند أول تشغيل وتُتجاوز
       }),
     });
     assert.equal(setup.status, 200, await setup.text());
-    const [cookieName, cookieValue] = (setup.headers.get('set-cookie') || '').split(';')[0].split('=');
-    assert.equal(cookieName, 'whb_session');
-    await context.addCookies([{ name: cookieName, value: cookieValue, url: base }]);
 
-    await page.evaluate((key) => localStorage.removeItem(key), MODE_KEY);
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.locator('.welcome-wrap').waitFor({ state: 'detached', timeout: 5000 }).catch(() => undefined);
-    assert.equal(await page.locator('.welcome-wrap').count(), 0, 'وجود جلسة صالحة يجب أن يمنع شاشة الترحيب');
-    assert.ok(await page.locator('form.auth-card').count() === 0, 'لا تُعرض شاشة دخول مع جلسة صالحة');
-
-    /* 4) تبديل الوضع من الإعدادات ← حول النظام يحفظ «عضو فريق» ويعيد التحميل. */
-    await page.goto(`${base}/settings`, { waitUntil: 'networkidle' });
-    await page.getByRole('button', { name: 'حول النظام', exact: true }).click();
-    const modeCard = page.locator('.app-mode-options');
-    await modeCard.waitFor({ state: 'visible' });
-    assert.equal(
-      await page.locator('.app-mode-option.active').count(),
-      0,
-      'لا يُحدَّد أي وضع نشط بعد مسح الوضع المحفوظ'
-    );
-
-    page.once('dialog', (dialog) => dialog.accept());
-    const teamButton = page.locator('.app-mode-option', { hasText: 'عضو فريق' }).first();
-    await clickAndReload(page, teamButton);
-    await page.waitForTimeout(200);
+    await page.goto(base, { waitUntil: 'networkidle' });
+    await page.locator('form.auth-card input[type="password"]').waitFor({ state: 'visible', timeout: 15000 });
+    assert.equal(await page.locator('.welcome-wrap').count(), 0);
     assert.equal(
       await page.evaluate((key) => localStorage.getItem(key), MODE_KEY),
-      'team',
-      'تبديل الوضع من الإعدادات يجب أن يُحفظ محليًا'
+      'standalone',
+      'الوضع المحفوظ يمنع أي شاشة اختيار لاحقة'
     );
-    assert.equal(await page.locator('.welcome-wrap').count(), 0);
-
-    /* 5) الوضع المحفوظ وحده يتجاوز الترحيب بعد انتهاء الجلسة. */
-    await context.clearCookies();
-    await page.goto(base, { waitUntil: 'networkidle' });
-    await page.locator('form.auth-card input[type="password"]').waitFor({ state: 'visible' });
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), MODE_KEY), 'team');
-    assert.equal(await page.locator('.welcome-wrap').count(), 0, 'الوضع المحفوظ يجب أن يمنع شاشة الترحيب بعد الخروج');
   } finally {
     if (browser) await browser.close().catch(() => undefined);
     if (child && child.exitCode == null) {

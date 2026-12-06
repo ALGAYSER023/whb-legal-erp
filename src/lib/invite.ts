@@ -5,6 +5,7 @@
  */
 import { inviteDeepLink, normalizeInviteCode, normalizeInviteServer } from '../../shared/invite-code.js';
 import { isNativeApp, saveServerUrl } from './connection';
+import { saveAppMode } from './app-mode';
 
 export type InviteLink = {
   server: string;
@@ -52,6 +53,8 @@ export async function handleInviteUrl(href: string): Promise<boolean> {
     if (!saved && isNativeApp()) return false;
   }
   if (isNativeApp()) {
+    /* دعوة المكتب تعني عضو فريق: يُعطَّل محرّك الجهاز قبل إعادة التحميل */
+    saveAppMode('team');
     try {
       window.location.replace(
         `/invite?invite=${encodeURIComponent(link.token)}${link.server ? `&server=${encodeURIComponent(link.server)}` : ''}`

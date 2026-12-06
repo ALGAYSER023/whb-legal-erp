@@ -10,7 +10,7 @@ import {
   saveServerUrl,
   serverFromQr,
 } from '../lib/connection';
-import { readAppMode } from '../lib/app-mode';
+import { readAppMode, saveAppMode } from '../lib/app-mode';
 
 /**
  * شاشة إعداد اتصال الهاتف بخادم المكتب.
@@ -219,9 +219,19 @@ export default function Connect() {
           <div className="brand-mark large">و</div>
           <h1>وضع المكتب المستقل</h1>
           <p className="muted">
-            هذا الجهاز يدير بياناته بنفسه، ولا يحتاج الاتصال بخادم مكتب خارجي. لتبديل الوضع إلى «عضو فريق»
-            استخدم الإعدادات ← حول النظام.
+            هذا الجهاز يدير بياناته بنفسه، ولا يحتاج الاتصال بخادم مكتب خارجي. إن كنت عضوًا في فريق مكتب
+            فحوّل الجهاز إلى «عضو فريق» ثم أدخل بيانات الاتصال.
           </p>
+          <button
+            type="button"
+            className="btn ghost wide"
+            onClick={() => {
+              saveAppMode('team');
+              window.location.reload();
+            }}
+          >
+            الدخول كعضو فريق
+          </button>
           <a className="btn primary wide" href="/">العودة إلى النظام</a>
         </div>
       </div>

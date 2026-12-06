@@ -7,7 +7,7 @@
  * «مكتب مستقل» على تطبيق الجوال يفعّل محرّك البيانات المحلي (المرحلة 2)،
  * أما على سطح المكتب فالخادم المحلي مدمج أصلًا ولا حاجة لتفعيله.
  */
-import { isNativeApp } from './connection';
+import { getServerUrl, isNativeApp } from './connection';
 
 export type AppMode = 'standalone' | 'team';
 
@@ -38,6 +38,29 @@ export const saveAppMode = (mode: AppMode): void => {
   }
   window.dispatchEvent(new CustomEvent('whb:app-mode', { detail: { mode } }));
 };
+
+/**
+ * الوضع الافتراضي: الجوال بلا خادم مكتب مسجّل = مكتب مستقل على الجهاز،
+ * والجوال المرتبط بخادم (دعوة/عنوان) = عضو فريق، وسطح المكتب = مستقل.
+ */
+export const defaultAppMode = (): AppMode =>
+  isNativeApp() && Boolean(getServerUrl()) ? 'team' : 'standalone';
+
+/**
+ * يثبّت وضع التشغيل قبل أول شاشة: يحترم ما اختاره المستخدم سابقًا، وإلا
+ * يعتمد الافتراضي — فلا تظهر شاشة اختيار للوضع عند الإقلاع.
+ */
+export function ensureAppMode(): AppMode {
+  const mode = readAppMode() || defaultAppMode();
+  try {
+    localStorage.setItem(MODE_KEY, mode);
+    if (mode === 'standalone' && isNativeApp()) localStorage.setItem(LOCAL_ENGINE_KEY, '1');
+    else localStorage.removeItem(LOCAL_ENGINE_KEY);
+  } catch {
+    /* تخزين محجوب */
+  }
+  return mode;
+}
 
 export const appModeLabel = (mode: AppMode | null): string =>
   mode === 'standalone' ? 'مكتب مستقل' : mode === 'team' ? 'عضو فريق' : 'لم يُحدَّد بعد';

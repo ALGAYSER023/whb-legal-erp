@@ -7,10 +7,8 @@ import App from './App';
 import { initConnection, isNativeApp } from './lib/connection';
 import { installAccessLinkHandler } from './lib/api';
 import { installLocalEngine } from './lib/local-engine/boot';
+import { ensureAppMode } from './lib/app-mode';
 import './styles.css';
-
-// راية تجريبية: محرّك بيانات على الجهاز بدل خادم المكتب. مطفأة افتراضيًا.
-installLocalEngine();
 
 bootstrapLanguage();
 installAccessLinkHandler();
@@ -43,6 +41,9 @@ if ('serviceWorker' in navigator && !nativeApp) {
 }
 
 initConnection().finally(() => {
+  /* الوضع يُثبَّت تلقائيًا قبل أول شاشة: مكتب مستقل أو عضو فريق بلا اختيار يدوي */
+  ensureAppMode();
+  installLocalEngine();
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <BrowserRouter>

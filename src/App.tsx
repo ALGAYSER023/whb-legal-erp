@@ -31,12 +31,8 @@ import Activate from './pages/Activate';
 import Connect from './pages/Connect';
 import InviteLanding from './pages/InviteLanding';
 import ClientPage from './pages/ClientPage';
-import Welcome from './pages/Welcome';
 import { handleInviteUrl } from './lib/invite';
 import { appModeLabel, readAppMode } from './lib/app-mode';
-
-/** مسارات تبقى متاحة قبل اختيار وضع التشغيل (دعوة، ربط خادم، بوابة ميدان) */
-const MODE_FREE_PATHS = new Set(['/invite', '/connect', '/field']);
 
 /**
  * تقسيم الحزمة (R-23): الصفحات الثقيلة تُحمَّل عند فتح مسارها فقط،
@@ -450,13 +446,6 @@ export default function App() {
   if (loading) return <div className="splash">جارٍ التحميل…</div>;
 
   if (location.pathname === '/invite') return <InviteLanding />;
-
-  /*
-   * أول تشغيل: اختيار وضع الجهاز قبل أي دخول — لا يمس مسار الدخول نفسه.
-   * وجود جلسة صالحة يعني جهازًا مستخدمًا فعلًا (ترقية مثلًا)، فلا نعترضه
-   * بشاشة ترحيب؛ والوضع يبقى قابلًا للضبط من الإعدادات.
-   */
-  if (!user && !readAppMode() && !MODE_FREE_PATHS.has(location.pathname)) return <Welcome />;
 
   /* تطبيق أندرويد المستقل: يبدأ من /mobile، ويطلب ربط الخادم قبل أي شيء */
   if (isNativeApp()) {

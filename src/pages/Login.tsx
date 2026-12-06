@@ -20,13 +20,14 @@ import { handleInviteUrl } from '../lib/invite';
 import BrandLogo from '../components/BrandLogo';
 import LanguageSwitch from '../components/LanguageSwitch';
 import { useI18n } from '../lib/i18n';
-import { readAppMode } from '../lib/app-mode';
+import { localEngineEnabled } from '../lib/local-engine/boot';
 
 export default function Login() {
   const { refresh, offlineLogin } = useAuth();
   const { t } = useI18n();
   const native = isNativeApp();
-  const standalone = readAppMode() === 'standalone';
+  /* مكتب مستقل على الجهاز: الدخول يجري على محرّك هذا الجهاز بلا بحث عن خادم */
+  const localFirst = localEngineEnabled() && !getServerUrl();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -54,6 +55,9 @@ export default function Login() {
       })
       .catch(() => undefined);
     // اكتشاف صامت في الخلفية: لا يمنع المستخدم من الكتابة أو الدخول المحلي.
+    if (localFirst) return () => {
+      alive = false;
+    };
     setDiscovering(true);
     ensureOfficeServer((text) => alive && setStatus(text))
       .then((server) => {
@@ -65,7 +69,7 @@ export default function Login() {
     return () => {
       alive = false;
     };
-  }, [native]);
+  }, [native, localFirst]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,6 +83,23 @@ export default function Login() {
     setStatus('');
     try {
       if (native) {
+        if (localFirst) {
+          try {
+            const res = await api.post('/auth/login', { username: name, password });
+            if (res?.token) await saveDeviceToken(res.token, remember);
+            await setRememberLogin(remember);
+            await refresh();
+            if (remember) await saveOfflineCredential(name, password, office);
+            else await clearOfflineCredential();
+            return;
+          } catch (e: any) {
+            if (!isNetworkError(e)) throw e;
+          }
+          setStatus('جارٍ الدخول بوضع العمل الميداني المحفوظ…');
+          await setRememberLogin(remember);
+          await offlineLogin(name, password);
+          return;
+        }
         if (!getServerUrl()) {
           setStatus('جارٍ البحث عن خادم المكتب…');
           const offlineReady = await hasOfflineCredential();
@@ -221,7 +242,7 @@ export default function Login() {
           </>
         )}
 
-        {native && !standalone && (
+        {native && (
           <div className="native-login-advanced">
             <button
               type="button"
