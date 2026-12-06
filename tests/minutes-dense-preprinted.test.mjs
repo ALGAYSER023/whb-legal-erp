@@ -103,6 +103,10 @@ test('محضر كثيف على 80 ملم: لا صف ولا سطر ولا خان�
       const signatureNames = [...document.querySelectorAll('.sig-name')]
         .map((el) => el.textContent.trim())
         .filter(Boolean);
+      const signaturePages = [...document.querySelectorAll('.min-signature-sheet')].map((sheet) => ({
+        left: sheet.querySelectorAll('.sig-col')[0]?.children.length || 0,
+        right: sheet.querySelectorAll('.sig-col')[1]?.children.length || 0,
+      }));
       return {
         sheets: sheets.length,
         clipped,
@@ -111,6 +115,7 @@ test('محضر كثيف على 80 ملم: لا صف ولا سطر ولا خان�
         uniquePartyRows: new Set(partyNames).size,
         signatureRows: signatureNames.length,
         uniqueSignatureRows: new Set(signatureNames).size,
+        signaturePages,
         footerPages: sheets.filter((sheet) => sheet.querySelector('.lh-foot .lh-page')).length,
       };
     });
@@ -122,6 +127,12 @@ test('محضر كثيف على 80 ملم: لا صف ولا سطر ولا خان�
     assert.equal(result.uniquePartyRows, 60, 'لا تكرار ولا فقدان في الأطراف');
     assert.equal(result.signatureRows, 60, 'كل خانات التوقيع موجودة');
     assert.equal(result.uniqueSignatureRows, 60, 'لا تكرار ولا فقدان في الموقّعين');
+    assert.ok(result.signaturePages.length > 0, 'توجد صفحات توقيع عند كثرة الموقّعين');
+    assert.ok(
+      result.signaturePages.every((page) => page.left > 0 && page.right > 0),
+      'كل صفحة توقيع تستعمل العمودين بدل عمود واحد شبه فارغ'
+    );
+    assert.ok(result.signaturePages.length <= 6, `صفحات التوقيع مكتنزة (${result.signaturePages.length} صفحات)`);
     assert.equal(result.footerPages, result.sheets, 'لكل صفحة تذييل ورقمها');
   } finally {
     await browser.close().catch(() => undefined);

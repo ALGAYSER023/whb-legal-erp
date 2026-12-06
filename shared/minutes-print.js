@@ -49,7 +49,6 @@ const esc = (v) =>
  * سطر التفاف إضافي وحدة أخرى. الميزانية 8 وحدات تترك هامشًا أمانًا داخل A4
  * حتى مع الأسماء الطويلة، فتُضاف صفحة توقيعات بدل قصّ أي خانة.
  */
-const SIGNATURE_UNITS_PER_PAGE = 8;
 /** ما دام مجموع الأسماء والوحدات في هذا الحد تبقى التوقيعات في آخر صفحة كتابة */
 const INLINE_SIGNATURE_ROWS = 5;
 const INLINE_SIGNATURE_UNITS = 6;
@@ -92,57 +91,112 @@ function cleanGroups(groups) {
  * خانات التوقيع: كل مجموعة صفة + أسماء موقّعيها، ولكل اسم سطر توقيع مستقل.
  * groups = [{ label, names: [] }]
  */
-function signatureGrid(groups, hideNames = false) {
-  const clean = cleanGroups(groups);
-  if (!clean.length) return '';
-  return `<div class="min-sign">${clean
-    .map(
-      (g) => `<div class="sig-group">
-        <div class="sig-label">${esc(g.label)}</div>
-        ${g.names
+function signatureGroupHtml(group, hideNames = false) {
+  return `<div class="sig-group">
+        <div class="sig-label">${esc(group.label)}</div>
+        ${group.names
           .map(
             (name) =>
               `<div class="sig-row"><span class="sig-name">${hideNames ? '' : esc(name)}</span><span class="sig-space"></span></div>`
           )
           .join('')}
-      </div>`
-    )
-    .join('')}</div>`;
+      </div>`;
+}
+
+function signatureGrid(groups, hideNames = false) {
+  const clean = cleanGroups(groups);
+  if (!clean.length) return '';
+  return `<div class="min-sign">${clean.map((group) => signatureGroupHtml(group, hideNames)).join('')}</div>`;
 }
 
 /**
  * توزيع أسماء التوقيع على صفحات بميزانية ارتفاع لا بمجرد عدد الأسماء، فلا
  * يتجاوز المحتوى الورقة. تُقسَّم المجموعة الطويلة بين صفحتين بوسم «(تابع)».
  */
-function signaturePages(groups) {
-  const pages = [];
-  let current = { groups: [], units: 0 };
-  const flush = () => {
-    if (current.groups.length) pages.push(current);
-    current = { groups: [], units: 0 };
-  };
+/**
+ * ارتفاع خانة توقيع واحدة بالبكسل من وحدات الأسماء (قياس فعلي: 2 أسماء ← 161px،
+ * 3 ← 224px، 4 ← 287px)، مع زيادة أمان لالتفاف الاسم على سطر ثالث.
+ */
+const SIGNATURE_CELL_MAX_UNITS = 8;
+const SIGNATURE_COLUMN_HEIGHT_PX = 640;
+const SIGNATURE_COLUMN_GAP_PX = 8;
+const signatureCellHeight = (units) => 40 + 34 * units;
+
+function signatureChunks(groups) {
+  const chunks = [];
   for (const group of cleanGroups(groups)) {
-    let chunk = [];
+    let names = [];
+    let units = 0;
     let part = 1;
     const closeChunk = () => {
-      if (!chunk.length) return;
-      current.groups.push({ label: part === 1 ? group.label : `${group.label} (تابع)`, names: chunk });
-      chunk = [];
+      if (!names.length) return;
+      chunks.push({ label: part === 1 ? group.label : `${group.label} (تابع)`, names, units });
+      names = [];
+      units = 0;
       part += 1;
     };
     for (const name of group.names) {
-      const units = nameUnits(name);
-      if (current.units + units > SIGNATURE_UNITS_PER_PAGE) {
-        closeChunk();
-        flush();
-      }
-      chunk.push(name);
-      current.units += units;
+      const nameCost = nameUnits(name);
+      if (names.length && units + nameCost > SIGNATURE_CELL_MAX_UNITS) closeChunk();
+      names.push(name);
+      units += nameCost;
     }
     closeChunk();
   }
+  return chunks;
+}
+
+/**
+ * توزيع خانات التوقيع على صفحات ذات عمودين صريحين: تعبئة العمود الأقصر أولاً
+ * حتى تمتلئ الصفحة بالعمودين قبل الانتقال لصفحة جديدة، ولا يُقسَم أي اسم.
+ * تعيد صفحات بشكل { columns: [[مجموعات],[مجموعات]] }.
+ */
+function signaturePages(groups) {
+  const pages = [];
+  let page = { columns: [[], []], heights: [0, 0] };
+  const flush = () => {
+    if (page.columns[0].length || page.columns[1].length) {
+      /* إن انتهت الصفحة بجزء واحد أو أكثر في العمود الأول وحده، يُنقل آخر جزء
+         إلى العمود الثاني فيُملأ العمودان، مع بقاء ترتيب الأسماء (الأيمن أولًا). */
+      if (page.columns[0].length > 1 && !page.columns[1].length) {
+        const moved = page.columns[0].pop();
+        page.columns[1].push(moved);
+        const movedHeight = signatureCellHeight(moved.units);
+        page.heights[0] -= SIGNATURE_COLUMN_GAP_PX + movedHeight;
+        page.heights[1] = movedHeight;
+      }
+      pages.push(page);
+    }
+    page = { columns: [[], []], heights: [0, 0] };
+  };
+  const place = (chunk) => {
+    const height = signatureCellHeight(chunk.units);
+    /* ملء متسلسل: العمود الأيمن ثم الأيسر، فلا تتقافز أسماء المجموعة بين العمودين */
+    for (const column of [0, 1]) {
+      const used = page.columns[column].length ? SIGNATURE_COLUMN_GAP_PX : 0;
+      if (page.heights[column] + used + height <= SIGNATURE_COLUMN_HEIGHT_PX) {
+        page.columns[column].push(chunk);
+        page.heights[column] += used + height;
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const chunk of signatureChunks(groups)) {
+    if (!place(chunk)) {
+      flush();
+      place(chunk);
+    }
+  }
   flush();
   return pages;
+}
+
+function signatureColumnsHtml(columns, hideNames = false) {
+  const column = (groups) => `<div class="sig-col">${groups
+    .map((group) => signatureGroupHtml(group, hideNames))
+    .join('')}</div>`;
+  return `<div class="min-sign min-sign-cols">${column(columns[0])}${column(columns[1])}</div>`;
 }
 
 /**
@@ -425,7 +479,7 @@ export async function minutesPrintHtml({
       </div>
       <div class="min-cont">${index === 0 ? 'خانات التوقيع' : 'خانات التوقيع (تابع)'}</div>
       <div class="min-ref">${esc(kind)}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>
-      ${signatureGrid(sheet.groups, hideSignatureNames)}
+      ${signatureColumnsHtml(sheet.columns, hideSignatureNames)}
       ${lastSignatureSheet && note ? `<div class="min-note">${esc(note)}</div>` : ''}
       ${seal}
       ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
@@ -466,6 +520,10 @@ export async function minutesPrintHtml({
   .sig-name { font-size: 9.2pt; color: #35435f; overflow-wrap: anywhere; }
   .sig-space { display: block; border-bottom: .5pt dashed #a9b6cf; height: 10mm; }
   .min-signature-sheet .min-sign { flex: 1 1 auto; margin-top: 4mm; align-content: start; gap: 2mm 6mm; }
+  /* عمودان صريحان: كل مجموعة كاملة داخل عمودها، وتُعبّأ الصفحة قبل التالية */
+  .min-signature-sheet .min-sign-cols { display: flex; align-items: flex-start; gap: 6mm; }
+  .min-sign-cols .sig-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2mm; }
+  .min-sign-cols .sig-group { width: 100%; }
   .min-signature-sheet .sig-group { padding: 1.4mm 2.4mm 2mm; }
   .min-signature-sheet .sig-space { height: 9mm; }
   /* مساحة أسفل الملاحظة تفصلها عن قاعدة التذييل المطلقة، فلا يمر السطر تحتها */

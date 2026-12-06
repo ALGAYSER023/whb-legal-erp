@@ -421,8 +421,10 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
       { label: 'أعضاء هيئة التحكيم', names: ['محكم 1', 'محكم 2'] },
     ],
   });
-  assert.equal((crowded.match(/class="sheet minute-sheet/g) || []).length, 3);
-  assert.equal((crowded.match(/class="sheet minute-sheet min-signature-sheet/g) || []).length, 2);
+  /* بعد ملء عمودي صفحة التوقيع صار 12 اسمًا في صفحة واحدة بدل صفحتين شبه فارغتين */
+  assert.equal((crowded.match(/class="sheet minute-sheet/g) || []).length, 2);
+  assert.equal((crowded.match(/class="sheet minute-sheet min-signature-sheet/g) || []).length, 1);
+  assert.match(crowded, /class="min-sign min-sign-cols"/);
   assert.match(crowded, /محكم 2/);
   assert.match(crowded, /طرف 10/);
   assert.match(crowded, /خانات التوقيع/);
@@ -437,7 +439,8 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
     pages: 3,
     signatureGroups: [{ label: 'الأطراف الحاضرون', names: longNames }],
   });
-  assert.equal((longMinute.match(/class="sheet minute-sheet/g) || []).length > 3, true);
+  /* 20 اسمًا طويلًا: صفحتا توقيع بعمودين + صفحة كتابة، ولا يُفقد اسم */
+  assert.equal((longMinute.match(/class="sheet minute-sheet/g) || []).length >= 3, true);
   longNames.forEach((name) => assert.equal(longMinute.includes(name.trim()), true));
   assert.match(longMinute, /الأطراف الحاضرون \(تابع\)/);
 
