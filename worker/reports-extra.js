@@ -1098,6 +1098,9 @@ function displayCell(report, column, row) {
 }
 
 export function printReport(report, office) {
+  /* الورق المطبوع مسبقًا: إخفاء الترويسة وترك المسافة العلوية بالملم */
+  const prePrinted = office?.paperMode === 'preprinted';
+  const topMm = Math.min(80, Math.max(0, Number(office?.paperMarginMm ?? 40) || 0));
   const summary = report.summary?.length
     ? `<div class="summary">${report.summary
         .map(
@@ -1141,7 +1144,7 @@ export function printReport(report, office) {
 <title>${esc(report.title)}</title>
 <style>
   ${sheetStyles({ page: 'A4 portrait', office })}
-  .sheet.report { width:210mm; height:297mm; min-height:297mm; padding:10mm 11mm 9mm; overflow:hidden; }
+  .sheet.report { width:210mm; height:297mm; min-height:297mm; padding:${prePrinted ? topMm : 10}mm 11mm 9mm; overflow:hidden; }
   .page-head { flex:0 0 auto; }
   .flow { flex:1 1 auto; min-height:0; overflow:hidden; }
   .sheet.report .lh-foot { position:static; left:auto; right:auto; bottom:auto; margin-top:5px; }
@@ -1173,8 +1176,8 @@ export function printReport(report, office) {
     .actions { display:none; }
   }
 </style></head>
-<body><div class="sheet report" data-split-tables="1">
-  <div class="page-head">${letterheadHeader(office)}</div>
+<body><div class="sheet report" data-split-tables="1"${prePrinted ? ' data-preprinted="1"' : ''}>
+  ${prePrinted ? '' : `<div class="page-head">${letterheadHeader(office)}</div>`}
   <div class="flow">
     <div>
       <h1>${esc(report.title)}</h1>

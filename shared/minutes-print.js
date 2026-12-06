@@ -293,6 +293,9 @@ export async function minutesPrintHtml({
   hideSignatureNames = false,
 }) {
   const office = normalizeOffice(officeInput);
+  /* الورق المطبوع مسبقًا: لا تُطبع الترويسة، وتُترك المسافة العلوية بالملم فقط */
+  const prePrinted = office.paperMode === 'preprinted';
+  const headerHtml = prePrinted ? '' : letterheadHeaderHtml(office);
   const requestedPages = normalizeMinutePages(pages);
   const groups = cleanGroups(signatureGroups);
   const manifest = await signatureManifest(groups);
@@ -348,7 +351,7 @@ export async function minutesPrintHtml({
         : partiesHtml
       : '';
     htmlPages.push(`<div class="sheet minute-sheet${first ? ' min-first' : ''}${lastWriting ? ' min-last' : ''}">
-      ${letterheadHeaderHtml(office)}
+      ${headerHtml}
       <div class="min-band">
         <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
         <span>${first ? `التاريخ: ${esc(dateText)}` : pageLabel}</span>
@@ -374,7 +377,7 @@ export async function minutesPrintHtml({
     const pageLabel = `${esc(title)} — صفحة ${pageNumber} من ${totalPages}`;
     const seal = await sealFor(pageNumber);
     htmlPages.push(`<div class="sheet minute-sheet min-info-sheet">
-      ${letterheadHeaderHtml(office)}
+      ${headerHtml}
       <div class="min-band">
         <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
         <span>${pageLabel}</span>
@@ -402,7 +405,7 @@ export async function minutesPrintHtml({
     const pageLabel = `${esc(title)} — صفحة ${pageNumber} من ${totalPages}`;
     const seal = await sealFor(pageNumber);
     htmlPages.push(`<div class="sheet minute-sheet min-signature-sheet">
-      ${letterheadHeaderHtml(office)}
+      ${headerHtml}
       <div class="min-band">
         <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
         <span>${pageLabel}</span>
@@ -420,7 +423,13 @@ export async function minutesPrintHtml({
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} — ${esc(office.name)}</title>
-<style>${letterheadCss({ template: office.template, font: office.font, page: 'A4 portrait' })}
+<style>${letterheadCss({
+    template: office.template,
+    font: office.font,
+    page: 'A4 portrait',
+    prePrinted,
+    topMm: office.paperMarginMm,
+  })}
   .minute-sheet { height: 297mm; min-height: 297mm; padding-bottom: 20mm; overflow: hidden; page-break-after: always; break-after: page; }
   .minute-sheet:last-of-type { page-break-after: auto; break-after: auto; }
   .min-band { display: flex; justify-content: space-between; gap: 10px; font-size: 8.8pt; color: #5b6577; margin: 2mm 0 0; }

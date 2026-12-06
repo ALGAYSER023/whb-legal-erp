@@ -367,6 +367,13 @@ export function letterheadCss({ template = 'royal', font = '', page = 'A4 portra
   .doc-sheet .doc-body { flex:0 0 auto; height:${bodyHeight}; min-height:0; overflow:hidden; }
   .doc-sheet[data-preprinted="1"] .lh, .doc-sheet[data-preprinted="1"] .lh-rule { display:none; }
   .doc-sheet[data-preprinted="1"] .doc-body { padding-top:0; }
+  ${
+    prePrinted
+      ? `/* الورق المطبوع مسبقًا: ينطبق على المحاضر والتقارير أيضًا */
+  .sheet, .minute-sheet { padding-top:${safeTop}mm; }
+  .sheet .lh, .sheet .lh-rule, .minute-sheet .lh, .minute-sheet .lh-rule { display:none; }`
+      : ''
+  }
   .doc-title { text-align:center; color:var(--lh-ink); font-size:16pt; margin:4mm 0 1mm; }
   .doc-kind { text-align:center; font-size:9pt; color:var(--lh-gold); font-weight:700; letter-spacing:1.5px; }
   .doc-meta { display:flex; justify-content:space-between; gap:12px; font-size:8.6pt; color:#5b6577; margin:2mm 0 0; }

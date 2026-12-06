@@ -140,7 +140,13 @@ export const htmlResponse = (html) =>
 
 /** أنماط الورقة A4 المشتركة بين كل المستندات المطبوعة (أكليشة + إطار + تذييل) */
 export function sheetStyles({ page = 'A4 portrait', office } = {}) {
-  return `${letterheadCss({ template: office?.template || 'royal', font: office?.font, page })}
+  return `${letterheadCss({
+    template: office?.template || 'royal',
+    font: office?.font,
+    page,
+    prePrinted: office?.paperMode === 'preprinted',
+    topMm: office?.paperMarginMm,
+  })}
   .body .lead { font-weight:600; }
   .sheet .doc-foot { margin-top:auto; padding-top:10px; border-top:1px solid #dbe2ef; text-align:center; font-size:10.5px; color:#5b6577; }
   @media print {
