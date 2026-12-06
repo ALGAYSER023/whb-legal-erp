@@ -346,6 +346,12 @@ test('رموز الملفات والطباعة قصيرة العمر ومقيد�
     );
     assert.equal(afterLogout.status, 401);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    /* على Windows يبقى قفل قاعدة SQLite حتى تُغلق، وإلا فشل حذف المجلد */
+    try {
+      env.DB.close();
+    } catch {
+      /* القاعدة مغلقة مسبقًا */
+    }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
