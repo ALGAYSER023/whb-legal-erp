@@ -296,6 +296,14 @@ export async function minutesPrintHtml({
   /* الورق المطبوع مسبقًا: لا تُطبع الترويسة، وتُترك المسافة العلوية بالملم فقط */
   const prePrinted = office.paperMode === 'preprinted';
   const headerHtml = prePrinted ? '' : letterheadHeaderHtml(office);
+  /*
+   * المساحة العلوية المحجوزة في الوضع العادي = هامش الورقة 11ملم + ارتفاع الترويسة
+   * (~47ملم). ما يزيد عليها في وضع الورق المطبوع مسبقًا يُخصم من ميزانيات
+   * الأسطر وجداول الأطراف وخانات التوقيع، فلا يتسلل أي سطر إلى هامش التذييل.
+   */
+  const reservedTopMm = 58;
+  const extraTopMm = prePrinted ? Math.max(0, office.paperMarginMm - reservedTopMm) : 0;
+  const linePenalty = Math.ceil(extraTopMm / 6);
   const requestedPages = normalizeMinutePages(pages);
   const groups = cleanGroups(signatureGroups);
   const manifest = await signatureManifest(groups);
@@ -339,11 +347,14 @@ export async function minutesPrintHtml({
     const firstPartyRows = hasPartyPages
       ? partyPages[0].blocks.reduce((sum, block) => sum + (block.rows?.length || 0), 0)
       : 0;
-    const lines = showInlineSignatures
+    const baseLines = showInlineSignatures
       ? 4
       : first && hasPartyPages
         ? Math.max(2, linesFor(0, writingPages) - Math.ceil(firstPartyRows / 2))
         : linesFor(index, writingPages);
+    /* خصم أسطر الهامش العلوي الإضافي حتى لا يُقتطع آخر سطر عند الورق الجاهز،
+       مع إبقاء سطرين على الأقل كي لا يتمدد سطر واحد على كامل الفراغ. */
+    const lines = Math.max(2, baseLines - linePenalty);
     const seal = await sealFor(pageNumber);
     const partiesContent = first
       ? hasPartyPages
