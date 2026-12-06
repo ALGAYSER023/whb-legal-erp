@@ -38,6 +38,9 @@ test('الصفة المهنية تكيّف الأقسام الظاهرة', async
   assert.ok(!arbitrator.includes('التوثيق والمحررات'));
   const lawyer = navForProfession('lawyer').map((i) => i.label);
   assert.ok(!lawyer.includes('التوثيق والمحررات'));
+  /* مكتب المحاماة يشمل التحكيم والتركات وفق وصف الصفة وصلاحيات الدور */
+  assert.ok(lawyer.includes('قضايا تحكيم'), 'مكتب المحاماة يفقد قضايا التحكيم');
+  assert.ok(lawyer.includes('قضايا تركات'), 'مكتب المحاماة يفقد قضايا التركات والقسمة');
   const mixed = navForProfession('mixed').map((i) => i.label);
   for (const label of ['القضايا عام', 'قضايا تحكيم', 'قضايا تركات', 'التوثيق والمحررات', 'المحاسب']) {
     assert.ok(mixed.includes(label), `المكتب الشامل يفقد ${label}`);
