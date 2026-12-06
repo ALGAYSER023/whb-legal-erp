@@ -164,6 +164,14 @@ function buildResolvedAccessUrl(info: AccessLinkInfo, token: string): string {
   return url.toString();
 }
 
+/** رابط ملف/طباعة برمز وصول صالح — يُجدَّد إن كان الرمز منتهيًا. */
+export async function freshAccessUrl(raw: string): Promise<string> {
+  const info = accessLinkInfo(raw);
+  if (!info) return raw;
+  const token = await ensureAccessToken(info.path);
+  return buildResolvedAccessUrl(info, token);
+}
+
 /** يجمع مسارات الملفات والطباعة الظاهرة في DOM، بلا أي فئة عامة. */
 function collectAccessPaths(root: ParentNode): Set<string> {
   const paths = new Set<string>();

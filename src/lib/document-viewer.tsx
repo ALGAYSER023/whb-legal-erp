@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import DocumentPreviewModal, { type PreviewTarget } from '../components/DocumentPreviewModal';
+import { freshAccessUrl } from './api';
 
 type ViewerApi = { open: (target: PreviewTarget) => void };
 
@@ -39,10 +40,9 @@ function interceptAnchorClicks(open: ViewerApi['open']) {
     if (!isAttachmentHref(href)) return;
     event.preventDefault();
     event.stopPropagation();
-    open({
-      url: anchor.href,
-      title: anchor.getAttribute('data-file-name') || anchor.textContent?.trim() || '',
-    });
+    const title = anchor.getAttribute('data-file-name') || anchor.textContent?.trim() || '';
+    /* الرابط قد يحمل رمزًا منتهيًا: نجدّد الرمز قبل فتح العارض */
+    void freshAccessUrl(anchor.href).then((url) => open({ url, title }));
   };
   document.addEventListener('click', onClick, true);
   return () => document.removeEventListener('click', onClick, true);
