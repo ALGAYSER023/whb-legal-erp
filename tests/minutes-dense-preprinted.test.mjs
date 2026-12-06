@@ -138,3 +138,63 @@ test('محضر كثيف على 80 ملم: لا صف ولا سطر ولا خان�
     await browser.close().catch(() => undefined);
   }
 });
+
+test('أسماء قصيرة كثيرة على 80 ملم: كل صفحة توقيع تستعمل العمودين', { timeout: 120000 }, async () => {
+  const names = Array.from({ length: 20 }, (_, index) => `طرف ${index + 1}`);
+  const html = await minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة تحكيم',
+    title: 'محضر أسماء قصيرة',
+    ref: 'ARB-SHORT-1',
+    dateText: '2026-12-06',
+    signatureGroups: [{ label: 'الأطراف الحاضرون', names }],
+    pages: 2,
+  });
+
+  let browser;
+  try {
+    browser = await chromium.launch();
+  } catch (error) {
+    const message = String(error?.message || error);
+    if (/Executable doesn't exist|Host system is missing dependencies|error while loading shared libraries/i.test(message)) {
+      throw new Error(`تعذر تشغيل Chromium لفحص الأسماء القصيرة.\n${message}`, { cause: error });
+    }
+    throw error;
+  }
+
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 1200 } });
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.waitForTimeout(600);
+    const result = await page.evaluate(() => {
+      const sheets = [...document.querySelectorAll('.min-signature-sheet')];
+      const clipped = [];
+      for (const sheet of sheets) {
+        const cs = getComputedStyle(sheet);
+        const rect = sheet.getBoundingClientRect();
+        const top = rect.top + parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth);
+        const bottom = rect.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth);
+        sheet.querySelectorAll('.sig-group, .sig-row').forEach((el) => {
+          const box = el.getBoundingClientRect();
+          if (box.height > 0 && (box.top < top - 1 || box.bottom > bottom + 1)) clipped.push(el.className);
+        });
+      }
+      return {
+        layouts: sheets.map((sheet) => [...sheet.querySelectorAll('.sig-col')].map((column) => column.children.length)),
+        names: [...document.querySelectorAll('.sig-name')].map((el) => el.textContent.trim()),
+        clipped,
+      };
+    });
+
+    assert.ok(result.layouts.length >= 1, 'يوجد صفحات توقيع');
+    assert.ok(
+      result.layouts.every((columns) => columns[0] > 0 && columns[1] > 0),
+      `كل صفحة توقيع تستعمل العمودين: ${JSON.stringify(result.layouts)}`
+    );
+    assert.equal(result.names.length, 20);
+    assert.equal(new Set(result.names).size, 20);
+    assert.deepEqual(result.clipped, []);
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+});

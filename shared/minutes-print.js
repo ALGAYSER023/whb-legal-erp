@@ -114,13 +114,16 @@ function signatureGrid(groups, hideNames = false) {
  * يتجاوز المحتوى الورقة. تُقسَّم المجموعة الطويلة بين صفحتين بوسم «(تابع)».
  */
 /**
- * ارتفاع خانة توقيع واحدة بالبكسل من وحدات الأسماء (قياس فعلي: 2 أسماء ← 161px،
- * 3 ← 224px، 4 ← 287px)، مع زيادة أمان لالتفاف الاسم على سطر ثالث.
+ * ارتفاع خانة توقيع واحدة بالبكسل: كل سطر توقيع نحو 63px (اسم + مساحة توقيع
+ * 9ملم) بغض النظر عن طول الاسم، مضافًا إليه عنوان المجموعة والحواشي.
+ * تُستخدم 68px لكل اسم بهامش أمان لسطر التفاف إضافي.
  */
 const SIGNATURE_CELL_MAX_UNITS = 8;
+/* حد الأسماء في الخانة: خانة بأربعة أسماء تبقى مع خانتين أخريين داخل العمود */
+const SIGNATURE_CELL_MAX_NAMES = 4;
 const SIGNATURE_COLUMN_HEIGHT_PX = 640;
 const SIGNATURE_COLUMN_GAP_PX = 8;
-const signatureCellHeight = (units) => 40 + 34 * units;
+const signatureCellHeight = (chunk) => 40 + 68 * chunk.names.length;
 
 function signatureChunks(groups) {
   const chunks = [];
@@ -137,7 +140,9 @@ function signatureChunks(groups) {
     };
     for (const name of group.names) {
       const nameCost = nameUnits(name);
-      if (names.length && units + nameCost > SIGNATURE_CELL_MAX_UNITS) closeChunk();
+      if (names.length >= SIGNATURE_CELL_MAX_NAMES || (names.length && units + nameCost > SIGNATURE_CELL_MAX_UNITS)) {
+        closeChunk();
+      }
       names.push(name);
       units += nameCost;
     }
@@ -151,45 +156,101 @@ function signatureChunks(groups) {
  * حتى تمتلئ الصفحة بالعمودين قبل الانتقال لصفحة جديدة، ولا يُقسَم أي اسم.
  * تعيد صفحات بشكل { columns: [[مجموعات],[مجموعات]] }.
  */
-function signaturePages(groups) {
-  const pages = [];
-  let page = { columns: [[], []], heights: [0, 0] };
-  const flush = () => {
-    if (page.columns[0].length || page.columns[1].length) {
-      /* إن انتهت الصفحة بجزء واحد أو أكثر في العمود الأول وحده، يُنقل آخر جزء
-         إلى العمود الثاني فيُملأ العمودان، مع بقاء ترتيب الأسماء (الأيمن أولًا). */
-      if (page.columns[0].length > 1 && !page.columns[1].length) {
-        const moved = page.columns[0].pop();
-        page.columns[1].push(moved);
-        const movedHeight = signatureCellHeight(moved.units);
-        page.heights[0] -= SIGNATURE_COLUMN_GAP_PX + movedHeight;
-        page.heights[1] = movedHeight;
-      }
-      pages.push(page);
-    }
-    page = { columns: [[], []], heights: [0, 0] };
-  };
-  const place = (chunk) => {
-    const height = signatureCellHeight(chunk.units);
-    /* ملء متسلسل: العمود الأيمن ثم الأيسر، فلا تتقافز أسماء المجموعة بين العمودين */
-    for (const column of [0, 1]) {
-      const used = page.columns[column].length ? SIGNATURE_COLUMN_GAP_PX : 0;
-      if (page.heights[column] + used + height <= SIGNATURE_COLUMN_HEIGHT_PX) {
-        page.columns[column].push(chunk);
-        page.heights[column] += used + height;
-        return true;
-      }
-    }
-    return false;
-  };
-  for (const chunk of signatureChunks(groups)) {
-    if (!place(chunk)) {
-      flush();
-      place(chunk);
+function addSignatureChunk(page, chunk) {
+  const height = signatureCellHeight(chunk);
+  /* ملء متسلسل: العمود الأيمن ثم الأيسر، فلا تتقافز أسماء المجموعة بين العمودين */
+  for (const column of [0, 1]) {
+    const used = page.columns[column].length ? SIGNATURE_COLUMN_GAP_PX : 0;
+    if (page.heights[column] + used + height <= SIGNATURE_COLUMN_HEIGHT_PX) {
+      page.columns[column].push(chunk);
+      page.heights[column] += used + height;
+      return true;
     }
   }
-  flush();
-  return pages;
+  return false;
+}
+
+const namesInSignaturePage = (page) =>
+  page.columns.reduce(
+    (total, column) => total + column.reduce((sum, chunk) => sum + chunk.names.length, 0),
+    0
+  );
+
+function signaturePageFromChunks(chunks) {
+  const page = { columns: [[], []], heights: [0, 0] };
+  for (const chunk of chunks) addSignatureChunk(page, chunk);
+  /* إن بقيت الصفحة بعمود واحد فقط، يُنقل آخر جزء أو يُقسم الجزء الوحيد
+     على العمودين، فلا تبقى خانة وحيدة في عمود من صفحة ذات عمودين. */
+  if (!page.columns[1].length) {
+    if (page.columns[0].length > 1) {
+      const moved = page.columns[0].pop();
+      page.columns[1].push(moved);
+      const movedHeight = signatureCellHeight(moved);
+      page.heights[0] -= SIGNATURE_COLUMN_GAP_PX + movedHeight;
+      page.heights[1] = movedHeight;
+    } else if (page.columns[0].length === 1 && page.columns[0][0].names.length > 1) {
+      const chunk = page.columns[0][0];
+      const middle = Math.ceil(chunk.names.length / 2);
+      const baseLabel = chunk.label.replace(/ \(تابع\)$/, '');
+      const first = { ...chunk, names: chunk.names.slice(0, middle) };
+      const second = {
+        ...chunk,
+        label: `${baseLabel} (تابع)`,
+        names: chunk.names.slice(middle),
+      };
+      first.units = first.names.reduce((sum, name) => sum + nameUnits(name), 0);
+      second.units = second.names.reduce((sum, name) => sum + nameUnits(name), 0);
+      page.columns = [[first], [second]];
+      page.heights = [signatureCellHeight(first), signatureCellHeight(second)];
+    }
+  }
+  return page;
+}
+
+/**
+ * توزيع خانات التوقيع على صفحات ذات عمودين صريحين. تُبنى الصفحات بالسعة،
+ * ثم تُوازَن الصفحات المتجاورة في عدد الأسماء حتى لا تبقى أخيرة خفيفة
+ * (مثل 4 أسماء مقابل 16)، مع بقاء ترتيب الأسماء.
+ */
+function signaturePages(groups) {
+  const chunks = signatureChunks(groups);
+  if (!chunks.length) return [];
+  const lists = [];
+  let current = [];
+  let page = { columns: [[], []], heights: [0, 0] };
+  for (const chunk of chunks) {
+    if (!addSignatureChunk(page, chunk)) {
+      lists.push(current);
+      current = [];
+      page = { columns: [[], []], heights: [0, 0] };
+      addSignatureChunk(page, chunk);
+    }
+    current.push(chunk);
+  }
+  lists.push(current);
+
+  const layout = (list) => signaturePageFromChunks(list);
+  const fits = (list) => namesInSignaturePage(layout(list)) === list.reduce((sum, chunk) => sum + chunk.names.length, 0);
+
+  for (let index = lists.length - 1; index > 0; index -= 1) {
+    let previous = lists[index - 1];
+    let currentList = lists[index];
+    while (previous.length > 1) {
+      const moved = previous[previous.length - 1];
+      const currentNames = currentList.reduce((sum, chunk) => sum + chunk.names.length, 0);
+      const previousNames = previous.reduce((sum, chunk) => sum + chunk.names.length, 0);
+      /* لا يُنقل جزء إن كان سيقلب الخفة إلى الصفحة السابقة أو لن يتسع */
+      if (currentNames + 2 * moved.names.length > previousNames) break;
+      const candidate = [moved, ...currentList];
+      if (!fits(candidate)) break;
+      previous.pop();
+      currentList = candidate;
+    }
+    lists[index - 1] = previous;
+    lists[index] = currentList;
+  }
+
+  return lists.map(layout);
 }
 
 function signatureColumnsHtml(columns, hideNames = false) {
