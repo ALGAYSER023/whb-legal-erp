@@ -94,9 +94,24 @@ export function normalizeOffice(office = {}) {
     notaryRegister: String(office.notaryRegister || office.notary_register || '').trim(),
     notaryArea: String(office.notaryArea || office.notary_area || '').trim(),
     logoSrc: String(office.logo || office.logoSrc || '').trim(),
-    mark: office.mark === 'logo' || office.mark === 'scales' ? office.mark : 'both',
+    mark: office.mark === 'logo' || office.mark === 'both' ? office.mark : 'scales',
+    /* ورق مروس مطبوع مسبقًا: تُخفى الترويسة وتُترك مسافة علوية بالملليمتر */
+    paperMode:
+      office.paperMode === 'preprinted' || office.paper_mode === 'preprinted' ? 'preprinted' : 'letterhead',
+    paperMarginMm: Math.min(
+      80,
+      Math.max(0, Number(office.paperMarginMm ?? office.paper_margin_mm ?? 40) || 0)
+    ),
     template,
   };
+}
+
+/** تاريخ المستند بالصيغة العربية (سنة/شهر/يوم) — يُستخدم في عمود المرجع */
+export function documentDate(value = new Date()) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
 }
 
 export function templateFont(template, font) {
@@ -111,11 +126,15 @@ export function templateFont(template, font) {
   return stacks[template] || stacks.royal;
 }
 
-/** رأس الترويسة: اسم المكتب والمحامي يمينًا · ميزان/شعار وسطًا · إنجليزي وترخيص يسارًا */
-export function letterheadHeaderHtml(officeInput, { font } = {}) {
+/**
+ * نموذج الترويسة الوحيد: كل الحقول والقيم النهائية التي يراها المستخدم،
+ * يستخدمه مولّد HTML (المطبوع/التصدير) ومكوّن React (المعاينة) معًا،
+ * فلا يختلف عمود عن آخر بين الشاشة والورق.
+ */
+export function letterheadHeaderModel(officeInput, { reference = '', date = '', font = '' } = {}) {
   const o = normalizeOffice(officeInput);
   const p = paletteOf(o.template);
-  const showLogo = o.logoSrc && o.mark !== 'scales';
+  const showLogo = Boolean(o.logoSrc) && o.mark !== 'scales';
   const showScales = o.mark !== 'logo';
   const lawyer =
     o.profession === 'lawyer'
@@ -136,20 +155,74 @@ export function letterheadHeaderHtml(officeInput, { font } = {}) {
           .filter(Boolean)
           .join(' — ')
       : '';
-  return `<header class="lh lh-${o.template}" style="font-family:${templateFont(o.template, font)}">
-    <div class="lh-side lh-right">
-      <div class="lh-ar">${esc(o.name)}</div>
-      ${lawyer ? `<div class="lh-lawyer">${esc(lawyer)}</div>` : ''}
-      ${registration ? `<div class="lh-lawyer">${esc(registration)}</div>` : ''}
-      ${o.specialties ? `<div class="lh-spec">${esc(o.specialties)}</div>` : ''}
-    </div>
-    <div class="lh-center">
-      ${showLogo ? `<img class="lh-logo" src="${esc(o.logoSrc)}" alt="شعار المكتب">` : ''}
-      ${showScales ? scalesOfJusticeSvg({ ink: p.ink, gold: p.gold }) : ''}
-    </div>
-    <div class="lh-side lh-left">
-      ${o.nameEn ? `<div class="lh-en">${esc(o.nameEn)}</div>` : ''}
-      ${o.license ? `<div class="lh-lic">ترخيص: ${ltr(o.license)}</div>` : ''}
+  /* سطر بعنوان فقط (اسم/صفة) أو بعنوان وقيمة؛ تُهمل القيمة الفارغة تمامًا */
+  const line = (className, text, value) => {
+    const label = text ? String(text) : '';
+    const hasValue = value !== undefined;
+    const val = hasValue ? String(value ?? '') : '';
+    if (hasValue && !val) return null;
+    if (!label && !val) return null;
+    return { className, text: label, value: val };
+  };
+  const rightLines = [
+    line('lh-lawyer', lawyer),
+    line('lh-lawyer', registration),
+    line('lh-spec', o.specialties),
+    line('lh-addr', o.address),
+    line('lh-lic', 'ترخيص:', o.license),
+  ].filter(Boolean);
+  const leftLines = [
+    line('lh-en', '', o.nameEn),
+    line('lh-contact', 'هاتف:', o.phone),
+    line('lh-contact', 'جوال:', o.mobile),
+    line('lh-contact lh-email', '', o.email),
+    line('lh-ref', 'المرجع:', reference),
+    line('lh-ref', 'التاريخ:', date),
+  ].filter(Boolean);
+  return {
+    printed: o.paperMode === 'preprinted',
+    template: o.template,
+    fontFamily: templateFont(o.template, font),
+    name: o.name,
+    rightLines,
+    leftLines,
+    showLogo,
+    logoSrc: o.logoSrc,
+    showScales,
+    svg: showScales ? scalesOfJusticeSvg({ ink: p.ink, gold: p.gold }) : '',
+    office: o,
+  };
+}
+
+/** يبني سطرًا نصيًا من نموذج الترويسة نفسه الذي تستخدمه المعاينة */
+export function letterheadLineHtml(line) {
+  return `<div class="${esc(line.className)}">${
+    line.text ? `${esc(line.text)} ` : ''
+  }${line.value ? ltr(line.value) : ''}</div>`;
+}
+
+/**
+ * رأس الترويسة الرسمي (ثلاثة أعمدة متوازنة من اليمين):
+ * - يمين: اسم المكتب والمحامي والصفة والترخيص والعنوان.
+ * - وسط: البسملة أعلى الميزان الرسمي أو شعار المكتب.
+ * - يسار: بيانات التواصل والمرجع وتاريخ المستند.
+ */
+export function letterheadHeaderHtml(officeInput, { font, reference = '', date = '' } = {}) {
+  const model = letterheadHeaderModel(officeInput, { font, reference, date });
+  /* على ورق المكتب المطبوع مسبقًا لا تُطبع أي ترويسة — تبقى المسافة العلوية فقط */
+  if (model.printed) return '';
+  return `<header class="lh lh-${model.template}" style="font-family:${model.fontFamily}">
+    <div class="lh-basmala">بسم الله الرحمن الرحيم</div>
+    <div class="lh-grid">
+      <div class="lh-side lh-right">
+        <div class="lh-ar">${esc(model.name)}</div>
+        ${model.rightLines.map(letterheadLineHtml).join('')}
+      </div>
+      <div class="lh-center">
+        ${model.showLogo ? `<img class="lh-logo" src="${esc(model.logoSrc)}" alt="شعار المكتب">` : ''}
+        ${model.svg}
+      </div>
+      <div class="lh-side lh-left">${model.leftLines.map(letterheadLineHtml).join('')}</div>
     </div>
   </header>
   <div class="lh-rule"><span></span></div>`;
@@ -224,7 +297,9 @@ export function letterheadSheetCss({ template = 'royal', font = '', scope = '' }
       ? `${frameSel('::after')} { content:''; position:absolute; inset:7mm; pointer-events:none; border:.4pt solid rgba(193,162,78,.35); }`
       : ''
   }
-  ${sel('.lh')} { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8mm; padding:2mm 2mm 0; }
+  ${sel('.lh')} { padding:0 2mm 2mm; border-bottom:1.1pt double ${hairline}; }
+  ${sel('.lh-grid')} { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8mm; }
+  ${sel('.lh-basmala')} { text-align:center; font-size:12pt; font-weight:700; color:var(--lh-ink); letter-spacing:.3px; margin:0 0 2.4mm; }
   ${sel('.lh-side')} { display:flex; flex-direction:column; gap:1mm; }
   ${sel('.lh-right')} { text-align:right; }
   ${sel('.lh-left')} { text-align:left; }
@@ -233,6 +308,9 @@ export function letterheadSheetCss({ template = 'royal', font = '', scope = '' }
   ${sel('.lh-spec')} { font-size:8.6pt; color:${specColor}; font-weight:600; }
   ${sel('.lh-en')} { font-size:10pt; font-weight:700; color:var(--lh-ink2); letter-spacing:.6px; text-transform:uppercase; }
   ${sel('.lh-lic')} { font-size:7.8pt; color:#6b7383; line-height:1.55; }
+  ${sel('.lh-addr')} { font-size:8.2pt; color:#5b6577; line-height:1.5; }
+  ${sel('.lh-contact')} { font-size:8.2pt; color:#5b6577; line-height:1.6; }
+  ${sel('.lh-ref')} { font-size:8.2pt; color:var(--lh-ink2); font-weight:600; line-height:1.6; }
   ${sel('.lh-center')} { display:flex; align-items:center; gap:3mm; }
   ${sel('.lh-logo')} { max-width:20mm; max-height:20mm; object-fit:contain; }
   ${sel('.lh-scales')} { display:block; }
@@ -270,20 +348,25 @@ export function letterheadSheetCss({ template = 'royal', font = '', scope = '' }
 }
 
 /** أنماط ورقة A4 الكاملة للمطبوع (صفحة + إطار + ترويسة/تذييل + أوامر الطباعة) */
-export function letterheadCss({ template = 'royal', font = '', page = 'A4 portrait' } = {}) {
+export function letterheadCss({ template = 'royal', font = '', page = 'A4 portrait', prePrinted = false, topMm = 40 } = {}) {
   const id = TEMPLATE_IDS.includes(template) ? template : 'royal';
+  const safeTop = Math.min(80, Math.max(0, Number(topMm) || 0));
+  const sheetPaddingTop = prePrinted ? `${safeTop}mm` : '11mm';
+  const bodyHeight = prePrinted ? `${Math.max(150, 271 - safeTop)}mm` : '222mm';
   return `
   * { box-sizing: border-box; }
   html, body { margin:0; padding:0; }
   body { background:#e9edf4; color:var(--lh-ink); font-family:${templateFont(id, font)}; }
   .doc-sheet, .sheet {
     position: relative; background:#fff; width:210mm; min-height:297mm; margin:16px auto;
-    padding:11mm 14mm 10mm; box-shadow:0 10px 40px rgba(13,31,66,.18);
+    padding:${sheetPaddingTop} 14mm 10mm; box-shadow:0 10px 40px rgba(13,31,66,.18);
     display:flex; flex-direction:column;
   }
   .sheet { padding-bottom:24mm; }
   .doc-sheet { height:297mm; overflow:hidden; }
-  .doc-sheet .doc-body { flex:0 0 auto; height:222mm; min-height:0; overflow:hidden; }
+  .doc-sheet .doc-body { flex:0 0 auto; height:${bodyHeight}; min-height:0; overflow:hidden; }
+  .doc-sheet[data-preprinted="1"] .lh, .doc-sheet[data-preprinted="1"] .lh-rule { display:none; }
+  .doc-sheet[data-preprinted="1"] .doc-body { padding-top:0; }
   .doc-title { text-align:center; color:var(--lh-ink); font-size:16pt; margin:4mm 0 1mm; }
   .doc-kind { text-align:center; font-size:9pt; color:var(--lh-gold); font-weight:700; letter-spacing:1.5px; }
   .doc-meta { display:flex; justify-content:space-between; gap:12px; font-size:8.6pt; color:#5b6577; margin:2mm 0 0; }
@@ -387,10 +470,45 @@ export const paginateScript = `
       }
       return true;
     }
+    /* جدول مستقل: يُقسَّم صفًّا صفًّا ويُعاد رأسه (thead) في كل صفحة،
+       فلا يُقتطع صف في أسفل الورقة مهما طال أو تعددت أسطره. */
+    function splitTableNode(table) {
+      var tbody = table.tBodies && table.tBodies[0];
+      if (!tbody) return false;
+      var rows = [].slice.call(tbody.rows || []);
+      if (rows.length < 2) return false;
+      rows.forEach(function (row) { tbody.removeChild(row); });
+      function freshTable() {
+        var clone = table.cloneNode(true);
+        var cloneBody = clone.tBodies && clone.tBodies[0];
+        if (cloneBody) {
+          while (cloneBody.firstChild) cloneBody.removeChild(cloneBody.firstChild);
+        }
+        body.appendChild(clone);
+        return cloneBody;
+      }
+      var currentBody = tbody;
+      body.appendChild(table);
+      for (var i = 0; i < rows.length; i++) {
+        currentBody.appendChild(rows[i]);
+        if (!over()) continue;
+        /* صف واحد أطول من الصفحة: يُترك كاملًا بدل اقتطاعه أو الدوران بلا نهاية */
+        if (currentBody.rows.length <= 1) continue;
+        currentBody.removeChild(rows[i]);
+        newPage();
+        currentBody = freshTable();
+        currentBody.appendChild(rows[i]);
+      }
+      return true;
+    }
+
     newPage();
     [].slice.call(source.childNodes).forEach(function (node) {
       if (node.nodeType === 1 && node.tagName === 'SCRIPT') return;
-      if (splitTables && node.nodeType === 1 && splitTable(node)) return;
+      if (splitTables && node.nodeType === 1) {
+        if (node.tagName === 'TABLE' && splitTableNode(node)) return;
+        if (splitTable(node)) return;
+      }
       place(node);
     });
     for (var i = pages.length - 1; i > 0; i--) {
@@ -416,16 +534,33 @@ export const paginateScript = `
 `;
 
 /** يبني مستند طباعة كاملًا (رأس + متن + تذييل + ترقيم) */
-export function letterheadDocumentHtml({ office, title, bodyHtml, meta = '', autoPrint = false, font = '', extraCss = '', hideActions = false }) {
+export function letterheadDocumentHtml({
+  office,
+  title,
+  bodyHtml,
+  meta = '',
+  autoPrint = false,
+  font = '',
+  extraCss = '',
+  hideActions = false,
+  reference = '',
+  date = '',
+  prePrinted = undefined,
+  topMm = undefined,
+  splitTables = false,
+}) {
   const o = normalizeOffice(office);
+  const paperPrePrinted = prePrinted === undefined ? o.paperMode === 'preprinted' : Boolean(prePrinted);
+  const paperTop = topMm === undefined ? o.paperMarginMm : Math.min(80, Math.max(0, Number(topMm) || 0));
+  const docDate = date === false ? '' : date || documentDate();
   return `<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title || o.name)} — ${esc(o.name)}</title>
-<style>${letterheadCss({ template: o.template, font })}${extraCss}</style>
+<style>${letterheadCss({ template: o.template, font, prePrinted: paperPrePrinted, topMm: paperTop })}${extraCss}</style>
 </head><body>
-  <section class="doc-sheet">
-    ${letterheadHeaderHtml(o, { font })}
+  <section class="doc-sheet"${paperPrePrinted ? ' data-preprinted="1"' : ''}${splitTables ? ' data-split-tables="1"' : ''}>
+    ${paperPrePrinted ? '' : letterheadHeaderHtml(o, { font, reference, date: docDate })}
     ${meta}
     <div class="doc-body">${bodyHtml || '<p>—</p>'}</div>
     ${letterheadFooterHtml(o)}

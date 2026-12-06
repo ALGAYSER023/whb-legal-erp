@@ -6,11 +6,11 @@
 
 import { loadClientStatement } from './client-statement.js';
 import { tafqit, CURRENCY_WORDS, fmt } from './finance-extra.js';
-import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, htmlResponse, esc } from './letterhead.js';
+import { readOffice, letterheadDocumentHtml, htmlResponse, esc } from './letterhead.js';
 
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
 
-function statementHtml(data, office) {
+export function statementHtml(data, office) {
   const cards = data.currencies.length
     ? data.currencies
         .map(
@@ -30,11 +30,7 @@ function statementHtml(data, office) {
         .join('')
     : '<p class="empty">لا توجد حركات مالية مطابقة.</p>';
 
-  const rows = data.movements.length
-    ? data.movements
-        .map(
-          (m) => `
-      <tr>
+  const movementRow = (m) => `<tr>
         <td>${esc(m.date || '—')}</td>
         <td>${esc(m.case_number || '—')}</td>
         <td>${esc(m.kind || '')}${m.description ? ' — ' + esc(m.description) : ''}</td>
@@ -43,59 +39,63 @@ function statementHtml(data, office) {
         <td class="num credit">${m.credit ? fmt(m.credit) : '—'}</td>
         <td class="num">${fmt(m.balance)}</td>
         <td>${esc(m.currency)}</td>
-      </tr>`
-        )
-        .join('')
-    : '<tr><td colspan="8" class="empty">لا توجد حركات في هذه الفترة.</td></tr>';
+      </tr>`;
+  /*
+   * جدول واحد لكل الحركات؛ يتولّى مولّد الطباعة تقسيمه صفًّا صفًّا بين صفحات A4
+   * ويعيد رأس الجدول والترويسة والتذييل والترقيم في كل صفحة، فلا يُقتطع صف.
+   */
+  const table = data.movements.length
+    ? `<table class="stmt-table">
+      <thead><tr><th>التاريخ</th><th>القضية</th><th>البيان</th><th>المرجع</th><th>مدين</th><th>دائن</th><th>الرصيد</th><th>العملة</th></tr></thead>
+      <tbody>${data.movements.map(movementRow).join('')}</tbody>
+    </table>`
+    : '<p class="empty">لا توجد حركات في هذه الفترة.</p>';
 
   const range = [data.filters.from, data.filters.to].filter(Boolean).join(' — ') || 'كل الفترات';
-  return htmlResponse(`<!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>كشف حساب الموكل — ${esc(data.client.name)}</title>
-<style>
-  ${sheetStyles({ page: 'A4 portrait', office })}
-  .sheet { width:210mm; min-height:297mm; padding:12mm; }
-  h2 { text-align:center; margin:10px 0 2px; font-size:21px; color:var(--navy); }
-  .sub { text-align:center; font-size:11.5px; color:var(--muted); margin-bottom:12px; }
-  .meta { display:flex; justify-content:space-between; gap:12px; font-size:11.5px; color:var(--muted); border-bottom:1px solid #dbe2ef; padding-bottom:8px; margin-bottom:12px; }
-  .sum-card { border:1px solid #dbe2ef; border-radius:8px; padding:9px 11px; margin-bottom:9px; background:#fafbfe; }
-  .sum-title { font-weight:700; color:var(--navy); margin-bottom:6px; font-size:12.5px; }
-  .sum-grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; }
-  .sum-grid span { display:block; color:var(--muted); font-size:10px; margin-bottom:2px; }
-  .sum-grid b { font-size:12px; color:var(--navy); }
-  .sum-grid b.due { color:#9a1b1b; }
-  .tafqit { margin-top:6px; font-size:10.5px; color:var(--muted); }
-  table { width:100%; border-collapse:collapse; font-size:10.5px; margin-top:10px; }
-  th, td { border:1px solid #dbe2ef; padding:5px 6px; vertical-align:top; }
-  th { background:#f4f7ff; color:var(--navy); font-weight:600; }
-  td.num { text-align:left; white-space:nowrap; font-variant-numeric:tabular-nums; }
-  .debit { color:#9a1b1b; }
-  .credit { color:#17623a; }
-  .empty { text-align:center; color:var(--muted); }
-  .sign { display:flex; justify-content:space-between; gap:28px; margin-top:26px; font-size:11px; color:var(--muted); }
-  .sign div { flex:1; border-top:1px dashed #a9b6cf; padding-top:7px; text-align:center; }
-</style></head>
-<body>
-  <div class="sheet">
-    ${letterheadHeader(office)}
-    <h2>كشف حساب الموكل الشامل</h2>
-    <div class="sub">${esc(data.client.name)} — ${esc(data.client.code || data.client.id.slice(0, 8))}</div>
-    <div class="meta">
+  const today = new Date().toISOString().slice(0, 10);
+  const body = `
+    <h2 class="stmt-title">كشف حساب الموكل الشامل</h2>
+    <div class="stmt-sub">${esc(data.client.name)} — ${esc(data.client.code || data.client.id.slice(0, 8))}</div>
+    <div class="stmt-meta">
       <span>الفترة: ${esc(range)}</span>
       <span>${data.filters.currency ? 'العملة: ' + esc(data.filters.currency) : 'جميع العملات'}</span>
-      <span>تاريخ الإصدار: ${esc(new Date().toISOString().slice(0, 10))}</span>
     </div>
     ${cards}
-    <table>
-      <thead><tr><th>التاريخ</th><th>القضية</th><th>البيان</th><th>المرجع</th><th>مدين</th><th>دائن</th><th>الرصيد</th><th>العملة</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table>
-    <div class="sign"><div>المحاسب</div><div>الموكل</div><div>ختم المكتب</div></div>
-    ${letterheadFooter(office)}
-  </div>
-  <div class="actions"><button onclick="window.print()">طباعة كشف الحساب</button></div>
-</body></html>`);
+    ${table}
+    <div class="sign"><div>المحاسب</div><div>الموكل</div><div>ختم المكتب</div></div>`;
+
+  const extraCss = `
+  .doc-body .stmt-title { text-align:center; margin:2mm 0 1mm; font-size:16pt; color:var(--lh-ink); }
+  .doc-body .stmt-sub { text-align:center; font-size:10pt; color:#5b6577; margin-bottom:3mm; }
+  .doc-body .stmt-meta { display:flex; justify-content:space-between; gap:12px; font-size:9pt; color:#5b6577; border-bottom:.5pt solid #dbe2ef; padding-bottom:2mm; margin-bottom:3mm; }
+  .doc-body .sum-card { border:.5pt solid #dbe2ef; border-radius:2mm; padding:2mm 3mm; margin-bottom:2mm; background:#fafbfe; }
+  .doc-body .sum-title { font-weight:700; color:var(--lh-ink); margin-bottom:1.4mm; font-size:10pt; }
+  .doc-body .sum-grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:2mm; }
+  .doc-body .sum-grid span { display:block; color:#5b6577; font-size:7.4pt; margin-bottom:.4mm; }
+  .doc-body .sum-grid b { font-size:9pt; color:var(--lh-ink); }
+  .doc-body .sum-grid b.due { color:#9a1b1b; }
+  .doc-body .tafqit { margin-top:1.4mm; font-size:8pt; color:#5b6577; }
+  .doc-body .stmt-table { width:100%; border-collapse:collapse; font-size:8.2pt; margin:0 0 2mm; }
+  .doc-body .stmt-table th, .doc-body .stmt-table td { border:.5pt solid #dbe2ef; padding:1mm 1.4mm; vertical-align:top; }
+  .doc-body .stmt-table th { background:#f4f7ff; color:var(--lh-ink); font-weight:600; }
+  .doc-body .stmt-table td.num { text-align:left; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .doc-body .debit { color:#9a1b1b; }
+  .doc-body .credit { color:#17623a; }
+  .doc-body .empty { text-align:center; color:#5b6577; }
+  .doc-body .sign { display:flex; justify-content:space-between; gap:8mm; margin-top:6mm; font-size:9pt; color:#5b6577; }
+  .doc-body .sign div { flex:1; border-top:.5pt dashed #a9b6cf; padding-top:2mm; text-align:center; }`;
+
+  return htmlResponse(
+    letterheadDocumentHtml({
+      office,
+      title: `كشف حساب الموكل — ${data.client.name}`,
+      bodyHtml: body,
+      reference: data.client.code || '',
+      date: today,
+      extraCss,
+      splitTables: true,
+    })
+  );
 }
 
 export async function handleClientRoutes(ctx) {

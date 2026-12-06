@@ -1357,7 +1357,10 @@ async function readOfficeSettings(env) {
     manager_title: letter.managerTitle || '',
     license_no: letter.licenseNo || '',
     template: ['royal', 'classic', 'modern'].includes(letter.template) ? letter.template : 'royal',
-    mark: letter.mark === 'logo' || letter.mark === 'scales' ? letter.mark : 'both',
+    mark: letter.mark === 'logo' || letter.mark === 'both' ? letter.mark : 'scales',
+    paper_mode: letter.paperMode === 'preprinted' ? 'preprinted' : 'letterhead',
+    paper_margin_mm:
+      Math.min(80, Math.max(0, Number(letter.paperMarginMm ?? 40) || 0)),
     font: letter.font || '',
     department: letter.department || '',
     address: letter.address || '',
@@ -2625,6 +2628,8 @@ async function handleApi(request, env, url) {
       license_no: 'licenseNo',
       template: 'template',
       mark: 'mark',
+      paper_mode: 'paperMode',
+      paper_margin_mm: 'paperMarginMm',
       font: 'font',
       department: 'department',
       address: 'address',
@@ -2642,6 +2647,16 @@ async function handleApi(request, env, url) {
     }
     if ('mark' in body && !['both', 'logo', 'scales'].includes(String(body.mark))) {
       return err('خيار الشعار غير صالح', 400);
+    }
+    if ('paper_mode' in body && !['letterhead', 'preprinted'].includes(String(body.paper_mode))) {
+      return err('وضع ورق الطباعة غير صالح', 400);
+    }
+    if ('paper_margin_mm' in body) {
+      const margin = Number(body.paper_margin_mm ?? 40);
+      if (!Number.isFinite(margin) || margin < 0 || margin > 80) {
+        return err('المسافة العلوية يجب أن تكون بين 0 و80 ملم', 400);
+      }
+      letter.paperMarginMm = Math.round(margin);
     }
     for (const [key, target] of Object.entries(map)) {
       if (key in body) letter[target] = body[key] === '' ? '' : String(body[key]);

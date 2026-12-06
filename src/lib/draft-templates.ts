@@ -22,7 +22,8 @@ const esc = (v: unknown) =>
 
 const dots = (v?: string) => esc(v && String(v).trim() ? v : '................');
 
-const basmala = `<p class="basmala">بسم الله الرحمن الرحيم</p>`;
+/* البسملة جزء من الترويسة الرسمية الآن — لا تُكرّر في متن القوالب */
+const basmala = '';
 
 function parties(ctx: TemplateContext) {
   return `<p class="parties">المدعي / ${dots(ctx.clientName)}</p>

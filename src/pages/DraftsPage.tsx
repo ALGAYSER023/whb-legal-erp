@@ -711,6 +711,7 @@ export default function DraftsPage() {
                 disabled={locked}
                 office={sheetOffice}
                 font={office.font}
+                reference={selectedCase?.case_number || ''}
                 onOpenLibrary={locked ? undefined : () => setLibOpen(true)}
                 templates={editorTemplates({
                   court: selectedCase?.court,

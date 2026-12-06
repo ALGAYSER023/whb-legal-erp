@@ -524,14 +524,16 @@ export default function Settings() {
     template: settings.template,
     mark: settings.mark,
     logo: settings.logo_key ? fileUrl(settings.logo_key) : '',
+    paperMode: settings.paper_mode,
+    paperMarginMm: settings.paper_margin_mm,
   };
   const letterheadPreview = letterheadDocumentHtml({
     office: lhOffice,
     title: 'معاينة الأكليشة',
     font: settings.font,
     hideActions: true,
-    bodyHtml: `<p class="basmala">بسم الله الرحمن الرحيم</p>
-      <p class="court-line">(( لدى محكمة ............... ))</p>
+    reference: 'CASE-2026/001',
+    bodyHtml: `<p class="court-line">(( لدى محكمة ............... ))</p>
       <p class="subject-line">الموضوع / ...............</p>
       <p>هكذا يخرج متن العريضة على ورق المكتب: حروف عربية متصلة، وضبط كامل للفقرات، وإطار مزدوج، وترويسة وتذييل وترقيم صفحات تلقائي.</p>
       <p class="section-head">أولاً / الوقائع :-</p>
@@ -705,7 +707,7 @@ export default function Settings() {
               <label>
                 الشعار في المنتصف
                 <select
-                  value={settings.mark || 'both'}
+                  value={settings.mark || 'scales'}
                   onChange={(e) => setSettings({ ...settings, mark: e.target.value })}
                 >
                   <option value="both">ميزان العدالة + شعار المكتب</option>
@@ -730,6 +732,32 @@ export default function Settings() {
                   value={settings.whatsapp ?? ''}
                   onChange={(e) => setSettings({ ...settings, whatsapp: e.target.value })}
                 />
+              </label>
+              <label>
+                ورق الطباعة
+                <select
+                  value={settings.paper_mode || 'letterhead'}
+                  onChange={(e) => setSettings({ ...settings, paper_mode: e.target.value })}
+                >
+                  <option value="letterhead">ورق أبيض — تُطبع الترويسة كاملة</option>
+                  <option value="preprinted">ورق مكتب مطبوع مسبقًا — إخفاء الترويسة</option>
+                </select>
+                <span className="muted small">
+                  في وضع الورق المطبوع مسبقًا تُترك مسافة علوية فارغة بدل طباعة الترويسة.
+                </span>
+              </label>
+              <label>
+                المسافة العلوية (ملم)
+                <input
+                  type="number"
+                  min={0}
+                  max={80}
+                  step={1}
+                  disabled={(settings.paper_mode || 'letterhead') !== 'preprinted'}
+                  value={settings.paper_margin_mm ?? 40}
+                  onChange={(e) => setSettings({ ...settings, paper_margin_mm: e.target.value })}
+                />
+                <span className="muted small">من 0 إلى 80 ملم — تُطبق عند الطباعة على الورق الجاهز فقط.</span>
               </label>
             </div>
             <div className="letterhead-preview">

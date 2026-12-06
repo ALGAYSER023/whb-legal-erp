@@ -262,11 +262,8 @@ function printHtml(draft, office, { autoPrint = false } = {}) {
     draft.opponent_name ? `<div><b>الخصم</b><span>${esc(draft.opponent_name)}</span></div>` : '',
   ].filter(Boolean);
 
-  const meta = `<div class="doc-meta">
-      <span>المرجع: ${esc(ref)} · النسخة ${esc(draft.version || 1)}</span>
-      <span>التاريخ: ${esc(today)}</span>
-    </div>
-    ${draft.locked
+  /* المرجع والتاريخ يظهران في عمود الترويسة الأيسر — لا نكرّرهما في المتن */
+  const meta = `${draft.locked
       ? `<div class="doc-kind">نسخة معتمدة — اعتمدها ${esc(draft.approved_by_name || 'المحامي')}${
           draft.approved_at ? ` بتاريخ ${esc(String(draft.approved_at).slice(0, 10))}` : ''
         }</div>`
@@ -289,9 +286,14 @@ function printHtml(draft, office, { autoPrint = false } = {}) {
       </section>`
     : '';
 
+  /* البسملة تظهر في الترويسة الرسمية؛ تُزال من بداية المتن إن كانت محفوظة فيه */
+  const rawBody =
+    office.paperMode === 'preprinted'
+      ? String(draft.body || '')
+      : String(draft.body || '').replace(/^\s*<p[^>]*class="basmala"[^>]*>[\s\S]*?<\/p>/i, '');
   const inner =
     meta +
-    bodyToHtml(draft.body) +
+    bodyToHtml(rawBody) +
     refs +
     `<p class="respect">وتفضلوا بقبول فائق الاحترام.</p>
      <div class="sign"><div class="sign-box">
@@ -305,6 +307,9 @@ function printHtml(draft, office, { autoPrint = false } = {}) {
     bodyHtml: inner,
     autoPrint,
     font: draft.font || office.font,
+    /* الترويسة الموحّدة: المرجع ورقم القضية وتاريخ الطباعة */
+    reference: draft.case_number || ref,
+    date: today,
   });
 }
 

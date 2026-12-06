@@ -6,6 +6,7 @@ import {
   letterheadCss,
   letterheadSheetCss,
   letterheadDocumentHtml,
+  letterheadHeaderModel,
   scalesOfJusticeSvg,
   sanitizeDocumentHtml,
   normalizeOffice,
@@ -37,6 +38,64 @@ test('الأكليشة: الترويسة تحمل الاسمين والتخصص�
   assert.match(html, /lh-scales/);
   assert.match(html, /lh-royal/);
   assert.doesNotMatch(html, /وَهْب|WHB\s*Lex/i);
+});
+
+test('نموذج الترويسة الوحيد: حقول المكوّن والمطبوع متطابقة', () => {
+  const model = letterheadHeaderModel(office, { reference: 'R-1', date: '2026/12/06' });
+  assert.equal(model.printed, false);
+  assert.equal(model.name, 'مكتب النور للمحاماة');
+  assert.equal(model.showScales, true);
+  assert.match(model.svg, /lh-scales/);
+  assert.deepEqual(
+    model.rightLines.map((line) => line.className),
+    ['lh-lawyer', 'lh-spec', 'lh-addr', 'lh-lic']
+  );
+  assert.deepEqual(
+    model.leftLines.map((line) => line.value),
+    ['Al Noor Law Firm', '777000111', 'info@noor-law.ye', 'R-1', '2026/12/06']
+  );
+  /* المولّد النصي يستهلك النموذج نفسه، فلا يضيف/يحذف عمودًا في الطباعة */
+  const html = letterheadHeaderHtml(office, { reference: 'R-1', date: '2026/12/06' });
+  for (const line of [...model.rightLines, ...model.leftLines]) {
+    assert.ok(html.includes(line.value || line.text), `السطر مفقود من الطباعة: ${line.value || line.text}`);
+  }
+});
+
+test('الترويسة الرسمية: بسملة وثلاثة أعمدة وبيانات تواصل ومرجع وتاريخ', () => {
+  const html = letterheadHeaderHtml(office, { reference: 'CASE-77', date: '2026/12/06' });
+  assert.match(html, /lh-basmala[^>]*>بسم الله الرحمن الرحيم</);
+  assert.match(html, /lh-grid/);
+  assert.match(html, /هاتف: <span[^>]*>777000111<\/span>/);
+  assert.match(html, /info@noor-law\.ye/);
+  assert.match(html, /المرجع: <span[^>]*>CASE-77<\/span>/);
+  assert.match(html, /التاريخ: <span[^>]*>2026\/12\/06<\/span>/);
+  // العنوان والترخيص في عمود المكتب اليمين
+  assert.match(html, /صنعاء — شارع القصر/);
+  assert.match(html, /ترخيص: <span[^>]*>12345<\/span>/);
+});
+
+test('وضع الورق المطبوع مسبقًا: إخفاء الترويسة ومسافة علوية قابلة للضبط بالملم', () => {
+  const preprinted = { ...office, paperMode: 'preprinted', paperMarginMm: 55 };
+  assert.equal(letterheadHeaderHtml(preprinted), '', 'لا تُطبع أي ترويسة على ورق المكتب الجاهز');
+
+  const html = letterheadDocumentHtml({ office: preprinted, title: 'عريضة', bodyHtml: '<p>نص</p>' });
+  assert.match(html, /data-preprinted="1"/);
+  assert.match(html, /padding:55mm 14mm 10mm/);
+  assert.ok(!/<header class="lh/.test(html), 'البسملة والأعمدة جزء من الترويسة المخفية');
+  assert.match(html, /class="lh-foot"/, 'التذييل والترقيم يبقيان في الأسفل');
+
+  const css = letterheadCss({ prePrinted: true, topMm: 55 });
+  assert.match(css, /padding:55mm 14mm 10mm/);
+  assert.match(css, /data-preprinted/);
+});
+
+test('تطبيع بيانات الورق: الميزان هو الشعار الافتراضي والمسافة محدودة بـ80 ملم', () => {
+  const defaults = normalizeOffice({ office_name: 'مكتب تجريبي' });
+  assert.equal(defaults.mark, 'scales');
+  assert.equal(defaults.paperMode, 'letterhead');
+  assert.equal(defaults.paperMarginMm, 40);
+  assert.equal(normalizeOffice({ paper_margin_mm: 200 }).paperMarginMm, 80);
+  assert.equal(normalizeOffice({ paper_mode: 'preprinted' }).paperMode, 'preprinted');
 });
 
 test('الأكليشة: اسم المحامي وصفته تحت اسم المكتب والتذييل بلا اسم النظام', () => {

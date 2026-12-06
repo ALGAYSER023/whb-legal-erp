@@ -93,7 +93,9 @@ export async function readOffice(env) {
     notaryRegister: String(letter.notaryRegister || '').trim(),
     notaryArea: String(letter.notaryArea || '').trim(),
     template: TEMPLATE_IDS.includes(letter.template) ? letter.template : 'royal',
-    mark: letter.mark === 'logo' || letter.mark === 'scales' ? letter.mark : 'both',
+    mark: letter.mark === 'logo' || letter.mark === 'both' ? letter.mark : 'scales',
+    paperMode: letter.paperMode === 'preprinted' ? 'preprinted' : 'letterhead',
+    paperMarginMm: Math.min(80, Math.max(0, Number(letter.paperMarginMm ?? 40) || 0)),
     logoKey: String(letter.logoKey || '').trim(),
     logo: '',
   };

@@ -1,12 +1,12 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import {
-  letterheadHeaderHtml,
   letterheadFooterHtml,
   letterheadSheetCss,
   normalizeOffice,
   LETTERHEAD_FONTS,
 } from '../../shared/letterhead-theme.js';
+import OfficialLetterhead from './OfficialLetterhead';
 
 export type RichTextEditorHandle = {
   insertHtml: (html: string) => void;
@@ -24,6 +24,9 @@ type Props = {
   font?: string;
   templates?: Template[];
   onOpenLibrary?: () => void;
+  /** الرقم المرجعي وتاريخ المستند في عمود الترويسة الأيسر */
+  reference?: string;
+  date?: string;
 };
 
 const FONT_SIZES = [12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28];
@@ -41,7 +44,7 @@ function toHtml(value: string) {
 }
 
 const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichTextEditor(
-  { value, onChange, office, disabled, font, templates = [], onOpenLibrary },
+  { value, onChange, office, disabled, font, templates = [], onOpenLibrary, reference = '', date = '' },
   ref
 ) {
   const { language, t } = useI18n();
@@ -241,10 +244,14 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
       </div>
 
       <div className="rte-scroll">
-        <section className="rte-sheet" dir="rtl">
+        <section
+          className="rte-sheet"
+          dir="rtl"
+          style={o.paperMode === 'preprinted' ? { paddingTop: `${o.paperMarginMm}mm` } : undefined}
+        >
           {/* أنماط الورقة من نفس مولّد الطباعة (مقيّدة داخل .rte-sheet) — لا نسخة مكررة في styles.css */}
           <style>{letterheadSheetCss({ template: o.template, font: fontName, scope: '.rte-sheet' })}</style>
-          <div dangerouslySetInnerHTML={{ __html: letterheadHeaderHtml(o, { font: fontName }) }} />
+          <OfficialLetterhead office={o} reference={reference} date={date || undefined} font={fontName} />
           <div
             ref={bodyRef}
             className="rte-body doc-body"
