@@ -348,13 +348,15 @@ export async function minutesPrintHtml({
       ? partyPages[0].blocks.reduce((sum, block) => sum + (block.rows?.length || 0), 0)
       : 0;
     const baseLines = showInlineSignatures
-      ? 4
+      ? 6
       : first && hasPartyPages
         ? Math.max(2, linesFor(0, writingPages) - Math.ceil(firstPartyRows / 2))
         : linesFor(index, writingPages);
     /* خصم أسطر الهامش العلوي الإضافي حتى لا يُقتطع آخر سطر عند الورق الجاهز،
-       مع إبقاء سطرين على الأقل كي لا يتمدد سطر واحد على كامل الفراغ. */
-    const lines = Math.max(2, baseLines - linePenalty);
+       مع إبقاء سطرين على الأقل كي لا يتمدد سطر واحد على كامل الفراغ.
+       صفحة التوقيعات المضمّنة تحتفظ بأسطرها الستة لأن خانات التوقيع تحجز
+       ارتفاعها بنفسها، فتقسيم الأسطر الستة يمنع تمدد سطرين إلى 40 ملم. */
+    const lines = showInlineSignatures ? baseLines : Math.max(2, baseLines - linePenalty);
     const seal = await sealFor(pageNumber);
     const partiesContent = first
       ? hasPartyPages
@@ -466,7 +468,8 @@ export async function minutesPrintHtml({
   .min-signature-sheet .min-sign { flex: 1 1 auto; margin-top: 4mm; align-content: start; gap: 2mm 6mm; }
   .min-signature-sheet .sig-group { padding: 1.4mm 2.4mm 2mm; }
   .min-signature-sheet .sig-space { height: 9mm; }
-  .min-note { margin-top: 3mm; font-size: 8.6pt; color: #5b6577; text-align: center; }
+  /* مساحة أسفل الملاحظة تفصلها عن قاعدة التذييل المطلقة، فلا يمر السطر تحتها */
+  .min-note { margin-top: 3mm; margin-bottom: 6mm; font-size: 8.6pt; color: #5b6577; text-align: center; }
   .min-qr { position: absolute; right: 9mm; bottom: 5mm; width: 16mm; display: flex; flex-direction: column; align-items: center; gap: .4mm; background: #fff; padding: .5mm; z-index: 2; }
   .minute-sheet .lh-foot-lines { padding-right: 18mm; }
   .min-qr svg { width: 14mm; height: 14mm; display: block; }
