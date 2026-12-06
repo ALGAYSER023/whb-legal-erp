@@ -53,6 +53,8 @@ const DraftsPage = lazy(() => import('./pages/DraftsPage'));
 const LegalLibraryPage = lazy(() => import('./pages/LegalLibraryPage'));
 const NotaryPage = lazy(() => import('./pages/NotaryPage'));
 const BackupPage = lazy(() => import('./pages/BackupPage'));
+const AuditPage = lazy(() => import('./pages/AuditPage'));
+const ReportsPage = lazy(() => import('./pages/ReportsPage'));
 
 function RouteFallback() {
   return (
@@ -73,6 +75,7 @@ const PERM_OF: Record<string, string> = {
   '/drafts': 'documents',
   '/archive': 'archive',
   '/finance': 'finance',
+  '/reports': 'finance',
   '/arbitration': 'arbitration',
   '/arbitration/legacy': 'arbitration',
   '/estates': 'estates',
@@ -80,6 +83,7 @@ const PERM_OF: Record<string, string> = {
   '/notary': 'notary',
   '/library': 'library',
   '/mobile': 'read',
+  '/audit': 'settings',
   '/settings': 'settings',
 };
 
@@ -428,7 +432,7 @@ export default function App() {
   const { user, loading, needsSetup, license } = useAuth();
   const location = useLocation();
 
-  /* روابط الدعوة العميقة: whblex://login?config=… من واتساب (أندرويد). */
+  /* روابط الدعوة العميقة: whblex://login?server=…&invite=… من واتساب (أندرويد). */
   useEffect(() => {
     const onDeepLink = (event: Event) => {
       const url = (event as CustomEvent<{ url?: string }>).detail?.url;
@@ -494,12 +498,14 @@ export default function App() {
         <Route path="/archive" element={<NativeShell><ArchiveWorkspace /></NativeShell>} />
         <Route path="/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
         <Route path="/finance" element={<NativeShell><FinancePage /></NativeShell>} />
+        <Route path="/reports" element={<NativeShell><ReportsPage /></NativeShell>} />
         <Route path="/documents" element={<NativeShell><ModulePage moduleKey="documents" /></NativeShell>} />
         <Route path="/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
         <Route path="/mobile" element={<NativeShell><MobileApp /></NativeShell>} />
         <Route path="/backup" element={<NativeShell><BackupPage /></NativeShell>} />
         <Route path="/mobile/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
         <Route path="/mobile/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
+        <Route path="/audit" element={<NativeShell><AuditPage /></NativeShell>} />
         <Route path="/settings" element={<NativeShell><Settings /></NativeShell>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
@@ -527,6 +533,7 @@ export default function App() {
         <Route path="/archive" element={<ArchiveWorkspace />} />
         <Route path="/library" element={<LegalLibraryPage />} />
         <Route path="/finance" element={<FinancePage />} />
+        <Route path="/reports" element={<ReportsPage />} />
         <Route path="/arbitration" element={<ArbitrationWorkspace />} />
         <Route path="/arbitration/legacy" element={<ArbitrationPage />} />
         <Route path="/estates" element={<EstatesWorkspace />} />
@@ -535,6 +542,7 @@ export default function App() {
         <Route path="/documents" element={<ModulePage moduleKey="documents" />} />
         <Route path="/drafts" element={<DraftsPage />} />
         <Route path="/mobile" element={<MobileApp />} />
+        <Route path="/audit" element={<AuditPage />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="*" element={<Navigate to="/" replace />} />

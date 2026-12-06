@@ -316,40 +316,94 @@ export function letterheadCss({ template = 'royal', font = '', page = 'A4 portra
  * ترحيل المحتوى إلى صفحات A4 مقاسّة، مع ترقيم «الصفحة ١ من ٢» حقيقي.
  * يعمل داخل صفحة الطباعة وفي معاينة المتصفح: يُستنسخ هيكل الورقة نفسها
  * (ترويسة + تذييل) لكل صفحة، فلا تُعاد كتابة HTML الترويسة نصًّا.
+ *
+ * يستخدمه المستند (`.doc-sheet` / `.doc-body`) والتقارير (`.sheet.report` / `.flow`).
+ * بلا `data-split-tables` تُنقل الكتل كما هي؛ ومعها تُقسَّم جداول الأقسام صفًّا صفًّا
+ * ويُعاد رأس الجدول في كل صفحة بدل اقتطاع الصفوف.
  */
 export const paginateScript = `
 (function () {
   function num(n) { return String(n).replace(/[0-9]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'[+d]; }); }
   function run() {
     if (document.body.dataset.paginated === '1') return;
-    var first = document.querySelector('.doc-sheet');
-    if (!first || !first.querySelector('.doc-body')) return;
+    var first = document.querySelector('.doc-sheet, .sheet.report');
+    if (!first) return;
+    var source = first.querySelector('.doc-body, .flow');
+    if (!source) return;
+    var splitTables = first.getAttribute('data-split-tables') === '1';
     document.body.dataset.paginated = '1';
     var template = first.cloneNode(true);
-    var flow = template.querySelector('.doc-body');
     var holder = first.parentNode;
     var pages = [];
+    var body = null;
     first.remove();
+    function over() { return body.scrollHeight - body.clientHeight > 2; }
     function newPage() {
       var sheet = template.cloneNode(true);
-      sheet.querySelector('.doc-body').innerHTML = '';
+      var next = sheet.querySelector('.doc-body, .flow');
+      while (next.firstChild) next.removeChild(next.firstChild);
       holder.appendChild(sheet);
       pages.push(sheet);
-      return sheet;
+      body = next;
     }
-    var body = newPage().querySelector('.doc-body');
-    [].slice.call(flow.childNodes).forEach(function (node) {
-      if (node.nodeType === 1 && node.tagName === 'SCRIPT') return;
+    function place(node) {
       body.appendChild(node);
-      if (body.scrollHeight - body.clientHeight <= 2 || body.childNodes.length < 2) return;
+      if (!over()) return;
       body.removeChild(node);
-      body = newPage().querySelector('.doc-body');
+      if (!body.childNodes.length) { body.appendChild(node); return; }
+      newPage();
       body.appendChild(node);
+    }
+    function splitTable(block) {
+      var table = block.querySelector('table');
+      var tbody = table && table.querySelector('tbody');
+      var rows = tbody ? [].slice.call(tbody.querySelectorAll('tr')) : [];
+      if (!tbody || rows.length < 2) return false;
+      var title = block.querySelector('h3');
+      var titleText = title ? title.textContent : '';
+      while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+      var shell = block;
+      tbody.appendChild(rows.shift());
+      body.appendChild(shell);
+      if (over()) {
+        body.removeChild(shell);
+        if (body.childNodes.length) newPage();
+        body.appendChild(shell);
+      }
+      for (var i = 0; i < rows.length; i++) {
+        tbody.appendChild(rows[i]);
+        if (!over()) continue;
+        tbody.removeChild(rows[i]);
+        newPage();
+        var clone = shell.cloneNode(true);
+        var cloneBody = clone.querySelector('tbody');
+        while (cloneBody.firstChild) cloneBody.removeChild(cloneBody.firstChild);
+        var cloneTitle = clone.querySelector('h3');
+        if (cloneTitle && titleText) cloneTitle.textContent = titleText + ' (تابع)';
+        body.appendChild(clone);
+        shell = clone;
+        tbody = cloneBody;
+        tbody.appendChild(rows[i]);
+      }
+      return true;
+    }
+    newPage();
+    [].slice.call(source.childNodes).forEach(function (node) {
+      if (node.nodeType === 1 && node.tagName === 'SCRIPT') return;
+      if (splitTables && node.nodeType === 1 && splitTable(node)) return;
+      place(node);
     });
+    for (var i = pages.length - 1; i > 0; i--) {
+      if (!pages[i].querySelector('.doc-body, .flow').childNodes.length) {
+        pages[i].parentNode.removeChild(pages[i]);
+        pages.splice(i, 1);
+      }
+    }
     pages.forEach(function (sheet, i) {
       sheet.querySelectorAll('.pn').forEach(function (el) { el.textContent = num(i + 1); });
       sheet.querySelectorAll('.pt').forEach(function (el) { el.textContent = num(pages.length); });
     });
+    document.body.dataset.pages = String(pages.length);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
   else run();

@@ -91,6 +91,26 @@ export class LocalD1 {
     this._protectionReady = false;
   }
 
+  /**
+   * يعيد ربط مفتاح الحقول الحسّاسة بعد استيراد مفتاح استعادة أو استعادة
+   * نسخة تحمل مفتاحًا. الدوال المسجّلة تقرأ `this.fieldCipher` عند التنفيذ،
+   * فتبدأ فورًا بفك الحقول بالمفتاح الجديد دون إعادة فتح القاعدة.
+   */
+  setFieldKey(key) {
+    if (!this.db) throw new Error('قاعدة البيانات غير مفتوحة');
+    this.fieldCipher = createFieldCipher(key);
+    this.db.function('whb_enc', (value) => this.fieldCipher.encrypt(value));
+    this.db.function('whb_dec', (value) => {
+      if (!isEncryptedField(value)) return value;
+      try {
+        return this.fieldCipher.decrypt(value);
+      } catch {
+        return value;
+      }
+    });
+    this._protectionReady = false;
+  }
+
   /** نسخة متسقة من قاعدة البيانات إلى ملف (بدون WAL) */
   async backup(destination) {
     await this.db.backup(destination);

@@ -14,12 +14,12 @@ const config: CapacitorConfig = {
     // أصل الويب داخل التطبيق https://localhost — شرط لعمل الكاميرا (getUserMedia)
     // وcrypto.subtle وتخزين الجهاز.
     androidScheme: 'https',
-    // خادم المكتب المحلي يعمل عبر HTTP على شبكة الواي فاي
-    cleartext: true,
+    // لا اتصال HTTP غير مشفّر: استخدم نفق HTTPS أو شهادة TLS موثوقة.
+    cleartext: false,
   },
   android: {
-    // طلبات fetch من https://localhost إلى http://192.168.x.x تُعدّ mixed content
-    allowMixedContent: true,
+    // لا نسمح بتحميل موارد mixed content من HTTP.
+    allowMixedContent: false,
     backgroundColor: '#0f172a',
   },
   plugins: {

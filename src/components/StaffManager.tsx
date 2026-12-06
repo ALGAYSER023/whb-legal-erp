@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, KeyRound, Pencil, RefreshCw, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { getOfficeTunnelUrl } from '../lib/connection';
@@ -101,9 +101,8 @@ export default function StaffManager() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [credentials, setCredentials] = useState<{ name: string; username: string; password: string } | null>(null);
   const [copied, setCopied] = useState('');
-  const [invite, setInvite] = useState<{ name: string; message: string; deep_link: string; web_link: string; username: string; password: string } | null>(null);
+  const [invite, setInvite] = useState<{ name: string; message: string; deep_link: string; web_link: string; username: string; expires_at: string } | null>(null);
   const [inviteBusy, setInviteBusy] = useState('');
   const [estateOptions, setEstateOptions] = useState<any[]>([]);
   const [caseOptions, setCaseOptions] = useState<any[]>([]);
@@ -212,15 +211,30 @@ export default function StaffManager() {
       if (form.id) {
         await api.patch(`/staff/${form.id}`, body);
         setNotice('حُدّثت بيانات الحساب وصلاحياته.');
+        setOpen(false);
+        setForm(EMPTY);
+        await load();
       } else {
-        if (form.password.length < 8) throw new Error('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
-        await api.post('/staff', body);
-        setNotice('أُنشئ حساب الدخول. أرسل بياناته للعضو عبر واتساب.');
-        setCredentials({ name: form.name.trim(), username: form.username.trim(), password: form.password });
+        // لا نرسل كلمة مرور عند الإنشاء؛ العضو يضعها بنفسه من دعوة لمرة واحدة.
+        const created = await api.post('/staff', body);
+        setOpen(false);
+        setForm(EMPTY);
+        await load();
+        const invited = await createInvite({
+          id: created.id,
+          name: form.name.trim(),
+          username: form.username.trim(),
+          role: form.role,
+          active: 1,
+          can_delete: 0,
+          permissions: null,
+        });
+        if (invited) {
+          setNotice('أُنشئ الحساب وجهّزت له دعوة لمرة واحدة. أرسل الرسالة للعضو ليضع كلمة مروره.');
+        } else {
+          setNotice('أُنشئ الحساب، لكن تعذّر تجهيز الدعوة. استخدم زر الدعوة في بطاقة العضو.');
+        }
       }
-      setOpen(false);
-      setForm(EMPTY);
-      await load();
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -238,8 +252,8 @@ export default function StaffManager() {
     }
   };
 
-  /** ينشئ رسالة دعوة واتساب: بيانات الدخول + رابط عميق يربط التطبيق بالخادم. */
-  const createInvite = async (row: StaffRow, password?: string) => {
+  /** ينشئ رسالة دعوة واتساب: رمز لمرة واحدة + رابط يربط التطبيق بالخادم، بلا كلمة مرور. */
+  const createInvite = async (row: StaffRow): Promise<boolean> => {
     setInviteBusy(row.id);
     setError('');
     try {
@@ -258,23 +272,19 @@ export default function StaffManager() {
         /* خادم مستضاف بلا مسار الشبكة — نكمل بعنوان الصفحة */
       }
       const res = await api.post(`/staff/${row.id}/invite`, {
-        server,
+        server: tunnel || server,
         tunnel,
         office,
-        ...(password ? { password } : {}),
       });
       setInvite({ ...res, name: row.name });
+      return true;
     } catch (e: any) {
       setError(e.message || 'تعذر إنشاء رسالة الدعوة');
+      return false;
     } finally {
       setInviteBusy('');
     }
   };
-
-  const credentialMessage = useMemo(() => {
-    if (!credentials) return '';
-    return `بيانات الدخول إلى تطبيق وَهْب ليكس\nاسم المستخدم: ${credentials.username}\nكلمة المرور: ${credentials.password}`;
-  }, [credentials]);
 
   const activeCount = rows.filter((r) => Number(r.active) !== 0).length;
 
@@ -300,40 +310,6 @@ export default function StaffManager() {
 
       {notice && <div className="ok">{notice}</div>}
       {error && <div className="alert">{error}</div>}
-
-      {credentials && (
-        <div className="credential-card">
-          <div>
-            <strong>بيانات دخول <span data-no-translate>{credentials.name}</span></strong>
-            <p className="muted small">تُعرض مرة واحدة. أرسلها للعضو ثم لن تُعرض كلمة المرور مرة أخرى.</p>
-            <div className="credential-lines" dir="ltr">
-              <span>{credentials.username}</span>
-              <span>{credentials.password}</span>
-            </div>
-          </div>
-          <div className="credential-actions">
-            <button
-              type="button"
-              className="btn ghost small"
-              onClick={() => copyText(credentialMessage, 'message')}
-            >
-              {copied === 'message' ? <Check size={14} /> : <Copy size={14} />}
-              نسخ الرسالة
-            </button>
-            <a
-              className="btn success small"
-              href={`https://wa.me/?text=${encodeURIComponent(credentialMessage)}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              إرسال عبر واتساب
-            </a>
-            <button type="button" className="btn ghost small" onClick={() => setCredentials(null)}>
-              <X size={14} /> إغلاق
-            </button>
-          </div>
-        </div>
-      )}
 
       {open && (
         <form className="staff-form" onSubmit={save}>
@@ -384,27 +360,29 @@ export default function StaffManager() {
                 dir="ltr"
               />
             </label>
-            <label>
-              كلمة المرور {form.id ? '(اتركها فارغة لعدم التغيير)' : ''}
-              <span className="password-field">
-                <input
-                  type="text"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  dir="ltr"
-                  autoComplete="new-password"
-                  required={!form.id}
-                  minLength={form.id ? undefined : 8}
-                />
-                <button
-                  type="button"
-                  className="btn ghost small password-generate"
-                  onClick={() => setForm({ ...form, password: generatePassword() })}
-                >
-                  <KeyRound size={14} /> توليد
-                </button>
-              </span>
-            </label>
+            {form.id && (
+              <label>
+                كلمة مرور بديلة (اختياري — لا تُرسل ضمن الدعوة)
+                <span className="password-field">
+                  <input
+                    type="text"
+                    value={form.password}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    dir="ltr"
+                    autoComplete="new-password"
+                    minLength={8}
+                    placeholder="اتركها فارغة لعدم التغيير"
+                  />
+                  <button
+                    type="button"
+                    className="btn ghost small password-generate"
+                    onClick={() => setForm({ ...form, password: generatePassword() })}
+                  >
+                    <KeyRound size={14} /> توليد
+                  </button>
+                </span>
+              </label>
+            )}
             <div className="staff-toggles">
               <label className="checkbox-line">
                 <input
@@ -559,8 +537,8 @@ export default function StaffManager() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3>رسالة الدعوة — <span data-no-translate>{invite.name}</span></h3>
             <p className="muted small">
-              انسخ الرسالة وأرسلها عبر واتساب. زر الرابط يفتح التطبيق ويربطه بخادم المكتب تلقائيًا، ثم يدخل العضو باسم
-              المستخدم وكلمة المرور. إن كانت هذه دعوة لحساب قائم فقد تولّدت كلمة مرور جديدة بدل القديمة.
+              انسخ الرسالة وأرسلها عبر واتساب. تحمل الرسالة رمزًا عشوائيًا لمرة واحدة فقط، صالحًا لمدة قصيرة، ولا
+              تحمل كلمة مرور. عند فتح الرابط يضع العضو كلمة مروره بنفسه، ثم تنتهي صلاحية الرمز.
             </p>
             <textarea className="staff-invite-text" readOnly rows={10} value={invite.message} dir="rtl" />
             <div className="credential-actions">
@@ -616,7 +594,7 @@ export default function StaffManager() {
               className="btn primary small wide"
               disabled={Number(row.active) === 0 || inviteBusy === row.id}
               onClick={() => createInvite(row)}
-              title="يفتح التطبيق من واتساب ويحفظ الاتصال تلقائيًا (يولّد كلمة مرور جديدة للحساب القائم)"
+              title="يفتح التطبيق من واتساب ويحفظ الاتصال تلقائيًا، ثم يضع العضو كلمة مروره من رمز لمرة واحدة"
             >
               {inviteBusy === row.id ? 'جارٍ التحضير…' : 'نسخ رسالة الدعوة والدخول السريع (واتساب)'}
             </button>

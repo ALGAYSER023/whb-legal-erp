@@ -27,6 +27,29 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TEXT NOT NULL
 );
 
+-- رموز وصول قصيرة العمر لرابط ملف أو طباعة واحد.
+-- لا تُقبل كجلسة، ويجب أن يطابق مسارها المسار المخزن حرفيًا.
+CREATE TABLE IF NOT EXISTS access_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  scope TEXT NOT NULL,
+  path TEXT,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+/* دعوات فتح الحساب لأول مرة: الرمز الخام لا يُحفظ، فقط بصمته، وينتهي سريعًا. */
+CREATE TABLE IF NOT EXISTS login_invites (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS clients (
   id TEXT PRIMARY KEY,
   code TEXT NOT NULL UNIQUE,
@@ -240,6 +263,34 @@ CREATE TABLE IF NOT EXISTS finance_charges (
   created_by TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS finance_invoices (
+  id TEXT PRIMARY KEY,
+  invoice_number TEXT NOT NULL UNIQUE,
+  seq INTEGER NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+  case_id TEXT,
+  currency TEXT NOT NULL DEFAULT 'YER',
+  issue_date TEXT NOT NULL,
+  due_date TEXT,
+  status TEXT NOT NULL DEFAULT 'مستحقة',
+  subtotal REAL NOT NULL DEFAULT 0,
+  total REAL NOT NULL DEFAULT 0,
+  paid_amount REAL NOT NULL DEFAULT 0,
+  notes TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS finance_invoice_items (
+  id TEXT PRIMARY KEY,
+  invoice_id TEXT NOT NULL REFERENCES finance_invoices(id) ON DELETE CASCADE,
+  schedule_id TEXT,
+  description TEXT NOT NULL,
+  amount REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS finance_transactions (
@@ -512,6 +563,7 @@ CREATE TABLE IF NOT EXISTS audit_trail (
   actor_role TEXT,
   before_json TEXT,
   after_json TEXT,
+  ip TEXT,
   at TEXT NOT NULL
 );
 
@@ -587,6 +639,14 @@ CREATE TABLE IF NOT EXISTS case_installments (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+/* واجهة موحّدة لبنود الأتعاب: case_fee_schedules هي أقساط الأتعاب الفعلية */
+CREATE VIEW IF NOT EXISTS case_fee_schedules AS
+SELECT i.id, i.case_id, i.seq, i.label, i.amount, i.due_date, i.condition,
+       i.paid, i.paid_at, i.transaction_id, i.created_at, i.updated_at,
+       c.case_number, c.fee_currency AS currency, c.client_id
+  FROM case_installments i
+  JOIN cases c ON c.id = i.case_id;
 
 /* أتعاب الجلسات — صف لكل جلسة حضرها المحامي وحالة سدادها (إضافة فقط) */
 CREATE TABLE IF NOT EXISTS case_session_fees (
@@ -716,6 +776,8 @@ CREATE TABLE IF NOT EXISTS case_drafts (
 
 /** أعمدة تُضاف فقط إذا كانت ناقصة (لا حذف ولا تعديل لبيانات قائمة) */
 export const ADDITIVE_COLUMNS = [
+  ['access_tokens', 'path', 'TEXT'],
+  ['audit_trail', 'ip', 'TEXT'],
   // عزل القضايا لكل محامٍ — عمود جديد اختياري تمامًا
   ['cases', 'assigned_lawyer_id', 'TEXT'],
   // من أنشأ الموكّل — يبقى مرئيًا لمن أنشأه قبل فتح أول قضية باسمه
@@ -811,6 +873,10 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_cases_assigned ON cases(assigned_lawyer_id)',
   'CREATE INDEX IF NOT EXISTS idx_hearings_case_date ON hearings(case_id, date)',
   'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)',
+  'CREATE INDEX IF NOT EXISTS idx_access_tokens_user ON access_tokens(user_id)',
+  'CREATE INDEX IF NOT EXISTS idx_access_tokens_expires ON access_tokens(expires_at)',
+  'CREATE INDEX IF NOT EXISTS idx_login_invites_user ON login_invites(user_id, expires_at)',
+  'CREATE INDEX IF NOT EXISTS idx_login_invites_expires ON login_invites(expires_at)',
   'CREATE INDEX IF NOT EXISTS idx_clients_name ON clients(name)',
   'CREATE INDEX IF NOT EXISTS idx_clients_created_by ON clients(created_by)',
   'CREATE INDEX IF NOT EXISTS idx_cases_client ON cases(client_id)',
@@ -824,6 +890,9 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_case_library_case ON case_library_links(case_id)',
   'CREATE INDEX IF NOT EXISTS idx_audit_record ON audit_trail(record_id, at)',
   'CREATE INDEX IF NOT EXISTS idx_audit_table_at ON audit_trail(table_name, at)',
+  'CREATE INDEX IF NOT EXISTS idx_audit_actor_at ON audit_trail(actor_id, at)',
+  'CREATE INDEX IF NOT EXISTS idx_operation_log_user_at ON operation_log(user_id, at)',
+  'CREATE INDEX IF NOT EXISTS idx_login_failures_at ON login_failures(at)',
   'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_user ON hearing_reminders(user_id, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_case_drafts_case ON case_drafts(case_id)',
   'CREATE INDEX IF NOT EXISTS idx_case_drafts_updated ON case_drafts(updated_at)',
@@ -831,6 +900,10 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_hearing_reminders_hearing ON hearing_reminders(hearing_id, recipient, channel)',
   'CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, at)',
   'CREATE INDEX IF NOT EXISTS idx_case_installments_case ON case_installments(case_id, seq)',
+  'CREATE INDEX IF NOT EXISTS idx_finance_invoices_client ON finance_invoices(client_id, issue_date)',
+  'CREATE INDEX IF NOT EXISTS idx_finance_invoices_status ON finance_invoices(status)',
+  'CREATE INDEX IF NOT EXISTS idx_finance_invoice_items_invoice ON finance_invoice_items(invoice_id)',
+  'CREATE INDEX IF NOT EXISTS idx_finance_invoice_items_schedule ON finance_invoice_items(schedule_id)',
   'CREATE INDEX IF NOT EXISTS idx_case_session_fees_case ON case_session_fees(case_id, session_date)',
   'CREATE INDEX IF NOT EXISTS idx_court_directory_kind ON court_directory(governorate, kind)',
   'CREATE INDEX IF NOT EXISTS idx_client_poas_client ON client_poas(client_id, issued_at)',

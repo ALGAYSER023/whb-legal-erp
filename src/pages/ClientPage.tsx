@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, fileUrl, fmtDate, fmtMoney } from '../lib/api';
-import { CURRENCIES } from '../../shared/modules.js';
+import { useAuth } from '../lib/auth';
 import ClientPoas from '../components/ClientPoas';
-
-const currencyName = (code: string) => CURRENCIES.find(([c]) => c === code)?.[1] || code;
+import ClientStatement from '../components/ClientStatement';
 
 export default function ClientPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { perms } = useAuth();
+  const canViewStatement = Boolean(perms?.modules?.includes('finance'));
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
 
@@ -37,7 +38,6 @@ export default function ClientPage() {
   const cases: any[] = data.cases || [];
   const documents: any[] = data.documents || [];
   const hearings: any[] = data.hearings || [];
-  const balances: any[] = data.trust?.balances || [];
 
   return (
     <div className="stack">
@@ -75,7 +75,7 @@ export default function ClientPage() {
         </div>
       </section>
 
-      <section className="grid-2">
+      <section className="grid-2 single">
         <div className="card">
           <h3>بيانات الموكل</h3>
           <div className="list">
@@ -117,41 +117,10 @@ export default function ClientPage() {
             </div>
           </div>
           {client.notes && <p className="muted small">{client.notes}</p>}
-        </div>
-
-        <div className="card">
-          <h3>أرصدة الأمانات</h3>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>العملة</th>
-                  <th>إيداعات</th>
-                  <th>مسحوبات</th>
-                  <th>الرصيد</th>
-                </tr>
-              </thead>
-              <tbody>
-                {balances.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="muted center">
-                      لا أمانات مسجّلة.
-                    </td>
-                  </tr>
-                )}
-                {balances.map((b) => (
-                  <tr key={b.currency}>
-                    <td>{currencyName(b.currency)}</td>
-                    <td>{fmtMoney(b.deposits)}</td>
-                    <td>{fmtMoney(b.withdrawals)}</td>
-                    <td>{fmtMoney(b.balance)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                </div>
       </section>
+
+      {canViewStatement && <ClientStatement clientId={client.id} clientName={client.name} />}
 
       <ClientPoas clientId={client.id} onChanged={() => api.get(`/clients/${client.id}/full`).then(setData).catch(() => {})} />
 

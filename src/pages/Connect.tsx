@@ -42,7 +42,7 @@ export default function Connect() {
   const test = async (candidate: string): Promise<boolean> => {
     const base = normalizeServer(candidate);
     if (!base) {
-      setTesting({ ok: false, text: 'أدخل عنوانًا صالحًا يبدأ بـ http:// أو https://' });
+      setTesting({ ok: false, text: 'أدخل عنوان HTTPS آمنًا (http غير مسموح على أندرويد)' });
       return false;
     }
     setBusy('test');
@@ -75,7 +75,7 @@ export default function Connect() {
   const save = async () => {
     const base = normalizeServer(url);
     if (!base) {
-      setError('أدخل عنوانًا صالحًا مثل http://192.168.1.10:3000 أو رابط النفق https://…');
+      setError('أدخل رابط HTTPS صالحًا مثل https://xxx.trycloudflare.com — HTTP غير مسموح على أندرويد.');
       return;
     }
     setBusy('save');
@@ -251,7 +251,7 @@ export default function Connect() {
             dir="ltr"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="http://192.168.1.10:3000 أو https://xxx.trycloudflare.com"
+            placeholder="https://xxx.trycloudflare.com"
             autoComplete="url"
           />
         </label>
@@ -274,8 +274,8 @@ export default function Connect() {
         </button>
 
         <p className="muted small">
-          بعد حفظ الاستضافة سجّل الدخول باسم المستخدم وكلمة المرور التي أرسلها لك مدير المكتب. لا تُحفظ كلمة المرور
-          على الهاتف.
+          بعد حفظ الاستضافة افتح دعوة المكتب برمز لمرة واحدة لتضع كلمة مرورك، ثم سجّل الدخول باسم المستخدم
+          وكلمة المرور التي اخترتها. لا تُحفظ كلمة المرور على الهاتف.
         </p>
 
         {current && (

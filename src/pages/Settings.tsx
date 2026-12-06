@@ -9,6 +9,7 @@ import { useI18n } from '../lib/i18n';
 import StaffManager from '../components/StaffManager';
 import LanguageSwitch from '../components/LanguageSwitch';
 import CloudBackups from '../components/CloudBackups';
+import KeyRecoveryPanel from '../components/KeyRecoveryPanel';
 import { ROLE_LABELS } from '../../shared/modules.js';
 import BrandLogo, { SupportContact } from '../components/BrandLogo';
 import OfficeLinks from '../components/OfficeLinks';
@@ -64,7 +65,6 @@ export default function Settings() {
   const [resetMsg, setResetMsg] = useState('');
   const [inviteStaff, setInviteStaff] = useState<any[]>([]);
   const [inviteId, setInviteId] = useState('');
-  const [invitePassword, setInvitePassword] = useState('');
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteMsg, setInviteMsg] = useState('');
   const [inviteText, setInviteText] = useState('');
@@ -129,15 +129,6 @@ export default function Settings() {
     };
   }, [inviteBase]);
 
-  const generateInvitePassword = () => {
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%';
-    const bytes = crypto.getRandomValues(new Uint8Array(14));
-    const value = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
-    setInvitePassword(value);
-    setInviteMsg('');
-    setInviteText('');
-  };
-
   const shareInvite = async () => {
     const target = inviteStaff.find((u) => u.id === inviteId);
     if (!target) {
@@ -148,21 +139,16 @@ export default function Settings() {
       setInviteMsg('لا يوجد عنوان استضافة جاهز — شغّل النفق أو تحقق من اتصال الشبكة المحلية.');
       return;
     }
-    if (invitePassword.length < 8) {
-      setInviteMsg('كلمة المرور يجب أن تكون 8 أحرف على الأقل.');
-      return;
-    }
     setInviteBusy(true);
     setInviteMsg('');
     try {
-      // المدير يعيّن كلمة المرور من حسابه؛ لا تُحفظ في الواجهة بعد مشاركة الدعوة.
-      await api.patch(`/staff/${target.id}`, { password: invitePassword });
-      const text =
-        `دعوة للدخول إلى ${BRAND.full}\n` +
-        `رابط الاستضافة: ${inviteBase}\n` +
-        `اسم المستخدم: ${target.username}\n` +
-        `كلمة المرور: ${invitePassword}\n` +
-        `افتح الرابط أو تطبيق الجوال، وأدخل بيانات الدخول أعلاه.`;
+      const res = await api.post(`/staff/${target.id}/invite`, {
+        server: inviteBase,
+        tunnel: remote?.running?.url || '',
+        office: serverInfo?.office || '',
+      });
+      const text = String(res?.message || '');
+      if (!text) throw new Error('لم يُرجع الخادم رسالة الدعوة');
       setInviteText(text);
       let shared = false;
       if (navigator.share) {
@@ -171,7 +157,7 @@ export default function Settings() {
           shared = true;
         } catch (e: any) {
           if (e?.name === 'AbortError') {
-            setInviteMsg('حُفظت كلمة المرور، لكن أُلغيت المشاركة. انسخ الدعوة الظاهرة أدناه أو أعد المحاولة.');
+            setInviteMsg('أُلغيت المشاركة. رمز الدعوة ظاهر أدناه ويمكنك نسخه وإرساله يدويًا.');
             setInviteBusy(false);
             return;
           }
@@ -183,20 +169,14 @@ export default function Settings() {
           await navigator.clipboard.writeText(text);
           copied = true;
         } catch {
-          /* المتصفح قد يمنع الحافظة — نُبقي كلمة المرور ظاهرة للنسخ اليدوي */
+          /* المتصفح قد يمنع الحافظة — نُبقي الرسالة ظاهرة للنسخ اليدوي */
         }
       }
-      if (shared || copied) {
-        setInviteMsg(
-          shared
-            ? 'أُرسلت الدعوة بكلمة المرور. اطلب من المحامي تغييرها بعد أول دخول.'
-            : 'نُسخت الدعوة (الرابط واسم المستخدم وكلمة المرور) — أرسلها للمحامي بالطريقة التي تفضّلها.'
-        );
-        setInvitePassword('');
-        setInviteText('');
-      } else {
-        setInviteMsg('حُفظت كلمة المرور، لكن تعذّرت المشاركة التلقائية. انسخ الدعوة الظاهرة أدناه وأرسلها للمحامي.');
-      }
+      setInviteMsg(
+        shared || copied
+          ? 'أُرسلت دعوة برمز لمرة واحدة. يضع المحامي كلمة مروره عند فتح الرابط، والرمز ينتهي بعد وقت قصير.'
+          : 'تعذّرت المشاركة التلقائية. انسخ رسالة الدعوة الظاهرة أدناه وأرسلها للمحامي.'
+      );
     } catch (e: any) {
       setInviteMsg(e?.message || 'تعذّر تجهيز الدعوة.');
     } finally {
@@ -354,6 +334,11 @@ export default function Settings() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'فشلت الاستعادة');
       setZipMsg(`تمت الاستعادة بنجاح. ${data.note || ''}`);
+      setZipBusy(false);
+      if (data.key_recovery_required) {
+        /* لا نعيد التحميل حتى يستورد المدير المفتاح في اللوحة أدناه ويفحص العينة. */
+        return;
+      }
       setTimeout(() => window.location.reload(), 1800);
     } catch (e: any) {
       setZipMsg(e.message);
@@ -1004,8 +989,8 @@ export default function Settings() {
                   <div className="remote-qr">
                     <img className="qr-image" src={remote.qr} alt="رمز QR للوصول إلى تطبيق الجوال" />
                     <div className="muted small">
-                      يمسحه المحامي بكاميرا الجوال مباشرة (بلا التقاط صورة) فيُضبط عنوان الاستضافة، ثم يدخل باسمه
-                      وكلمة المرور التي أرسلتها له.
+                      يمسحه المحامي بكاميرا الجوال مباشرة (بلا التقاط صورة) فيُضبط عنوان الاستضافة، ثم يفتح دعوة
+                      برمز لمرة واحدة ويضع كلمة مروره بنفسه.
                     </div>
                   </div>
                 )}
@@ -1079,8 +1064,8 @@ export default function Settings() {
               </span>
             </header>
             <p className="muted small">
-              يعيّن مدير المكتب كلمة مرور المحامي ثم يشاركها معه مع رابط الاستضافة. يدخل المحامي من الرابط أو
-              يمسح الباركود من شاشة الاتصال — والباركود يُقرأ بكاميرا مباشرة دون تصوير.
+              يولّد مدير المكتب رمز دعوة عشوائيًا لمرة واحدة، صالحًا لمدة قصيرة، ويشاركه مع رابط الاستضافة. لا تحمل
+              الرسالة أو الرابط أي كلمة مرور؛ المحامي يضع كلمة مروره عند فتح الدعوة لأول مرة.
             </p>
             <label>
               رابط الاستضافة المُرسَل
@@ -1096,8 +1081,8 @@ export default function Settings() {
               <div className="remote-qr">
                 <img className="qr-image" src={inviteQr} alt="باركود ربط تطبيق المحامي بالاستضافة" />
                 <div className="muted small">
-                  اعرض هذا الباركود للمحامي ليمسحه من شاشة «ربط الهاتف» — قراءة مباشرة بالكاميرا دون تصوير. يبقى
-                  عليه إدخال اسم المستخدم وكلمة المرور اللذين سترسلهما له.
+                  اعرض هذا الباركود للمحامي ليمسحه من شاشة «ربط الهاتف» — قراءة مباشرة بالكاميرا دون تصوير. بعدها
+                  أرسل له دعوة برمز لمرة واحدة ليضع كلمة مروره بنفسه.
                 </div>
               </div>
             )}
@@ -1116,28 +1101,14 @@ export default function Settings() {
                     ))}
                   </select>
                 </label>
-                <label>
-                  كلمة المرور
-                  <input
-                    type="password"
-                    value={invitePassword}
-                    onChange={(e) => setInvitePassword(e.target.value)}
-                    autoComplete="new-password"
-                    minLength={8}
-                    placeholder="8 أحرف على الأقل"
-                  />
-                </label>
                 <div className="span-2 actions">
-                  <button type="button" className="btn ghost small" onClick={generateInvitePassword}>
-                    توليد كلمة مرور
-                  </button>
                   <button
                     type="button"
                     className="btn primary small"
                     onClick={shareInvite}
-                    disabled={inviteBusy || !inviteId || invitePassword.length < 8 || !inviteBase}
+                    disabled={inviteBusy || !inviteId || !inviteBase}
                   >
-                    {inviteBusy ? 'جارٍ التجهيز…' : 'حفظ ومشاركة الدعوة'}
+                    {inviteBusy ? 'جارٍ التجهيز…' : 'توليد دعوة لمرة واحدة ومشاركتها'}
                   </button>
                 </div>
               </div>
@@ -1160,7 +1131,8 @@ export default function Settings() {
               </label>
             )}
             <p className="muted small">
-              لا تُخزَّن كلمة المرور كنص في النظام؛ تُحفظ كبصمة على الخادم فقط، وتُرسل مرة واحدة عند المشاركة.
+              يُحفظ على الخادم بصمة الرمز فقط، وينتهي بعد ٣٠ دقيقة أو بعد أول استخدام. لا تُخزَّن كلمة مرور العضو ولا
+              تُرسل في الرسالة.
             </p>
           </div>
 
@@ -1476,6 +1448,8 @@ export default function Settings() {
             تُقبل الاستعادة كما هي.
           </p>
         </div>
+
+        <KeyRecoveryPanel onImported={() => setZipMsg('استُورد مفتاح التشفير وفحصت عينة المستندات. أعد تشغيل الخادم بعد التأكد من عمل الملفات.')} />
 
         <CloudBackups />
 

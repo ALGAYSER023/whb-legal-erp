@@ -15,10 +15,10 @@ import {
 
 type Prepared = Awaited<ReturnType<typeof prepare>>;
 
-async function prepare() {
+async function prepare(passphrase: string) {
   const engine = await loadLocalEngine();
   const [database, documents] = await Promise.all([
-    createDatabaseBackup(engine),
+    createDatabaseBackup(engine, passphrase),
     createDocumentsBackup(engine),
   ]);
   return { engine, database, documents };
@@ -26,8 +26,9 @@ async function prepare() {
 
 /**
  * النسخ الاحتياطي المستقل داخل تطبيق أندرويد:
- * القاعدة والمفتاح في ملف واحد، والمستندات في ZIP، مع حفظ في Downloads
- * ومشاركة عبر Telegram أو Google Drive. الاستعادة تتحقق من البصمات أولًا.
+ * قاعدة البيانات ومفتاح المستندات مغلّفًا داخل ملف مشفّر بكلمة سر، والمستندات
+ * في ZIP، مع حفظ في Downloads ومشاركة عبر Telegram أو Google Drive.
+ * الاستعادة تتحقق من كلمة السر والبصمات قبل الكتابة.
  */
 export default function StandaloneBackup() {
   if (!localEngineEnabled()) return null;
@@ -39,6 +40,15 @@ function BackupPanel() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [stats, setStats] = useState<Prepared['database']['stats'] | null>(null);
+  const [passphrase, setPassphrase] = useState('');
+
+  const requirePassphrase = (): boolean => {
+    if (passphrase.length < 12) {
+      setError('كلمة سر النسخة يجب أن تكون 12 حرفًا على الأقل — بدونها لا يمكن استعادة النسخة');
+      return false;
+    }
+    return true;
+  };
 
   const run = async (kind: string, action: () => Promise<void>) => {
     setBusy(kind);
@@ -53,10 +63,11 @@ function BackupPanel() {
     }
   };
 
-  const exportDatabase = () =>
-    run('db-export', async () => {
+  const exportDatabase = () => {
+    if (!requirePassphrase()) return;
+    return run('db-export', async () => {
       const engine = await loadLocalEngine();
-      const backup = await createDatabaseBackup(engine);
+      const backup = await createDatabaseBackup(engine, passphrase);
       setStats(backup.stats);
       const saved = await saveBackupToDownloads(
         new TextEncoder().encode(backup.text),
@@ -64,11 +75,12 @@ function BackupPanel() {
         'application/json'
       );
       setMessage(
-        `✓ حُفظت قاعدة البيانات والمفاتيح (${Math.round(new TextEncoder().encode(backup.text).length / 1024)} ك.ب) في ${
+        `✓ حُفظت قاعدة البيانات المشفّرة (${Math.round(new TextEncoder().encode(backup.text).length / 1024)} ك.ب) في ${
           saved.location || 'Downloads'
-        }.`
+        }. احفظ كلمة السر — لا يمكن فتح النسخة بدونها.`
       );
     });
+  };
 
   const exportDocuments = () =>
     run('docs-export', async () => {
@@ -82,9 +94,10 @@ function BackupPanel() {
       );
     });
 
-  const share = (target: 'telegram' | 'drive') =>
-    run(`share-${target}`, async () => {
-      const bundle = await prepare();
+  const share = (target: 'telegram' | 'drive') => {
+    if (!requirePassphrase()) return;
+    return run(`share-${target}`, async () => {
+      const bundle = await prepare(passphrase);
       setStats(bundle.database.stats);
       const result = await shareBackupFiles(
         [
@@ -104,16 +117,21 @@ function BackupPanel() {
       );
       setMessage(
         result.mode === 'shared'
-          ? `✓ أُرسلت النسخة (القاعدة والمفاتيح + ${bundle.documents.count} مستندًا) إلى ${
+          ? `✓ أُرسلت النسخة (القاعدة المشفّرة + ${bundle.documents.count} مستندًا) إلى ${
               target === 'telegram' ? 'Telegram' : 'Google Drive'
             }.`
           : 'المشاركة غير مدعومة في هذا المتصفح — نُزّلت النسختان إلى Downloads.'
       );
     });
+  };
 
-  const restoreDatabase = (file: File | null) =>
-    run('db-restore', async () => {
-      if (!file) return;
+  const restoreDatabase = (file: File | null) => {
+    if (!file) return;
+    if (passphrase.length < 12) {
+      setError('أدخل كلمة سر النسخة (12 حرفًا على الأقل) قبل الاستعادة');
+      return;
+    }
+    return run('db-restore', async () => {
       if (
         !window.confirm(
           'سيُستبدل محتوى قاعدة البيانات الحالية ببيانات النسخة، وتُستعاد مفاتيح التشفير. تُنشأ نسخة أمان تلقائية قبل الاستبدال. هل تريد المتابعة؟'
@@ -123,8 +141,8 @@ function BackupPanel() {
       }
       const text = await file.text();
       const engine = await loadLocalEngine();
-      const safety = await createDatabaseBackup(engine);
-      const result = await restoreDatabaseBackup(engine, text);
+      const safety = await createDatabaseBackup(engine, passphrase);
+      const result = await restoreDatabaseBackup(engine, text, passphrase);
       /* أي طلبات ميدانية معلّقة تخص القاعدة القديمة لا تُعاد على القاعدة المستعادة */
       try {
         indexedDB.deleteDatabase('whb-lex-offline');
@@ -133,11 +151,12 @@ function BackupPanel() {
       }
       setStats(result.stats);
       setMessage(
-        `✓ استُعيدت قاعدة البيانات والمفاتيح (${result.stats.cases} قضية، ${result.stats.documents} مستندًا). ` +
+        `✓ استُعيدت قاعدة البيانات ومفتاح المستندات (${result.stats.cases} قضية، ${result.stats.documents} مستندًا). ` +
           `نسخة الأمان: ${safety.fileName}. سيُعاد تشغيل التطبيق.`
       );
       window.setTimeout(() => window.location.reload(), 1800);
     });
+  };
 
   const restoreDocuments = (file: File | null) =>
     run('docs-restore', async () => {
@@ -163,12 +182,29 @@ function BackupPanel() {
         <div>
           <h3>💾 النسخ الاحتياطي المستقل</h3>
           <p className="muted small">
-            يعمل داخل تطبيق أندرويد بلا خادم. القاعدة والمفتاح في ملف واحد، والمستندات في ZIP موثّق ببصمات
-            SHA-256. لا تُرسل النسخ إلى أي خادم.
+            يعمل داخل تطبيق أندرويد بلا خادم. قاعدة البيانات ومفتاح المستندات مغلّفًا داخل ملف مشفّر واحد،
+            والمستندات في ZIP موثّق ببصمات SHA-256. لا تُرسل النسخ إلى أي خادم.
           </p>
         </div>
         <span className="pill">المكتب المستقل</span>
       </header>
+
+      <div className="backup-section">
+        <strong>كلمة سر النسخة</strong>
+        <p className="muted small">
+          إلزامية لتصدير ملف <code>.whbbackup</code> وللاستعادة. بدونها لا يمكن فتح النسخة أو الوصول إلى مفتاح
+          المستندات. استخدم كلمة سر طويلة لا تحتفظ بها مع ملف النسخة.
+        </p>
+        <input
+          type="password"
+          value={passphrase}
+          onChange={(event) => setPassphrase(event.target.value)}
+          placeholder="12 حرفًا على الأقل"
+          autoComplete="new-password"
+          disabled={Boolean(busy)}
+          style={{ width: '100%', maxWidth: 360 }}
+        />
+      </div>
 
       {stats && (
         <div className="backup-stats">
@@ -192,7 +228,7 @@ function BackupPanel() {
         <p className="muted small">احفظ النسخة على الجهاز، ثم انقلها أو شاركها كما تشاء.</p>
         <div className="row-actions">
           <button className="btn primary small" onClick={exportDatabase} disabled={Boolean(busy)}>
-            {busy === 'db-export' ? 'جارٍ التصدير…' : 'تصدير قاعدة البيانات والمفاتيح'}
+            {busy === 'db-export' ? 'جارٍ التصدير…' : 'تصدير قاعدة البيانات المشفّرة'}
           </button>
           <button className="btn ghost small" onClick={exportDocuments} disabled={Boolean(busy)}>
             {busy === 'docs-export' ? 'جارٍ التجهيز…' : 'تصدير ZIP المستندات'}
@@ -202,7 +238,7 @@ function BackupPanel() {
 
       <div className="backup-section">
         <strong>مشاركة النسخة الكاملة</strong>
-        <p className="muted small">تُشارك القاعدة والمفتاح وZIP المستندات معًا عبر تطبيق مثبّت.</p>
+        <p className="muted small">تُشارك القاعدة المشفّرة وZIP المستندات معًا عبر تطبيق مثبّت.</p>
         <div className="row-actions">
           <button className="btn ghost small" onClick={() => share('telegram')} disabled={Boolean(busy)}>
             {busy === 'share-telegram' ? 'جارٍ المشاركة…' : 'مشاركة إلى Telegram'}
@@ -216,9 +252,9 @@ function BackupPanel() {
       <div className="backup-section">
         <strong>استرجاع</strong>
         <p className="muted small">
-          على جهاز جديد: استرجع قاعدة البيانات والمفاتيح أولًا (ثم يُعاد التشغيل)، وبعدها استرجع ZIP المستندات.
-          يفتح زر الاسترجاع منتقي ملفات أندرويد، ويمكنك منه اختيار الملف من Downloads أو من حساب Google Drive
-          مباشرة.
+          على جهاز جديد: أدخل كلمة السر، ثم استرجع قاعدة البيانات أولًا (ثم يُعاد التشغيل)، وبعدها استرجع ZIP
+          المستندات. يفتح زر الاسترجاع منتقي ملفات أندرويد، ويمكنك منه اختيار الملف من Downloads أو من حساب
+          Google Drive مباشرة.
         </p>
         <div className="row-actions">
           <label className={`btn ghost small file-button${busy ? ' disabled' : ''}`}>
@@ -256,8 +292,8 @@ function BackupPanel() {
       {error && <div className="alert small">{error}</div>}
 
       <p className="muted small backup-warning">
-        ⚠ ملف القاعدة يحتوي مفتاح تشفير المستندات. احفظه في مكان آمن، ولا تشاركه مع من لا يملك حق الاطلاع على
-        بيانات المكتب.
+        ⚠ ملف القاعدة مشفّر بكلمة سرك. احفظ كلمة السر في مكان منفصل وآمن؛ بدونها لا يمكن استعادة النسخة أو فك
+        تشفير مفتاح المستندات.
       </p>
     </section>
   );

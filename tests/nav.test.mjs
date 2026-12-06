@@ -16,8 +16,10 @@ test('ترتيب القائمة الجانبية ومسمياتها مطابق �
       'الأرشيف',
       'المكتبة القانونية',
       'المحاسب',
+      'التقارير الإدارية والمالية',
       'السكرتارية',
       'تطبيق الجوال',
+      'سجل التدقيق والرقابة',
       'الإعدادات',
     ]
   );
@@ -55,7 +57,9 @@ test('السكرتارية تضم تبويبين فرعيين بالترتيب',
   assert.equal(navLabel('/drafts'), 'العرائض والمذكرات');
   assert.equal(navLabel('/documents'), 'المستندات');
   assert.equal(navLabel('/finance'), 'المحاسب');
+  assert.equal(navLabel('/reports'), 'التقارير الإدارية والمالية');
   assert.equal(navLabel('/mobile'), 'تطبيق الجوال');
+  assert.equal(navLabel('/audit'), 'سجل التدقيق والرقابة');
   assert.equal(navLabel('/clients/c-1'), 'الموكلون');
   assert.equal(navLabel('/drafts/d-1'), 'العرائض والمذكرات');
 });

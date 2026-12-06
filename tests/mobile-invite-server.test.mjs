@@ -1,6 +1,9 @@
 /**
- * تكامل دعوة الجوال على خادم حقيقي: إنشاء حساب، توليد رسالة الدعوة، فك الرمز،
- * ثم الدخول بكلمة المرور الواردة في الرسالة (وإعادة توليد كلمة مرور عند الطلب).
+ * تكامل دعوة الجوال على خادم حقيقي:
+ * - إنشاء حساب بلا كلمة مرور.
+ * - توليد رمز لمرة واحدة لا يحتوي كلمة مرور.
+ * - فتح الدعوة ثم وضع كلمة المرور من العضو.
+ * - رفض إعادة الاستخدام وإبطال الدعوة السابقة عند توليد دعوة جديدة.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,8 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
 import { encodeLicense } from '../server/license-format.js';
-import { openInvite } from '../shared/invite-code.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEST_HARDWARE_ID = 'WHB-1111-2222-3333-4444-5555';
@@ -70,7 +73,7 @@ function makeLicense(dataDir) {
   return { publicKeyFile, licenseFile };
 }
 
-test('دعوة الجوال: الرسالة تحمل رابطًا يفك إلى الخادم وكلمة المرور الصالحة', { timeout: 120000 }, async () => {
+test('دعوة الجوال: رمز لمرة واحدة، بلا كلمة مرور، والعضو يضعها عند الفتح', { timeout: 120000 }, async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'whb-invite-e2e-'));
   const logs = [];
   let child;
@@ -120,68 +123,139 @@ test('دعوة الجوال: الرسالة تحمل رابطًا يفك إلى 
       return { status: res.status, data: text ? JSON.parse(text) : null };
     };
 
+    // حساب جديد بلا كلمة مرور: لا شيء يمكن تسجيل الدخول به قبل الدعوة.
     const created = await call('POST', '/api/staff', {
       name: 'أحمد المحامي',
       username: 'invite_lawyer',
       role: 'lawyer',
-      password: 'First-Pass!2026',
       active: 1,
       modules: ['clients', 'cases', 'hearings'],
     });
     assert.equal(created.status, 201, JSON.stringify(created.data));
+    assert.equal(created.data.invite_required, true);
 
-    const invited = await call('POST', `/api/staff/${created.data.id}/invite`, {
-      server: base,
-      tunnel: 'https://office-tunnel.example.com',
+    const invitedA = await call('POST', `/api/staff/${created.data.id}/invite`, { server: base });
+    assert.equal(invitedA.status, 200, JSON.stringify(invitedA.data));
+    assert.equal('password' in invitedA.data, false);
+    assert.ok(invitedA.data.expires_at);
+    assert.ok(Date.parse(invitedA.data.expires_at) > Date.now());
+    assert.ok(Date.parse(invitedA.data.expires_at) <= Date.now() + 31 * 60 * 1000);
+    assert.match(invitedA.data.deep_link, /^whblex:\/\/login\?server=.*&invite=/);
+    assert.match(invitedA.data.web_link, new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\/invite\\?invite=`));
+    assert.doesNotMatch(invitedA.data.message, /كلمة المرور:\s*\S+/);
+    assert.doesNotMatch(invitedA.data.message, /Whb-/);
+
+    const deepA = new URL(invitedA.data.deep_link);
+    const tokenA = deepA.searchParams.get('invite');
+    assert.ok(tokenA && tokenA.length >= 16);
+    assert.equal(deepA.searchParams.get('server'), base);
+
+    // فتح الدعوة لا يحتاج جلسة، ولا يعيد أي كلمة مرور.
+    const peek = await fetch(`${base}/api/auth/invite?token=${encodeURIComponent(tokenA)}`);
+    const peekText = await peek.text();
+    assert.equal(peek.status, 200, peekText);
+    const peekData = JSON.parse(peekText);
+    assert.equal(peekData.username, 'invite_lawyer');
+    assert.equal(peekData.role, 'lawyer');
+    assert.equal('password' in peekData, false);
+
+    // دعوة جديدة تلغي القديمة قبل استخدامها.
+    const invitedB = await call('POST', `/api/staff/${created.data.id}/invite`, { server: base });
+    assert.equal(invitedB.status, 200, JSON.stringify(invitedB.data));
+    const tokenB = new URL(invitedB.data.deep_link).searchParams.get('invite');
+    const stalePeek = await fetch(`${base}/api/auth/invite?token=${encodeURIComponent(tokenA)}`);
+    assert.equal(stalePeek.status, 410);
+
+    const staleAccept = await fetch(`${base}/api/auth/invite/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: base },
+      body: JSON.stringify({ token: tokenA, password: 'Stale-Pass!2026', device: true }),
     });
-    assert.equal(invited.status, 200, JSON.stringify(invited.data));
-    assert.match(invited.data.deep_link, /^whblex:\/\/login\?config=/);
-    assert.match(invited.data.message, /invite_lawyer/);
-    assert.match(invited.data.message, new RegExp(invited.data.password.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.equal(staleAccept.status, 410);
 
-    const config = decodeURIComponent(invited.data.deep_link.split('config=')[1]);
-    const opened = await openInvite(config);
-    assert.ok(opened, 'تعذر فك رمز الدعوة');
-    assert.equal(opened.s, base);
-    assert.equal(opened.t, 'https://office-tunnel.example.com');
-    assert.equal(opened.u, 'invite_lawyer');
-    assert.equal(opened.r, 'lawyer');
-    assert.deepEqual(opened.m, ['clients', 'cases', 'hearings']);
-    assert.equal(opened.p, invited.data.password);
-    assert.equal(opened.o, 'Invite Test Office');
+    // انتهاء الصلاحية: نفس الرمز يُرفض بعد تجاوز وقته.
+    const localDb = new Database(path.join(dataDir, 'whb-legal.db'));
+    localDb
+      .prepare('UPDATE login_invites SET expires_at = ? WHERE token_hash = ?')
+      .run('2000-01-01T00:00:00.000Z', crypto.createHash('sha256').update(tokenB).digest('hex'));
+    localDb.close();
+    const expiredPeek = await fetch(`${base}/api/auth/invite?token=${encodeURIComponent(tokenB)}`);
+    assert.equal(expiredPeek.status, 410);
+    const expiredAccept = await fetch(`${base}/api/auth/invite/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: base },
+      body: JSON.stringify({ token: tokenB, password: 'Expired-Pass!2026', device: true }),
+    });
+    assert.equal(expiredAccept.status, 410);
 
-    // كلمة المرور الواردة في الرسالة تعمل فعلًا على الخادم.
+    // العضو يضع كلمة مروره بنفسه، ويحصل على جلسة جهاز.
+    const invitedB2 = await call('POST', `/api/staff/${created.data.id}/invite`, { server: base });
+    assert.equal(invitedB2.status, 200, JSON.stringify(invitedB2.data));
+    const tokenB2 = new URL(invitedB2.data.deep_link).searchParams.get('invite');
+    const accepted = await fetch(`${base}/api/auth/invite/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: base },
+      body: JSON.stringify({ token: tokenB2, password: 'First-Pass!2026', device: true }),
+    });
+    const acceptedText = await accepted.text();
+    assert.equal(accepted.status, 200, acceptedText);
+    const acceptedData = JSON.parse(acceptedText);
+    assert.equal(acceptedData.user.username, 'invite_lawyer');
+    assert.ok(acceptedData.token, 'لم يُصدر الخادم رمز جهاز');
+
     const login = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: base },
-      body: JSON.stringify({ username: opened.u, password: opened.p, device: true }),
+      body: JSON.stringify({ username: 'invite_lawyer', password: 'First-Pass!2026', device: true }),
     });
-    const loginText = await login.text();
-    assert.equal(login.status, 200, loginText);
-    const session = JSON.parse(loginText);
-    assert.ok(session.token, 'لم يُصدر الخادم رمز جهاز');
+    assert.equal(login.status, 200, await login.text());
 
-    // دعوة جديدة بلا كلمة مرور: تولّد كلمة مرور بديلة وتصبح هي الصالحة.
-    const again = await call('POST', `/api/staff/${created.data.id}/invite`, { server: base });
-    assert.equal(again.status, 200, JSON.stringify(again.data));
-    assert.notEqual(again.data.password, opened.p);
+    // الرمز صالح مرة واحدة فقط.
+    const reused = await fetch(`${base}/api/auth/invite/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: base },
+      body: JSON.stringify({ token: tokenB2, password: 'Another-Pass!2026', device: true }),
+    });
+    assert.equal(reused.status, 410);
+
+    // دعوة جديدة بعد الاستخدام تعيد تعيين كلمة المرور وتُبطل الجلسات القديمة.
+    const invitedC = await call('POST', `/api/staff/${created.data.id}/invite`, { server: base });
+    assert.equal(invitedC.status, 200, JSON.stringify(invitedC.data));
+    const tokenC = new URL(invitedC.data.deep_link).searchParams.get('invite');
+    const acceptedC = await fetch(`${base}/api/auth/invite/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: base },
+      body: JSON.stringify({ token: tokenC, password: 'Second-Pass!2026', device: true }),
+    });
+    assert.equal(acceptedC.status, 200, await acceptedC.text());
+
+    const oldSession = await fetch(`${base}/api/bootstrap`, {
+      headers: { Authorization: `Bearer ${acceptedData.token}` },
+    });
+    assert.equal(oldSession.status, 401);
+
     const oldLogin = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: base },
-      body: JSON.stringify({ username: 'invite_lawyer', password: opened.p, device: true }),
+      body: JSON.stringify({ username: 'invite_lawyer', password: 'First-Pass!2026', device: true }),
     });
     assert.equal(oldLogin.status, 401);
     const newLogin = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: base },
-      body: JSON.stringify({ username: 'invite_lawyer', password: again.data.password, device: true }),
+      body: JSON.stringify({ username: 'invite_lawyer', password: 'Second-Pass!2026', device: true }),
     });
     assert.equal(newLogin.status, 200);
+    const newLoginData = await newLogin.json();
 
     // غير المدير لا يستطيع توليد دعوة.
     const denied = await fetch(`${base}/api/staff/${created.data.id}/invite`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: base, Authorization: `Bearer ${session.token}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: base,
+        Authorization: `Bearer ${newLoginData.token}`,
+      },
       body: JSON.stringify({ server: base }),
     });
     assert.equal(denied.status, 403);

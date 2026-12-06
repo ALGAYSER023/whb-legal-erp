@@ -10,6 +10,302 @@ const apiBase = () => {
   return server ? `${server}/api` : '/api';
 };
 
+/**
+ * رموز روابط قصيرة العمر. لا تُستخدم كجلسة: الخادم يقبلها فقط في GET/HEAD
+ * وعلى المسار نفسه (مع الاستعلام) الذي صدرت له، ولا يقبلها في Authorization.
+ * تُجلب مسبقًا وتُجدَّد قبل الانتهاء حتى تبقى روابط الملفات والطباعة تعمل.
+ */
+const ACCESS_LINK_PARAM = 'whb_link';
+const accessTokenCache = new Map<string, { token: string; expiresAt: number }>();
+const accessTokenRequests = new Map<string, Promise<string>>();
+let accessTokenEpoch = 0;
+let accessTokenRefresh: Promise<void> | null = null;
+let nativeWindowOpen: typeof window.open | null = null;
+let accessLinkHandlerInstalled = false;
+
+function accessTokenFor(path: string): string {
+  const item = accessTokenCache.get(path);
+  if (!item || item.expiresAt <= Date.now() + 5000) return '';
+  return item.token;
+}
+
+function accessPathKey(url: URL): string {
+  return `${url.pathname}${url.search}`;
+}
+
+function withAccessToken(full: string): string {
+  const base = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
+  const url = new URL(full, base);
+  url.searchParams.delete('access_token');
+  const token = accessTokenFor(accessPathKey(url));
+  if (token) url.searchParams.set('access_token', token);
+  return url.toString();
+}
+
+function isPrintPath(pathname: string): boolean {
+  return /(?:^|\/)(?:print|voucher|docx|export|approved|cover)(?:\/|$)/.test(pathname);
+}
+
+function isAccessPath(pathname: string): boolean {
+  return pathname.startsWith('/api/files/') || (pathname.startsWith('/api/') && isPrintPath(pathname));
+}
+
+async function issueAccessToken(path: string, epoch: number): Promise<string> {
+  const device = getDeviceToken();
+  if (!device) return '';
+  const res = await fetch(`${apiBase()}/access-token`, {
+    method: 'POST',
+    credentials: 'omit',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${device}`,
+    },
+    body: JSON.stringify({ path }),
+  });
+  if (!res.ok) throw new Error(`access token ${path}: ${res.status}`);
+  const data = await res.json();
+  if (!data?.token) throw new Error(`access token ${path}: empty`);
+  if (epoch !== accessTokenEpoch) return '';
+  const expiresAt = Date.parse(data.expires_at) || Date.now() + 5 * 60 * 1000;
+  accessTokenCache.set(path, { token: String(data.token), expiresAt });
+  return String(data.token);
+}
+
+/** طلب واحد لكل مسار حتى لو نقر المستخدم مرتين أو طلبت الصورة والرابط معًا. */
+function requestAccessToken(path: string): Promise<string> {
+  const current = accessTokenFor(path);
+  if (current) return Promise.resolve(current);
+  const pending = accessTokenRequests.get(path);
+  if (pending) return pending;
+  if (!getDeviceToken()) return Promise.resolve('');
+  const request = issueAccessToken(path, accessTokenEpoch);
+  let tracked: Promise<string>;
+  tracked = request.finally(() => {
+    if (accessTokenRequests.get(path) === tracked) accessTokenRequests.delete(path);
+  });
+  accessTokenRequests.set(path, tracked);
+  return tracked;
+}
+
+/** يضمن رمزًا صالحًا للمسار نفسه عند النقر، بدل الاعتماد على نسخة قديمة داخل رابط مبني مسبقًا. */
+async function ensureAccessToken(path: string): Promise<string> {
+  const current = accessTokenFor(path);
+  if (current) return current;
+  if (!getDeviceToken()) return '';
+  if (accessTokenRefresh) {
+    await accessTokenRefresh.catch(() => undefined);
+    const afterRefresh = accessTokenFor(path);
+    if (afterRefresh) return afterRefresh;
+  }
+  try {
+    const token = await requestAccessToken(path);
+    applyAccessTokensToDom();
+    return token;
+  } catch {
+    return '';
+  }
+}
+
+export function clearAccessTokens(): void {
+  accessTokenEpoch += 1;
+  accessTokenCache.clear();
+  accessTokenRequests.clear();
+  applyAccessTokensToDom();
+}
+
+export async function refreshAccessTokens(): Promise<void> {
+  if (!getDeviceToken()) {
+    clearAccessTokens();
+    return;
+  }
+  if (accessTokenRefresh) return accessTokenRefresh;
+  const paths = collectAccessPaths(document);
+  if (!paths.size) {
+    applyAccessTokensToDom();
+    return;
+  }
+  accessTokenRefresh = Promise.all(
+    [...paths].map((path) => requestAccessToken(path).catch(() => ''))
+  )
+    .then(() => {
+      applyAccessTokensToDom();
+    })
+    .catch(() => {
+      // يبقى الرمز السابق إن كان ما زال صالحًا؛ وإلا تعمل الروابط بالكوكي
+      // على الويب فقط، أما التطبيق الأصلي فيحتاج اتصالًا لإصدار الرمز.
+    })
+    .finally(() => {
+      accessTokenRefresh = null;
+    });
+  return accessTokenRefresh;
+}
+
+type AccessLinkInfo = { path: string; url: URL };
+
+/** يتعرّف على روابط الملفات والطباعة القديمة والجديدة، حتى لو كان رمزها منتهيًا. */
+function accessLinkInfo(raw: string): AccessLinkInfo | null {
+  if (typeof window === 'undefined') return null;
+  let url: URL;
+  try {
+    url = new URL(raw, window.location.href);
+  } catch {
+    return null;
+  }
+  if (!isAccessPath(url.pathname)) return null;
+  url.searchParams.delete('access_token');
+  return { path: accessPathKey(url), url };
+}
+
+function buildResolvedAccessUrl(info: AccessLinkInfo, token: string): string {
+  const url = new URL(info.url.toString());
+  url.searchParams.delete(ACCESS_LINK_PARAM);
+  url.searchParams.delete('access_token');
+  if (token) url.searchParams.set('access_token', token);
+  return url.toString();
+}
+
+/** يجمع مسارات الملفات والطباعة الظاهرة في DOM، بلا أي فئة عامة. */
+function collectAccessPaths(root: ParentNode): Set<string> {
+  const paths = new Set<string>();
+  const add = (element: Element) => {
+    const attribute = element.tagName === 'A' ? 'href' : 'src';
+    const raw = element.getAttribute(attribute);
+    if (!raw) return;
+    const info = accessLinkInfo(raw);
+    if (info) paths.add(info.path);
+  };
+  if (root instanceof Element) add(root);
+  root.querySelectorAll?.('a[href], img[src], iframe[src], source[src]').forEach(add);
+  return paths;
+}
+
+/** يحدّث الروابط الظاهرة (بما فيها الصور والإطارات) بعد كل تجديد. */
+function applyAccessTokensToDom(): void {
+  if (typeof document === 'undefined') return;
+  const elements = document.querySelectorAll<HTMLElement>('a[href], img[src], iframe[src], source[src]');
+  elements.forEach((element) => {
+    const attribute = element.tagName === 'A' ? 'href' : 'src';
+    const raw = element.getAttribute(attribute);
+    if (!raw) return;
+    const info = accessLinkInfo(raw);
+    if (!info) return;
+    const next = buildResolvedAccessUrl(info, accessTokenFor(info.path));
+    try {
+      if (new URL(raw, window.location.href).toString() !== next) element.setAttribute(attribute, next);
+    } catch {
+      /* رابط غير قابل للتحليل */
+    }
+  });
+}
+
+async function prefetchAccessPaths(paths: Set<string>): Promise<void> {
+  if (!getDeviceToken()) return;
+  const missing = [...paths].filter((path) => !accessTokenFor(path));
+  if (!missing.length) return;
+  await Promise.all(missing.map((path) => requestAccessToken(path).catch(() => '')));
+  applyAccessTokensToDom();
+}
+
+function openPlaceholder(target: string, features?: string): Window | null {
+  if (!nativeWindowOpen) return null;
+  const cleanFeatures = String(features || '')
+    .replace(/\b(noopener|noreferrer)\b/gi, '')
+    .replace(/,\s*,/g, ',')
+    .replace(/^,|,$/g, '');
+  return nativeWindowOpen('about:blank', target || '_blank', cleanFeatures);
+}
+
+async function resolveAndOpen(
+  info: AccessLinkInfo,
+  raw: string,
+  target: string,
+  features: string | undefined,
+  placeholder: Window | null
+): Promise<void> {
+  try {
+    const token = await ensureAccessToken(info.path);
+    const destination = buildResolvedAccessUrl(info, token);
+    if (placeholder && !placeholder.closed) {
+      try {
+        placeholder.opener = null;
+      } catch {
+        /* بعض المتصفحات تمنع تعديل opener */
+      }
+      placeholder.location.replace(destination);
+      return;
+    }
+    window.location.assign(destination);
+  } catch {
+    if (placeholder && !placeholder.closed) placeholder.close();
+    try {
+      window.location.assign(raw);
+    } catch {
+      /* لا مسار بديل */
+    }
+  }
+}
+
+function beginAccessOpen(raw: string, target: string, features?: string): Window | null {
+  const info = accessLinkInfo(raw);
+  if (!info) return null;
+  const placeholder = target === '_self' || target === '_top' ? null : openPlaceholder(target, features);
+  void resolveAndOpen(info, raw, target, features, placeholder);
+  return placeholder;
+}
+
+/**
+ * اعتراض واحد لكل التطبيق: روابط `<a>` المبنية مسبقًا ونوافذ `window.open`
+ * تعيد إصدار الرمز عند النقر إن كان منتهيًا، ثم تفتح العنوان الجديد.
+ */
+export function installAccessLinkHandler(): void {
+  if (accessLinkHandlerInstalled || typeof window === 'undefined') return;
+  accessLinkHandlerInstalled = true;
+  nativeWindowOpen = window.open.bind(window);
+
+  window.open = ((url?: string | URL, target?: string, features?: string) => {
+    const raw = typeof url === 'string' ? url : url?.toString() || '';
+    if (raw && accessLinkInfo(raw)) return beginAccessOpen(raw, target || '_blank', features);
+    return nativeWindowOpen!(url as string, target, features);
+  }) as typeof window.open;
+
+  document.addEventListener(
+    'click',
+    (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const element = event.target as Element | null;
+      const anchor = element?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      const raw = anchor.getAttribute('href') || '';
+      if (!accessLinkInfo(raw)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      beginAccessOpen(anchor.href, anchor.target || '_self', undefined);
+    },
+    true
+  );
+
+  // الصور والإطارات تُعرض مباشرة بلا نقر؛ نجهّز رمز كل مسار جديد فور ظهوره.
+  const observer = new MutationObserver((records) => {
+    const paths = new Set<string>();
+    records.forEach((record) => {
+      record.addedNodes.forEach((node) => {
+        if (node instanceof Element) collectAccessPaths(node).forEach((path) => paths.add(path));
+      });
+    });
+    if (paths.size) void prefetchAccessPaths(paths);
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+}
+
 /** رابط مطلق لمسار API — يستخدمه أي fetch لا يمر عبر request() (تنزيل/استعادة) */
 export const apiUrl = (path: string) => apiBase() + (path.startsWith('/') ? path : `/${path}`);
 
@@ -177,14 +473,11 @@ export const api = {
 
 export const printUrl = (path: string) => {
   const base = getServerUrl() ? `${getServerUrl()}/api` : '/api';
-  const token = getDeviceToken();
-  const full = `${base}${path.startsWith('/') ? path : `/${path}`}`;
-  if (!token) return full;
-  return `${full}${full.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(token)}`;
+  return withAccessToken(`${base}${path.startsWith('/') ? path : `/${path}`}`);
 };
 
 export const fileUrl = (key: string) =>
-  `${apiBase()}/files/${key.split('/').map(encodeURIComponent).join('/')}${getDeviceToken() ? `?access_token=${encodeURIComponent(getDeviceToken())}` : ''}`;
+  withAccessToken(`${apiBase()}/files/${key.split('/').map(encodeURIComponent).join('/')}`);
 
 export const uiLocale = () => (getLanguage() === 'en' ? 'en-GB' : 'ar-LY');
 

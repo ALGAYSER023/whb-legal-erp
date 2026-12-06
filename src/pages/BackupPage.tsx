@@ -1,4 +1,5 @@
 import StandaloneBackup from '../components/StandaloneBackup';
+import KeyRecoveryPanel from '../components/KeyRecoveryPanel';
 import AppLockSettings from '../components/AppLockSettings';
 import { readAppMode } from '../lib/app-mode';
 import { localEngineEnabled } from '../lib/local-engine/boot';
@@ -24,13 +25,16 @@ export default function BackupPage() {
       {standalone ? (
         <StandaloneBackup />
       ) : (
-        <section className="card">
-          <h3>النسخ الاحتياطي في وضع عضو الفريق</h3>
-          <p className="muted small">
-            عضو الفريق يعمل على بيانات خادم المكتب. تُدار النسخ الاحتياطية للمكتب من حساب المدير في الإعدادات،
-            ويمكنك هنا حماية التطبيق بكلمة مرور أو بصمة.
-          </p>
-        </section>
+        <>
+          <section className="card">
+            <h3>النسخ الاحتياطي في وضع عضو الفريق</h3>
+            <p className="muted small">
+              عضو الفريق يعمل على بيانات خادم المكتب. تُدار النسخ الاحتياطية للمكتب من حساب المدير في الإعدادات،
+              ويمكنك هنا حماية التطبيق بكلمة مرور أو بصمة.
+            </p>
+          </section>
+          <KeyRecoveryPanel />
+        </>
       )}
 
       <AppLockSettings />

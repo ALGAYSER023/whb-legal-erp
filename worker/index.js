@@ -26,13 +26,14 @@ import {
   ensureArbAssignmentSchema,
   replaceArbSessionAssignments,
 } from './arb-engine.js';
-import { queryTokenAllowed } from '../shared/print-access.js';
 import {
-  sealInvite,
   inviteDeepLink,
   inviteWebLink,
   inviteMessage,
   normalizeInviteServer,
+  normalizeInviteCode,
+  INVITE_CODE_LENGTH,
+  INVITE_TTL_MINUTES,
 } from '../shared/invite-code.js';
 import { handleEstRoutes, handleEstFieldRoutes, ensureEstSchema } from './est-engine.js';
 import {
@@ -47,6 +48,8 @@ import {
 } from './arc-engine.js';
 import { handleLibraryRoutes, ensureLibSchema } from './library-engine.js';
 import { handleClientRoutes } from './clients-extra.js';
+import { handleAuditRoutes } from './audit-extra.js';
+import { handleReportsRoutes } from './reports-extra.js';
 import { handleFinanceRoutes } from './finance-extra.js';
 import { handleDraftRoutes } from './drafts-extra.js';
 import { handleCaseLibraryRoutes } from './cases-library-extra.js';
@@ -204,6 +207,24 @@ async function verifyPassword(password, stored) {
 async function sha256hex(text) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* رموز الدعوة: 24 حرفًا من أبجدية 32 حرفًا = 120 بت عشوائية */
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function newInviteCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(INVITE_CODE_LENGTH));
+  return Array.from(bytes, (byte) => INVITE_ALPHABET[byte % INVITE_ALPHABET.length]).join('');
+}
+
+function inviteModulesFor(target) {
+  let modules = ROLE_PERMS[target.role] || [];
+  try {
+    const parsed = JSON.parse(target.permissions || '{}');
+    if (Array.isArray(parsed?.modules)) modules = parsed.modules;
+  } catch {
+    /* صلاحيات الصفة الافتراضية */
+  }
+  return Array.isArray(modules) ? modules : [];
 }
 
 /* ------------------------------------------------------------------ */
@@ -486,7 +507,7 @@ function withCors(request, res) {
     'Access-Control-Allow-Headers',
     'Authorization, Content-Type, X-Est-Token, X-Backup-Passphrase'
   );
-  out.headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+  out.headers.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, PUT, DELETE, OPTIONS');
   out.headers.set('Access-Control-Max-Age', '600');
   out.headers.append('Vary', 'Origin');
   return out;
@@ -498,20 +519,84 @@ function bearerToken(request) {
   return match ? match[1].trim() : null;
 }
 
-export async function currentUser(request, env) {
-  let token = readCookie(request, SESSION_COOKIE) || bearerToken(request);
-  if (!token && request.method === 'GET') {
-    try {
-      const url = new URL(request.url);
-      // معاينة الملفات ونوافذ الطباعة داخل التطبيق الأصلي لا تستطيع إرسال ترويسة Authorization
-      if (queryTokenAllowed(url.pathname)) {
-        token = url.searchParams.get('access_token') || null;
-      }
-    } catch {
-      /* ignore */
-    }
+/**
+ * رموز وصول قصيرة العمر لروابط الملفات والطباعة فقط.
+ * ليست جلسات: لا تُقبل في Authorization، ولا تصلح إلا لطلب GET/HEAD على المسار
+ * نفسه (بما في ذلك الاستعلام) الذي صدرت له. مدة الصلاحية قصيرة حتى لا يتحول
+ * رابط مسرّب إلى وصول دائم.
+ */
+const ACCESS_TOKEN_TTL_SECONDS = 10 * 60;
+const PRINT_ACCESS_PATH = /\/(?:print|voucher|docx|export|approved|cover)(?:\/|$)/i;
+
+/** فئة المسار تُستخرج من المسار نفسه، ولا تُقبل من العميل. */
+function accessScopeForPath(value) {
+  let path;
+  try {
+    path = new URL(String(value), 'http://access.local').pathname;
+  } catch {
+    return null;
   }
-  if (!token) return null;
+  if (path.startsWith('/api/files/')) return 'files';
+  if (path.startsWith('/api/') && !path.startsWith('/api/files/') && PRINT_ACCESS_PATH.test(path)) return 'print';
+  return null;
+}
+
+/**
+ * مفتاح المسار الكامل: المسار + الاستعلام بعد حذف رمز الوصول وترتيب المعاملات.
+ * ربط الاستعلام يمنع إعادة استخدام رمز طباعة جلسة على جلسة أخرى بالمسار نفسه.
+ */
+function canonicalAccessPath(pathname, search = '') {
+  const params = new URLSearchParams(search);
+  params.delete('access_token');
+  params.sort();
+  const query = params.toString();
+  return `${pathname}${query ? `?${query}` : ''}`;
+}
+
+/** المسار الكامل المخزن يجب أن يطابق طلب GET/HEAD نفسه حرفيًا. */
+function accessTokenAllows(scope, requestPath, tokenPath) {
+  const path = String(requestPath || '');
+  return (
+    typeof tokenPath === 'string' &&
+    tokenPath === path &&
+    accessScopeForPath(path) === scope
+  );
+}
+
+/** يقبل مسار API فقط، ويرفض الروابط المطلقة أو الأجزاء أو رمزًا داخل المسار. */
+function normalizeAccessPath(value) {
+  const raw = String(value || '').trim();
+  if (!raw.startsWith('/api/')) return null;
+  try {
+    const url = new URL(raw, 'http://access.local');
+    if (url.origin !== 'http://access.local' || url.hash || url.searchParams.has('access_token')) return null;
+    return canonicalAccessPath(url.pathname, url.search);
+  } catch {
+    return null;
+  }
+}
+
+async function accessTokenUser(request, env) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null;
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith('/api/')) return null;
+  const raw = url.searchParams.get('access_token');
+  if (!raw) return null;
+  const requestPath = canonicalAccessPath(url.pathname, url.search);
+  const row = await env.DB.prepare(
+    `SELECT u.id, u.name, u.username, u.email, u.role, u.active, u.permissions, u.created_at, t.scope, t.path
+       FROM access_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = ? AND t.expires_at > ? AND u.active = 1`
+  )
+    .bind(await sha256hex(raw), nowIso())
+    .first();
+  if (!row || !accessTokenAllows(row.scope, requestPath, row.path)) return null;
+  return row;
+}
+
+export async function currentUser(request, env) {
+  const token = readCookie(request, SESSION_COOKIE) || bearerToken(request);
+  if (!token) return accessTokenUser(request, env);
   const hash = await sha256hex(token);
   const row = await env.DB.prepare(
     `SELECT u.id, u.name, u.username, u.email, u.role, u.active, u.permissions, u.created_at
@@ -584,6 +669,8 @@ const RESTORE_ORDER = [
   'client_trust_transactions',
   'finance_agreements',
   'finance_charges',
+  'finance_invoices',
+  'finance_invoice_items',
   'finance_transactions',
   'arbitration_cases',
   'arb_cases',
@@ -618,6 +705,7 @@ const RESTORE_ORDER = [
   'currency_rates',
   'schema_migrations',
   'sessions',
+  'login_invites',
 ];
 
 /** تنفيذ جمل D1 على دفعات صغيرة (حد الـ batch في D1) */
@@ -740,6 +828,16 @@ function sameOrigin(request) {
 /* ------------------------------------------------------------------ */
 /* تسجيل العمليات                                                      */
 /* ------------------------------------------------------------------ */
+/** عنوان العميل الفعلي خلف وكيل عكسي، أو local في تشغيل سطح المكتب. */
+function clientIp(request) {
+  const raw =
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For') ||
+    request.headers.get('X-Real-IP') ||
+    '';
+  return String(raw).split(',')[0].trim().slice(0, 80) || 'local';
+}
+
 async function logOperation(env, staff, request, status) {
   try {
     const url = new URL(request.url);
@@ -755,7 +853,7 @@ async function logOperation(env, staff, request, status) {
         request.method,
         url.pathname.slice(0, 200),
         status,
-        request.headers.get('CF-Connecting-IP') || '',
+        clientIp(request),
         (request.headers.get('User-Agent') || '').slice(0, 200),
         nowIso()
       )
@@ -781,12 +879,12 @@ function auditJson(value) {
 }
 
 /** يسجل التغيير ولا يُفشل الطلب إن تعذّر التسجيل */
-async function auditChange(env, staff, { table, recordId, action, before, after }) {
+async function auditChange(env, staff, { table, recordId, action, before, after, ip = '' }) {
   try {
     await env.DB.prepare(
       `INSERT INTO audit_trail
-         (id, table_name, record_id, action, actor_id, actor_name, actor_role, before_json, after_json, at)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`
+         (id, table_name, record_id, action, actor_id, actor_name, actor_role, before_json, after_json, ip, at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`
     )
       .bind(
         uuid(),
@@ -798,6 +896,7 @@ async function auditChange(env, staff, { table, recordId, action, before, after 
         staff?.role || null,
         auditJson(before),
         auditJson(after),
+        ip || null,
         nowIso()
       )
       .run();
@@ -2150,6 +2249,87 @@ async function handleApi(request, env, url) {
   }
 
 
+  /* ---- دعوة فتح الحساب: رمز عشوائي لمرة واحدة، بلا كلمة مرور ---- */
+  if (path === '/api/auth/invite' && method === 'GET') {
+    const token = normalizeInviteCode(new URL(request.url).searchParams.get('token') || '');
+    if (!/^[A-Z2-9]{16,64}$/.test(token)) return err('رمز الدعوة غير صحيح', 400);
+    const row = await env.DB.prepare(
+      `SELECT u.*, i.id AS invite_id, i.expires_at AS invite_expires_at, i.used_at AS invite_used_at
+         FROM login_invites i JOIN users u ON u.id = i.user_id
+        WHERE i.token_hash = ?`
+    )
+      .bind(await sha256hex(token))
+      .first();
+    if (!row) return err('رمز الدعوة غير صحيح أو غير موجود', 404);
+    if (row.invite_used_at) return err('استُخدمت هذه الدعوة مسبقًا — اطلب دعوة جديدة', 410);
+    if (String(row.invite_expires_at) <= nowIso()) return err('انتهت صلاحية الدعوة — اطلب دعوة جديدة', 410);
+    if (!Number(row.active)) return err('الحساب موقوف — تواصل مع مدير المكتب', 403);
+    const officeSettings = await readOfficeSettings(env);
+    return json({
+      ok: true,
+      username: row.username,
+      name: row.name,
+      role: row.role,
+      office: officeSettings.office_name || env.LICENSE?.office || '',
+      modules: inviteModulesFor(row),
+      expires_at: row.invite_expires_at,
+    });
+  }
+
+  if (path === '/api/auth/invite/accept' && method === 'POST') {
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const body = await request.json().catch(() => ({}));
+    const token = normalizeInviteCode(body.token || '');
+    const password = String(body.password || '');
+    if (!/^[A-Z2-9]{16,64}$/.test(token)) return err('رمز الدعوة غير صحيح', 400);
+    if (password.length < 8) return err('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+
+    const row = await env.DB.prepare(
+      `SELECT u.*, i.id AS invite_id, i.expires_at AS invite_expires_at, i.used_at AS invite_used_at
+         FROM login_invites i JOIN users u ON u.id = i.user_id
+        WHERE i.token_hash = ?`
+    )
+      .bind(await sha256hex(token))
+      .first();
+    if (!row) return err('رمز الدعوة غير صحيح أو غير موجود', 404);
+    if (row.invite_used_at) return err('استُخدمت هذه الدعوة مسبقًا — اطلب دعوة جديدة', 410);
+    if (String(row.invite_expires_at) <= nowIso()) return err('انتهت صلاحية الدعوة — اطلب دعوة جديدة', 410);
+    if (!Number(row.active)) return err('الحساب موقوف — تواصل مع مدير المكتب', 403);
+
+    const stamp = nowIso();
+    const claimed = await env.DB.prepare(
+      'UPDATE login_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?'
+    )
+      .bind(stamp, row.invite_id, stamp)
+      .run();
+    if (!Number(claimed?.meta?.changes)) return err('استُخدمت هذه الدعوة مسبقًا — اطلب دعوة جديدة', 410);
+
+    try {
+      await env.DB.batch([
+        env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), row.id),
+        env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id),
+        env.DB.prepare('DELETE FROM access_tokens WHERE user_id = ?').bind(row.id),
+        env.DB.prepare('DELETE FROM login_invites WHERE user_id = ? AND id <> ?').bind(row.id, row.invite_id),
+      ]);
+    } catch (e) {
+      await env.DB.prepare('UPDATE login_invites SET used_at = NULL WHERE id = ?').bind(row.invite_id).run().catch(() => {});
+      throw e;
+    }
+
+    const device = body.device === true;
+    const days = device ? 30 : SESSION_DAYS;
+    const sessionToken = await createSession(request, env, row.id, days);
+    await env.DB.prepare('INSERT INTO notifications (id, text, kind, at, unread) VALUES (?,?,?,?,1)')
+      .bind(uuid(), `فُعّل حساب «${row.name || row.username}» بكلمة مرور اختارها صاحب الحساب`, 'أمان', stamp)
+      .run()
+      .catch(() => {});
+    return json(
+      { ok: true, user: publicUser(row), ...(device ? { token: sessionToken, device: true } : {}) },
+      200,
+      { 'Set-Cookie': cookieHeader(request, sessionToken, days * 86400) }
+    );
+  }
+
   /* ---- التهيئة الأولى (مرة واحدة فقط: لا مدير مسجّل مسبقًا) ---- */
   if (path === '/api/auth/setup' && method === 'POST') {
     if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
@@ -2224,7 +2404,7 @@ async function handleApi(request, env, url) {
     const password = String(body.password || '');
     if (!username || !password) return err('أدخل اسم الدخول وكلمة المرور');
 
-    const ip = request.headers.get('CF-Connecting-IP') || '';
+    const ip = clientIp(request);
     try {
       const fails = await env.DB.prepare(
         "SELECT COUNT(*) AS n FROM login_failures WHERE username = ? AND at > datetime('now','-15 minutes')"
@@ -2324,8 +2504,9 @@ async function handleApi(request, env, url) {
     const stampNow = nowIso();
     await env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE id = ?').bind(stampNow, record.id).run();
     await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), target.id).run();
-    // كل الجلسات القديمة تُبطل بعد تغيير كلمة المرور
+    // كل الجلسات ورموز الروابط القديمة تُبطل بعد تغيير كلمة المرور
     await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id).run();
+    await env.DB.prepare('DELETE FROM access_tokens WHERE user_id = ?').bind(target.id).run().catch(() => {});
     await env.DB.prepare('INSERT INTO notifications (id, text, kind, at, unread) VALUES (?,?,?,?,1)')
       .bind(uuid(), `تم تغيير كلمة مرور «${target.name || target.username}» برمز استعادة`, 'أمان', stampNow)
       .run()
@@ -2335,7 +2516,9 @@ async function handleApi(request, env, url) {
 
   if (path === '/api/auth/logout' && method === 'POST') {
     const token = readCookie(request, SESSION_COOKIE) || bearerToken(request);
+    const user = await currentUser(request, env).catch(() => null);
     if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256hex(token)).run();
+    if (user) await env.DB.prepare('DELETE FROM access_tokens WHERE user_id = ?').bind(user.id).run().catch(() => {});
     return json({ ok: true }, 200, { 'Set-Cookie': cookieHeader(request, '', 0) });
   }
 
@@ -2370,6 +2553,7 @@ async function handleApi(request, env, url) {
     if (password === currentPassword) return err('كلمة المرور الجديدة يجب أن تختلف عن الحالية');
     await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), user.id).run();
     await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
+    await env.DB.prepare('DELETE FROM access_tokens WHERE user_id = ?').bind(user.id).run().catch(() => {});
     const token = await createSession(request, env, user.id);
     return json({ ok: true }, 200, { 'Set-Cookie': cookieHeader(request, token, SESSION_DAYS * 86400) });
   }
@@ -2386,6 +2570,30 @@ async function handleApi(request, env, url) {
 
   if (path === '/api/bootstrap' && method === 'GET') {
     return json({ user: publicUser(user), perms, settings: await readOfficeSettings(env) });
+  }
+
+  /* ---- رموز وصول قصيرة العمر لروابط الملفات والطباعة ---- */
+  if (path === '/api/access-token' && method === 'POST') {
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const body = await request.json().catch(() => ({}));
+    const path = normalizeAccessPath(body.path);
+    const scope = path ? accessScopeForPath(path) : null;
+    if (!path || !scope) return err('مسار الرمز غير مسموح', 400);
+    const token = b64(crypto.getRandomValues(new Uint8Array(32)), true);
+    const expiresAt = new Date(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString();
+    try {
+      // تنظيف الرموز المنتهية لا يوقف إصدار رمز جديد إن فشل.
+      await env.DB.prepare('DELETE FROM access_tokens WHERE expires_at <= ?').bind(nowIso()).run();
+      await env.DB.prepare(
+        'INSERT INTO access_tokens (token_hash, user_id, scope, path, expires_at, created_at) VALUES (?,?,?,?,?,?)'
+      )
+        .bind(await sha256hex(token), user.id, scope, path, expiresAt, nowIso())
+        .run();
+    } catch (e) {
+      console.error('access token issue failed', e && e.message ? e.message : e);
+      return err('تعذّر إصدار رمز الوصول', 500);
+    }
+    return json({ token, scope, path, expires_at: expiresAt, ttl_seconds: ACCESS_TOKEN_TTL_SECONDS });
   }
 
   /* ---- إعدادات المكتب ---- */
@@ -2518,7 +2726,8 @@ async function handleApi(request, env, url) {
     const email = body.email ? String(body.email).trim() : null;
     if (name.length < 3) return err('الاسم قصير جدًا');
     if (username.length < 3) return err('اسم الدخول قصير جدًا');
-    if (password.length < 8) return err('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+    // حساب جديد بلا كلمة مرور: تبقى كلمة المرور غير معروفة حتى يضعها العضو من الدعوة.
+    if (password && password.length < 8) return err('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
     if (!Object.keys(ROLE_LABELS).includes(role)) return err('دور غير صالح');
     if (email && (await emailTaken(env, email))) return err('البريد مستخدم في حساب آخر', 409);
     const exists = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
@@ -2542,7 +2751,7 @@ async function handleApi(request, env, url) {
         name,
         username,
         role,
-        await hashPassword(password),
+        await hashPassword(password || crypto.randomUUID() + crypto.randomUUID()),
         Number(body.active) === 0 ? 0 : 1,
         nowIso(),
         email,
@@ -2558,7 +2767,7 @@ async function handleApi(request, env, url) {
     if (role === 'clerk' && Array.isArray(body.arb_session_ids)) {
       await replaceArbSessionAssignments(env, user.id, id, body.arb_session_ids);
     }
-    return json({ ok: true, id }, 201);
+    return json({ ok: true, id, invite_required: !password }, 201);
   }
 
   /* ---- تكليفات عضو الفريق: ملفات التركة والقضايا العادية ---- */
@@ -2621,7 +2830,7 @@ async function handleApi(request, env, url) {
     return json({ ok: true, ...saved });
   }
 
-  /* ---- دعوة تطبيق الجوال: رابط واتساب عميق + بديل ويب ---- */
+  /* ---- دعوة فتح الحساب: رمز عشوائي لمرة واحدة + بديل ويب، بلا كلمة مرور ---- */
   if (seg[0] === 'api' && seg[1] === 'staff' && seg[2] && seg[3] === 'invite' && method === 'POST') {
     if (user.role !== 'admin') return err('للمدير فقط', 403);
     if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
@@ -2633,54 +2842,42 @@ async function handleApi(request, env, url) {
     if (!target) return err('المستخدم غير موجود', 404);
     if (Number(target.active) === 0) return err('الحساب موقوف — نشّطه قبل إرسال الدعوة', 409);
     const body = await request.json().catch(() => ({}));
-    let password = String(body.password || '');
-    if (password && password.length < 8) return err('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
-    if (!password) {
-      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-      const bytes = crypto.getRandomValues(new Uint8Array(10));
-      password = 'Whb-' + Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
-      await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
-        .bind(await hashPassword(password), target.id)
-        .run();
-    }
-    let modules = ROLE_PERMS[target.role] || [];
-    try {
-      const parsed = JSON.parse(target.permissions || '{}');
-      if (Array.isArray(parsed?.modules)) modules = parsed.modules;
-    } catch {
-      /* صلاحيات الصفة الافتراضية */
-    }
     const requested = new URL(request.url).origin;
     const server =
-      normalizeInviteServer(body.server) || normalizeInviteServer(requested);
+      normalizeInviteServer(body.tunnel) || normalizeInviteServer(body.server) || normalizeInviteServer(requested);
     if (!server) return err('تعذر تحديد عنوان خادم المكتب', 400);
-    const tunnel = normalizeInviteServer(body.tunnel);
     const office = String(body.office || env.LICENSE?.office || '').trim();
-    const code = await sealInvite({
-      s: server,
-      t: tunnel || '',
-      u: target.username,
-      p: password,
-      n: target.name,
-      r: target.role,
-      m: Array.isArray(modules) ? modules : [],
-      o: office,
-    });
+    const code = newInviteCode();
+    const stamp = nowIso();
+    const expiresAt = new Date(Date.now() + INVITE_TTL_MINUTES * 60_000).toISOString();
+
+    // الدعوات السابقة غير المستخدمة تُلغى: دعوة واحدة فعّالة لكل حساب.
+    await env.DB.prepare('UPDATE login_invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL')
+      .bind(stamp, target.id)
+      .run();
+    await env.DB.prepare(
+      `INSERT INTO login_invites (id, user_id, token_hash, expires_at, created_at, created_by)
+       VALUES (?,?,?,?,?,?)`
+    )
+      .bind(uuid(), target.id, await sha256hex(code), expiresAt, stamp, user.id)
+      .run();
+
     return json({
       ok: true,
       username: target.username,
-      password,
       role: target.role,
-      deep_link: inviteDeepLink(code),
+      expires_at: expiresAt,
+      ttl_minutes: INVITE_TTL_MINUTES,
+      deep_link: inviteDeepLink(server, code),
       web_link: inviteWebLink(server, code),
       message: inviteMessage({
         name: target.name,
         username: target.username,
-        password,
         roleLabel: ROLE_LABELS[target.role] || target.role,
         office,
         server,
         code,
+        ttlMinutes: INVITE_TTL_MINUTES,
       }),
     });
   }
@@ -2698,6 +2895,7 @@ async function handleApi(request, env, url) {
         return err('لا يمكن حذف آخر مدير نشط في المكتب', 409);
       }
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
+      await env.DB.prepare('DELETE FROM access_tokens WHERE user_id = ?').bind(id).run().catch(() => {});
       await env.DB.prepare('DELETE FROM est_case_assignments WHERE user_id = ?').bind(id).run();
       await ensureArbAssignmentSchema(env);
       await env.DB.prepare('DELETE FROM arb_session_assignments WHERE user_id = ?').bind(id).run();
@@ -3080,6 +3278,7 @@ async function handleApi(request, env, url) {
     await auditChange(env, user, {
       table: 'hearings',
       recordId: hearing.id,
+      ip: clientIp(request),
       action: 'update',
       before: beforeHearing,
       after: afterHearing,
@@ -3356,6 +3555,7 @@ async function handleApi(request, env, url) {
     await auditChange(env, user, {
       table: 'hearings',
       recordId: hearing.id,
+      ip: clientIp(request),
       action: hearingCreated ? 'create' : 'update',
       before: hearingCreated ? null : beforeHearing,
       after: afterHearing,
@@ -3365,6 +3565,7 @@ async function handleApi(request, env, url) {
       await auditChange(env, user, {
         table: 'case_documents',
         recordId: documentId,
+        ip: clientIp(request),
         action: 'create',
         before: null,
         after: docRow,
@@ -3373,6 +3574,7 @@ async function handleApi(request, env, url) {
     await auditChange(env, user, {
       table: 'sync_imports',
       recordId: packageId,
+      ip: clientIp(request),
       action: 'create',
       before: null,
       after: { package_id: packageId, hearing_id: hearing.id, case_id: caseRow.id, pdf_key: pdfKey },
@@ -3417,6 +3619,7 @@ async function handleApi(request, env, url) {
     await auditChange(env, user, {
       table: 'case_documents',
       recordId: seg[2],
+      ip: clientIp(request),
       action: 'update',
       before: doc,
       after: reviewedDoc,
@@ -3883,7 +4086,7 @@ async function handleApi(request, env, url) {
     return json({ key, size: file.size, mime: file.type || 'application/octet-stream' });
   }
 
-  if (seg[0] === 'api' && seg[1] === 'files' && seg.length > 2 && method === 'GET') {
+  if (seg[0] === 'api' && seg[1] === 'files' && seg.length > 2 && (method === 'GET' || method === 'HEAD')) {
     if (!env.FILES) return err('مخزن الملفات غير مربوط (FILES)', 500);
     const key = decodeURIComponent(seg.slice(2).join('/'));
     const obj = await env.FILES.get(key);
@@ -3903,7 +4106,8 @@ async function handleApi(request, env, url) {
     headers.set('Cache-Control', 'private, max-age=300');
     headers.set('X-Content-Type-Options', 'nosniff');
     headers.set('Content-Disposition', 'inline');
-    return new Response(obj.body, { headers });
+    // HEAD يتحقق من الصلاحية والوجود ويعيد الرؤوس نفسها دون الجسم.
+    return new Response(method === 'HEAD' ? null : obj.body, { headers });
   }
 
   /* ---- مرفقات القضية والموكل: أوليات، وكالات، هويات (R2 → D1) ---- */
@@ -4035,6 +4239,7 @@ async function handleApi(request, env, url) {
           await auditChange(env, user, {
             table: 'case_documents',
             recordId: id,
+            ip: clientIp(request),
             action: 'create',
             before: null,
             after: {
@@ -4095,6 +4300,14 @@ async function handleApi(request, env, url) {
   /* ---- النسخ الاحتياطي الكامل (تدفّق NDJSON) واستعادة على أجزاء ---- */
   if (path === '/api/admin/backup' && method === 'GET') {
     if (user.role !== 'admin') return err('للمدير فقط', 403);
+    await auditChange(env, user, {
+      table: 'backup',
+      recordId: `backup-${today()}`,
+      action: 'export',
+      before: null,
+      after: { format: BACKUP_NDJSON, file: `whb-backup-${today()}.ndjson` },
+      ip: clientIp(request),
+    });
     return new Response(streamFromLines(backupLines(env)), {
       status: 200,
       headers: {
@@ -4446,6 +4659,7 @@ async function handleApi(request, env, url) {
     await auditChange(env, user, {
       table: 'hearings',
       recordId: hearingId,
+      ip: clientIp(request),
       action: 'update',
       before: existing,
       after,
@@ -4539,6 +4753,7 @@ async function handleApi(request, env, url) {
     await auditChange(env, user, {
       table: 'cases',
       recordId: hearing.case_id,
+      ip: clientIp(request),
       action: channel === 'sms' ? 'sms_reminder' : 'whatsapp_reminder',
       before: null,
       after: {
@@ -4664,6 +4879,14 @@ async function handleApi(request, env, url) {
     sameOrigin,
   });
   if (clientAgencyResponse) return clientAgencyResponse;
+
+  /* ---- التقارير الإدارية والمالية — المدير والمحاسب ---- */
+  const reportsResponse = await handleReportsRoutes({ request, env, url, method, seg, user, perms });
+  if (reportsResponse) return reportsResponse;
+
+  /* ---- سجل التدقيق والرقابة — مدير المكتب فقط ---- */
+  const auditResponse = await handleAuditRoutes({ request, env, url, method, seg, user, perms });
+  if (auditResponse) return auditResponse;
 
   const clientResponse = await handleClientRoutes({ request, env, url, path, method, seg, user, perms, sameOrigin });
   if (clientResponse) return clientResponse;
@@ -4980,6 +5203,7 @@ async function handleApi(request, env, url) {
         await auditChange(env, user, {
           table,
           recordId: payload.id,
+          ip: clientIp(request),
           action: 'create',
           before: null,
           after: created,
@@ -5088,6 +5312,7 @@ async function handleApi(request, env, url) {
         await auditChange(env, user, {
           table,
           recordId: id,
+          ip: clientIp(request),
           action: 'update',
           before: existing,
           after: row,
@@ -5118,6 +5343,7 @@ async function handleApi(request, env, url) {
         await auditChange(env, user, {
           table,
           recordId: id,
+          ip: clientIp(request),
           action: 'delete',
           before: existing,
           after: null,
@@ -5165,11 +5391,11 @@ export default {
       if (url.pathname.startsWith('/api/')) {
         if (request.method === 'OPTIONS') return withCors(request, new Response(null, { status: 204 }));
         const res = await handleApi(request, env, url);
-        if (request.method !== 'GET' && url.pathname !== '/api/auth/login' && url.pathname !== '/api/auth/status') {
+        if (!['GET', 'HEAD'].includes(request.method) && url.pathname !== '/api/auth/login' && url.pathname !== '/api/auth/status') {
           const user = await currentUser(request, env).catch(() => null);
           if (user) await logOperation(env, user, request, res.status);
         }
-        const isFileView = request.method === 'GET' && url.pathname.startsWith('/api/files/');
+        const isFileView = (request.method === 'GET' || request.method === 'HEAD') && url.pathname.startsWith('/api/files/');
         return withCors(request, secured(res, { allowFrame: isFileView }));
       }
       let res = await env.ASSETS.fetch(request);

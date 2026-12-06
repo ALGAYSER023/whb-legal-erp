@@ -1,82 +1,64 @@
 /**
- * تطبيق دعوة المكتب: يفك رمز الدعوة من رابط واتساب ويحفظ — بصمت — عنوان
- * خادم المكتب أو نفق الاتصال، وبيانات التحقق المحلية للدور، فيفتح المحامي
- * التطبيق ويسجّل الدخول من أي مكان حتى لو كان خادم المكتب مغلقًا.
+ * دعوة المكتب: رابط عميق أو رابط ويب يحمل رمزًا عشوائيًا لمرة واحدة فقط.
+ * لا يُفك أي رمز هنا ولا تُحفظ كلمة مرور؛ الخادم يتحقق من الرمز عند فتح
+ * شاشة الدعوة، والعضو يضع كلمة مروره بنفسه.
  */
-import { openInvite, inviteDeepLink } from '../../shared/invite-code.js';
-import { isNativeApp, saveOfficeTunnelUrl, saveServerUrl } from './connection';
-import { saveOfflineCredential, saveInviteProfile } from './offline-auth';
+import { inviteDeepLink, normalizeInviteCode, normalizeInviteServer } from '../../shared/invite-code.js';
+import { isNativeApp, saveServerUrl } from './connection';
 
-export type InvitePayload = {
-  v: 1;
-  s: string;
-  t?: string;
-  u: string;
-  p: string;
-  n?: string;
-  r?: string;
-  m?: string[];
-  o?: string;
-  iat?: string;
+export type InviteLink = {
+  server: string;
+  token: string;
 };
 
-/** يستخرج رمز الدعوة من whblex://login?config=… أو https://…/invite?config=… */
-export function inviteCodeFromUrl(href: string): string {
+/** يستخرج عنوان الخادم والرمز من whblex://login?server=…&invite=… أو https://…/invite?invite=… */
+export function parseInviteLink(href: string): InviteLink | null {
   const raw = String(href || '').trim();
-  if (!raw) return '';
+  if (!raw) return null;
   try {
     const url = new URL(raw);
     const isDeep = url.protocol === 'whblex:';
     const isWeb = (url.protocol === 'http:' || url.protocol === 'https:') && /(^|\/)invite\/?$/.test(url.pathname);
-    if (!isDeep && !isWeb) return '';
-    return url.searchParams.get('config') || url.searchParams.get('code') || '';
+    if (!isDeep && !isWeb) return null;
+    const token = normalizeInviteCode(
+      url.searchParams.get('invite') || url.searchParams.get('token') || url.searchParams.get('code') || ''
+    );
+    // روابط الإصدار القديم كانت تحمل كلمة المرور داخل الحمولة المشفّرة؛ لا تُقبل.
+    if (!token || token.startsWith('V1.')) return null;
+    if (!/^[A-Z2-9]{16,64}$/.test(token)) return null;
+    const server = isDeep
+      ? normalizeInviteServer(url.searchParams.get('server') || url.searchParams.get('s') || '')
+      : normalizeInviteServer(url.searchParams.get('server') || url.searchParams.get('s') || '') || url.origin;
+    if (isDeep && !server) return null;
+    return { server, token };
   } catch {
-    return '';
+    return null;
   }
 }
 
-export function deepLinkForCode(code: string): string {
-  return inviteDeepLink(code);
-}
-
-/** يفك الرمز ويحفظ عنوان الخادم وبيانات الدور محليًا. يعيد null إن كان تالفًا. */
-export async function applyInviteCode(code: string): Promise<InvitePayload | null> {
-  const payload = ((await openInvite(code)) as InvitePayload | null) || null;
-  if (!payload) return null;
-  await saveServerUrl(payload.s);
-  if (payload.t) await saveOfficeTunnelUrl(payload.t);
-  await saveOfflineCredential(payload.u, payload.p, payload.o || '');
-  await saveInviteProfile({
-    username: payload.u,
-    name: payload.n || payload.u,
-    role: payload.r || '',
-    modules: Array.isArray(payload.m) ? payload.m : [],
-    office: payload.o || '',
-    server: payload.s,
-  });
-  return payload;
+export function deepLinkForInvite(server: string, token: string): string {
+  return inviteDeepLink(server, token);
 }
 
 /**
- * معالج عام لروابط الدخول: يعمل عند فتح التطبيق من الرابط وعند وصوله وهو مفتوح.
- * يعيد true إذا طُبّقت دعوة فعلًا.
+ * يحفظ عنوان الخادم من الدعوة على الجهاز، ثم يعيد توجيه التطبيق إلى شاشة
+ * وضع كلمة المرور. على الويب تبقى الشاشة على نفس الأصل.
  */
-export async function consumeInviteUrl(href: string): Promise<boolean> {
-  const code = inviteCodeFromUrl(href);
-  if (!code) return false;
-  const payload = await applyInviteCode(code).catch(() => null);
-  return Boolean(payload);
-}
-
-/** داخل التطبيق الأصلي: يحفظ الدعوة ثم يعيد فتح الواجهة على شاشة الدخول */
 export async function handleInviteUrl(href: string): Promise<boolean> {
-  const applied = await consumeInviteUrl(href);
-  if (applied && isNativeApp()) {
+  const link = parseInviteLink(href);
+  if (!link) return false;
+  if (link.server) {
+    const saved = await saveServerUrl(link.server);
+    if (!saved && isNativeApp()) return false;
+  }
+  if (isNativeApp()) {
     try {
-      window.location.replace('/mobile');
+      window.location.replace(
+        `/invite?invite=${encodeURIComponent(link.token)}${link.server ? `&server=${encodeURIComponent(link.server)}` : ''}`
+      );
     } catch {
-      /* ignore */
+      return false;
     }
   }
-  return applied;
+  return true;
 }

@@ -1,6 +1,6 @@
 # وَهْب ليكس | WHB Lex
 
-منظومة إدارة مكاتب المحاماة والترافع الميداني (عربية RTL). تعمل محليًا على جهاز المكتب وشبكته دون إنترنت: خادم Node + SQLite، واجهة React، تطبيق سطح مكتب (Electron/Windows)، وتطبيق أندرويد للمحامي الميداني.
+منظومة إدارة مكاتب المحاماة والترافع الميداني (عربية RTL). تعمل محليًا على جهاز المكتب وشبكته دون إنترنت: واجهة **React 18 + TypeScript + Vite**، وخادم محلي **Node 22 + Hono + @hono/node-server** (وليس Express) يوفر واجهة D1 نفسها فوق **SQLite (better-sqlite3)**، ونفس منطق المسارات يعمل كـ**Cloudflare Worker** على D1. مع تطبيق سطح مكتب (Electron/Windows) وتطبيق أندرويد للمحامي الميداني.
 
 > **نقطة البداية للحالة الراهنة:** [`STATUS.md`](STATUS.md) — ما يعمل، والمخاطر المفتوحة مرتبةً بالشدّة، والقرارات وما ينتظر تحققًا.
 > **للتفاصيل والدليل على كل بند:** [`docs/RISK-REGISTER.md`](docs/RISK-REGISTER.md).
@@ -70,7 +70,8 @@ npm audit --audit-level=high
 |---|---|
 | `whb-legal.db` | قاعدة SQLite بوضع WAL (القضايا، الموكلون، المستخدمون، الجلسات…) |
 | `storage/` | ملفات القضايا مشفّرة AES-256-GCM ساكنًا |
-| `keys/encryption.key`, `keys/system.secret` | مفتاح تشفير الملفات (مغلَّف ببصمة الجهاز) وسر النظام — حساسة، لا تُشارَك |
+| `keys/` | مسار هجرة قديم فقط؛ مفتاح التشفير وسر النظام يعيشان في مخزن مفاتيح نظام التشغيل (DPAPI/Keychain/libsecret) خارج `data/` — لا تنسخ هذا المجلد ولا تشاركه |
+| `keys/key-recovery.json` | علامة غير سرية لآخر تصدير/استيراد لحزمة استعادة المفتاح (البصمة والتوقيت) تُستخدم لتنبيه المدير |
 | `safety/` | نسخ أمان تلقائية تُنشأ قبل كل استعادة |
 | `license.key` | ملف الترخيص (انظر أدناه) |
 | `tmp/`, `ocr-cache/` | مؤقتات وكاش القراءة الضوئية (يمكن حذفها) |
@@ -97,7 +98,7 @@ curl -H "Authorization: Bearer <token>" -H "X-Backup-Passphrase: <passphrase>" -
   http://localhost:3000/api/admin/backup/zip
 ```
 
-الناتج ZIP مشفّر بالكامل AES-256-GCM يحتوي `whb-legal.db` (نسخة متسقة عبر `db.backup` لا WAL)، و`storage/`، و`keys/`, و`manifest.json`. النسخة تحوي مفاتيح التشفير، فتعامل معها كسرّ. احفظها خارج الجهاز.
+الناتج ZIP مشفّر بالكامل AES-256-GCM يحتوي `whb-legal.db` (نسخة متسقة عبر `db.backup` لا WAL)، و`storage/`، و`manifest.json`. **لا يحوي أي مفاتيح** (`includes_keys: false`): مفتاح التشفير في مخزن مفاتيح نظام التشغيل، والنسخة وحدها لا تفتح الملفات على جهاز جديد.
 
 ## الاستعادة
 
@@ -110,12 +111,50 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/zi
 - تتطلب مديرًا وطلبًا من نفس الأصل، وتُرفض إن كانت استعادة أخرى جارية.
 - إن كانت النسخة بكلمة سر، أرسل `X-Backup-Passphrase` نفسها.
 - قبل الاستبدال: فحص سلامة SQLite ووجود مدير نشط، ثم **نسخة أمان إلزامية** في `data/safety/` (يُحتفظ بآخر نسختين)، ثم استبدال ذري مع تراجع تلقائي عند الفشل.
-- بعد الاستعادة يُعاد تغليف مفتاح التشفير ببصمة الجهاز الحالي، وتُعاد تهيئة الجلسات (قد تحتاج تسجيل الدخول من جديد).
+- بعد الاستعادة تُعاد تهيئة الجلسات (قد تحتاج تسجيل الدخول من جديد).
+- إن كانت الملفات مشفّرة بمفتاح غير موجود على الجهاز، تعيد الاستعادة `key_recovery_required: true` وتطلب استيراد حزمة استعادة المفتاح قبل اعتبار الملفات قابلة للفتح.
+
+### حزمة استعادة مفتاح التشفير
+
+ZIP لا يحمل المفاتيح عمدًا. على المدير تصدير حزمة منفصلة محمية بكلمة مرور استعادة رئيسية (12 حرفًا على الأقل) وحفظها خارج السيرفر:
+
+```bash
+# حالة التنبيه: هل توجد حزمة مطابقة للمفتاح الحالي؟
+curl -H "Authorization: Bearer <token>" http://localhost:3000/api/admin/key-recovery/status
+
+# تصدير الحزمة (PBKDF2-SHA256 بـ600,000 تكرار + AES-256-GCM)
+curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"password":"<master-recovery-password>","confirm":true}' \
+  -o key-recovery.whbrecovery \
+  http://localhost:3000/api/admin/key-recovery/export
+```
+
+على الجهاز الجديد بعد استعادة ZIP:
+
+```bash
+# استيراد الحزمة؛ لا يُغيَّر المفتاح إلا بعد نجاح فك تشفير عينة مستندات
+# (jq يحوّل ملف الحزمة إلى قيمة JSON نصية داخل الطلب)
+jq -Rs --arg password '<master-recovery-password>' \
+  '{password:$password,bundle:.}' key-recovery.whbrecovery > key-recovery-import.json
+curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  --data-binary @key-recovery-import.json \
+  http://localhost:3000/api/admin/key-recovery/import
+rm key-recovery-import.json
+
+# إعادة فحص عينة المستندات في أي وقت
+curl -X POST -H "Authorization: Bearer <token>" http://localhost:3000/api/admin/key-recovery/verify
+```
+
+- التصدير/الاستيراد للمدير فقط، ومن نفس أصل الطلب، ويُسجَّلان في `audit_trail` دون أي سر.
+- الحزمة لا تكشف المفتاح الخام؛ مفتاحها مشتق من كلمة المرور بـPBKDF2-SHA256 وsalt عشوائي.
+- إن لم تُصدَّر حزمة مطابقة للمفتاح الحالي، تظهر في لوحة النسخ الاحتياطي في الإعدادات تنبيه واضح للمدير.
+- بعد الاستيراد يُعاد ربط مفتاح الحقول الحسّاسة في SQLite ويُحفظ المفتاح في مخزن نظام التشغيل (أو ملف `0600` عند غياب المخزن).
 
 ## وثائق ذات صلة
 
 - [STATUS.md](STATUS.md) — الحالة الراهنة والمخاطر المفتوحة المرتّبة بالشدّة.
 - [docs/RISK-REGISTER.md](docs/RISK-REGISTER.md) — سجلّ المخاطر الموحّد بأدلة كل بند.
 - [docs/ANDROID-RELEASE-SIGNING.md](docs/ANDROID-RELEASE-SIGNING.md) — توقيع إصدار أندرويد والأسرار المطلوبة.
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) — دليل التشغيل والصيانة: البنية الفعلية، البيانات، النسخ، واستعادة المفتاح على جهاز جديد.
 - [docs/PDF-REPORTS.md](docs/PDF-REPORTS.md) — توليد تقارير PDF من `STATUS.md`: الخط والمكتبات وأمر التوليد.
 - [AUDIT_REPORT.md](docs/archive/AUDIT_REPORT.md) — تقرير فحص فني شامل للبنية والثغرات (مؤرشف؛ الحالة الحالية في [STATUS.md](STATUS.md)).

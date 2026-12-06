@@ -38,6 +38,9 @@ export function readOnlyAllows(method, path) {
   if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') return true;
   if (path === '/api/auth/login' || path === '/api/auth/logout' || path === '/api/auth/status') return true;
   if (path === '/api/license' || path.startsWith('/api/license/')) return true;
+  // إصدار رمز وصول للقراءة فقط لا يعدّل بيانات، ويحتاجه عرض الملفات والطباعة
+  // حتى في وضع القراءة فقط.
+  if (path === '/api/access-token') return true;
   if (path === '/api/admin/backup/zip' || path === '/api/admin/restore/zip') return true;
   return false;
 }

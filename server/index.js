@@ -9,6 +9,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import worker, { APP_ORIGINS, EXTRA_ORIGINS, currentUser, ensureSchema, runHearingReminders } from '../worker/index.js';
 import { LocalD1 } from './d1.js';
@@ -125,7 +126,7 @@ app.use('/api/*', async (c, next) => {
       'Access-Control-Allow-Headers',
       'Authorization, Content-Type, X-Est-Token, X-Backup-Passphrase'
     );
-    c.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+    c.header('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, PUT, DELETE, OPTIONS');
     c.header('Access-Control-Max-Age', '600');
     c.header('Vary', 'Origin');
   }
@@ -334,7 +335,22 @@ registerRemoteAccessRoutes(app, {
 });
 
 /* كل مسارات /api من المنطق المشترك نفسه */
-app.all('/api/*', (c) => worker.fetch(c.req.raw, env));
+app.all('/api/*', (c) => {
+  const request = c.req.raw;
+  let ip = '';
+  try {
+    ip = String(getConnInfo(c).remote.address || '').trim();
+  } catch {
+    /* خادم بلا معلومات اتصال (مثلاً خلف وكيل) */
+  }
+  if (!ip || request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')) {
+    return worker.fetch(request, env);
+  }
+  /* عنوان العميل الحقيقي لسجلات التدقيق; ترويسات الوكيل تبقى أولى عند وجودها. */
+  const headers = new Headers(request.headers);
+  headers.set('x-real-ip', ip);
+  return worker.fetch(new Request(request, { headers, duplex: 'half' }), env);
+});
 
 /* الواجهة المبنية */
 if (fs.existsSync(DIST)) {

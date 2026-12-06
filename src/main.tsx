@@ -5,6 +5,7 @@ import { AuthProvider } from './lib/auth';
 import { I18nProvider, bootstrapLanguage } from './lib/i18n';
 import App from './App';
 import { initConnection, isNativeApp } from './lib/connection';
+import { installAccessLinkHandler } from './lib/api';
 import { installLocalEngine } from './lib/local-engine/boot';
 import './styles.css';
 
@@ -12,6 +13,7 @@ import './styles.css';
 installLocalEngine();
 
 bootstrapLanguage();
+installAccessLinkHandler();
 const nativeApp = isNativeApp();
 
 // تطبيق أندرويد يبدأ دائمًا من مسار الجوال

@@ -22,6 +22,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DeviceIdentityPlugin.class);
         registerPlugin(BiometricLockPlugin.class);
         registerPlugin(BackupFilesPlugin.class);
+        registerPlugin(SecureStoragePlugin.class);
         super.onCreate(savedInstanceState);
         pendingLink = inviteLink(getIntent());
         if (pendingLink != null) scheduleDeliver(pendingLink);

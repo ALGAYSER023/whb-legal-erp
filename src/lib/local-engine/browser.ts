@@ -4,10 +4,11 @@
  *  2) مفتاح ملفات عشوائي يُحفظ في تخزين التطبيق ويُستخدم لتشفير المرفقات.
  *  3) حفظ دوري للقاعدة بعد الكتابات (لا ننتظر إغلاق التطبيق).
  *
- * ملاحظة أمنية: مفتاح الملفات في تخزين التطبيق (Preferences) وليس في
- * مخزن مفاتيح نظام بعد؛ يُستبدل في مرحلة لاحقة بمكوّن أصلي.
+ * مفتاح الملفات يُحفظ في Android Keystore عبر SecureStorage، مع ترحيل
+ * المفتاح القديم من Preferences/localStorage وحذفه بعد الترحيل.
  */
 import { Preferences } from '@capacitor/preferences';
+import { secureGet, secureSet } from '../secure-storage';
 import { createIdbStore } from './idb-store.js';
 import { createLocalEngine } from './engine.js';
 import { createFileCrypto } from './file-crypto.js';
@@ -29,27 +30,35 @@ function fromBase64(value: string): Uint8Array {
 }
 
 async function readStoredKey(): Promise<string> {
+  const secure = await secureGet(FILE_KEY);
+  if (secure) return secure;
+  // ترحيل مفتاح قديم من Preferences/localStorage إلى Keystore ثم حذفه.
   try {
-    return (await Preferences.get({ key: FILE_KEY })).value || '';
-  } catch {
-    try {
-      return localStorage.getItem(FILE_KEY) || '';
-    } catch {
-      return '';
+    const legacy = (await Preferences.get({ key: FILE_KEY })).value || '';
+    if (legacy) {
+      await secureSet(FILE_KEY, legacy);
+      await Preferences.remove({ key: FILE_KEY }).catch(() => {});
+      return legacy;
     }
+  } catch {
+    /* لا يوجد مفتاح قديم */
   }
+  try {
+    const legacy = localStorage.getItem(FILE_KEY) || '';
+    if (legacy) {
+      await secureSet(FILE_KEY, legacy);
+      localStorage.removeItem(FILE_KEY);
+      return legacy;
+    }
+  } catch {
+    /* تخزين محجوب */
+  }
+  return '';
 }
 
 async function writeStoredKey(value: string): Promise<void> {
-  try {
-    await Preferences.set({ key: FILE_KEY, value });
-  } catch {
-    try {
-      localStorage.setItem(FILE_KEY, value);
-    } catch {
-      /* لا تخزين متاح — المفتاح يبقى لهذه الجلسة فقط */
-    }
-  }
+  // على أندرويد يرمي secureSet إن لم يتوفر Keystore؛ لا نكتب المفتاح خامًا.
+  await secureSet(FILE_KEY, value);
 }
 
 async function fileKey(): Promise<Uint8Array> {

@@ -144,11 +144,11 @@ export default function Login() {
         {office && <p className="muted">{office}</p>}
         {native ? (
           <p className="muted small">
-            أدخل اسم المستخدم وكلمة المرور. إن وصلتك دعوة المكتب من واتساب فسيكون الاتصال محفوظًا تلقائيًا، ويعمل
-            الدخول من المنزل أو المحكمة حتى لو كان خادم المكتب مغلقًا.
+            أدخل اسم المستخدم وكلمة المرور التي وضعتها عند فتح الدعوة. إن وصلتك دعوة المكتب من واتساب فسيكون
+            الاتصال محفوظًا تلقائيًا، ويعمل الدخول من المنزل أو المحكمة حتى لو كان خادم المكتب مغلقًا.
           </p>
         ) : (
-          <p className="muted small">سجّل الدخول باسم المستخدم وكلمة المرور التي أرسلها لك مدير المكتب.</p>
+          <p className="muted small">سجّل الدخول باسم المستخدم وكلمة المرور التي وضعتها عند فتح دعوة المكتب.</p>
         )}
 
         <label>
@@ -253,7 +253,7 @@ export default function Login() {
                       const text = await navigator.clipboard.readText();
                       const applied = await handleInviteUrl(text);
                       if (!applied) throw new Error('الحافظة لا تحتوي رابط دعوة صالحًا');
-                      setStatus('حُفظ اتصال المكتب من الدعوة — سجّل الدخول الآن.');
+                      setStatus('حُفظت الدعوة — أكمل فيها بوضع كلمة مرورك.');
                     } catch (e: any) {
                       setError(e?.message || 'تعذرت قراءة رابط الدعوة من الحافظة');
                     }

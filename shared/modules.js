@@ -617,6 +617,7 @@ export const NAV = [
   { path: '/archive', label: 'الأرشيف', icon: 'archive', perm: 'archive', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   { path: '/library', label: 'المكتبة القانونية', icon: 'book', perm: 'library', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   { path: '/finance', label: 'المحاسب', icon: 'cash', perm: 'finance', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
+  { path: '/reports', label: 'التقارير الإدارية والمالية', icon: 'report', perm: 'finance', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   {
     path: '/secretariat',
     label: 'السكرتارية',
@@ -629,6 +630,7 @@ export const NAV = [
     ],
   },
   { path: '/mobile', label: 'تطبيق الجوال', icon: 'mobile', perm: 'read', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
+  { path: '/audit', label: 'سجل التدقيق والرقابة', icon: 'shield', perm: 'settings', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   { path: '/settings', label: 'الإعدادات', icon: 'settings', perm: 'settings', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
 ];
 

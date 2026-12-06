@@ -12,11 +12,12 @@ import {
   letterheadHeaderHtml,
   letterheadFooterHtml,
   letterheadDocumentHtml,
+  paginateScript,
   sanitizeDocumentHtml,
   TEMPLATE_IDS,
 } from '../shared/letterhead-theme.js';
 
-export { letterheadDocumentHtml, sanitizeDocumentHtml };
+export { letterheadDocumentHtml, paginateScript, sanitizeDocumentHtml };
 
 export const esc = (v) =>
   String(v ?? '')

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api, isNetworkError } from './api';
+import { api, clearAccessTokens, isNetworkError, refreshAccessTokens } from './api';
 import { clearDeviceToken, getServerUrl, isNativeApp, isRememberLogin } from './connection';
 import { clearOfflineCredential, getInviteProfile, verifyOfflineCredential } from './offline-auth';
 
@@ -176,6 +176,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setPerms(boot.perms);
         setSettings(boot.settings || null);
         if (lic) saveAuthCache(boot.user, boot.perms, lic);
+        // جهّز رموز روابط الملفات والطباعة قبل عرض الصفحات التي تبنيها.
+        await refreshAccessTokens();
       } else {
         setUser(null);
         setPerms(null);
@@ -205,10 +207,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refresh();
   }, [refresh]);
 
+  // جدّد رموز الروابط قبل انتهائها، وعند عودة التطبيق إلى الواجهة.
+  useEffect(() => {
+    if (!user) {
+      clearAccessTokens();
+      return;
+    }
+    void refreshAccessTokens();
+    const timer = window.setInterval(() => void refreshAccessTokens(), 4 * 60 * 1000);
+    const onFocus = () => void refreshAccessTokens();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshAccessTokens();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [user]);
+
   const logout = useCallback(async () => {
     await api.post('/auth/logout').catch(() => undefined);
     await clearDeviceToken();
     await clearOfflineCredential();
+    clearAccessTokens();
     clearAuthCache();
     setUser(null);
     setPerms(null);

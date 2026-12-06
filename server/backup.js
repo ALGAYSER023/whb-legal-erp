@@ -4,9 +4,10 @@
  * - النسخة تُبنى من نسخة متسقة عبر db.backup ثم تُشفّر AES-256-GCM بالكامل.
  * - التشفير بكلمة سر يختارها المدير (قابلة للاستعادة على جهاز آخر)، أو بمفتاح
  *   الخادم إن لم تُدخل كلمة سر.
- * - داخل النسخة مفتاح تشفير الملفات مغلَّفًا (data/keys/encryption.key) مع سر النظام
- *   (data/keys/system.secret) ليُفكّ التغليف على جهاز جديد بعد الترخيص، ثم يُعاد
- *   تغليفه ببصمة الجهاز الجديد؛ حماية النسخة كلها هي التي تحمي هذين الملفين.
+ * - ZIP لا يحمل مفاتيح (`includes_keys: false`): مفتاح التشفير يعيش في مخزن
+ *   مفاتيح نظام التشغيل خارج مجلد البيانات. الانتقال إلى جهاز جديد يتم عبر
+ *   حزمة استعادة مفتاح منفصلة مشفّرة بكلمة مرور (server/key-recovery.js)،
+ *   ثم يُعاد تغليفه ببصمة الجهاز الجديد عند الاستيراد.
  * - الاستعادة: رفض المسارات غير الآمنة، فحص سلامة SQLite ووجود مدير نشط،
  *   نسخة أمان إلزامية، استبدال ذري مع تراجع تلقائي عند الفشل.
  */
@@ -31,6 +32,14 @@ import {
   readSystemSecret,
   unwrapKeyMaterial,
 } from './crypto.js';
+import {
+  createKeyRecoveryBundle,
+  openKeyRecoveryBundle,
+  readRecoveryMarker,
+  recoveryStatus,
+  verifySampleDocuments,
+  writeRecoveryMarker,
+} from './key-recovery.js';
 
 const MAX_ZIP_BYTES = 4 * 1024 * 1024 * 1024; // 4GB
 const MAX_UNZIPPED_BYTES = 8 * 1024 * 1024 * 1024;
@@ -67,6 +76,48 @@ async function requireAdmin(c, env) {
   if (user.role !== 'admin') return { response: c.json({ error: 'للمدير فقط' }, 403) };
   if (!sameOrigin(c)) return { response: c.json({ error: 'طلب غير مسموح' }, 403) };
   return { user };
+}
+
+function requestIp(c) {
+  return (
+    String(c.req.header('x-forwarded-for') || '').split(',')[0].trim() ||
+    c.req.header('x-real-ip') ||
+    'local'
+  );
+}
+
+/** تسجيل حدث تصدير/استيراد المفتاح في سجل التدقيق دون أي سر. */
+async function auditRecovery(env, user, c, action, details) {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO audit_trail
+         (id, table_name, record_id, action, actor_id, actor_name, actor_role, before_json, after_json, ip, at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+    )
+      .bind(
+        crypto.randomUUID(),
+        'encryption_key',
+        'recovery-bundle',
+        action,
+        user?.id || null,
+        user?.name || null,
+        user?.role || null,
+        null,
+        JSON.stringify(details || {}),
+        requestIp(c),
+        new Date().toISOString()
+      )
+      .run();
+  } catch (e) {
+    console.error('key recovery audit failed', e?.message || e);
+  }
+}
+
+function readBoundedBody(c, limit = 64 * 1024) {
+  return c.req.text().then((text) => {
+    if (Buffer.byteLength(text, 'utf8') > limit) throw new Error('حجم الطلب أكبر من الحد المسموح');
+    return text;
+  });
 }
 
 async function pruneSafety(safetyRoot, keep = 2) {
@@ -267,6 +318,175 @@ export function registerLocalBackupRoutes(app, { db, bucket, paths, env, port, c
     });
   });
 
+  /* ------------------------------------------------------------------ */
+  /* حزمة استعادة مفتاح التشفير — منفصلة عن ZIP وبدون مفاتيح داخله       */
+  /* ------------------------------------------------------------------ */
+  app.get('/api/admin/key-recovery/status', async (c) => {
+    const auth = await requireAdmin(c, env);
+    if (auth.response) return auth.response;
+    return c.json({
+      ok: true,
+      ...(await recoveryStatus(paths.keys, cryptoBox.fingerprint)),
+      key_storage: cryptoBox.keyStorage,
+    });
+  });
+
+  app.post('/api/admin/key-recovery/export', async (c) => {
+    const auth = await requireAdmin(c, env);
+    if (auth.response) return auth.response;
+    let body;
+    try {
+      body = JSON.parse(await readBoundedBody(c, 8 * 1024));
+    } catch (e) {
+      return c.json({ error: e.message || 'طلب غير صالح' }, 400);
+    }
+    if (body?.confirm !== true) return c.json({ error: 'أكد تصدير حزمة الاستعادة أولًا' }, 400);
+    let bundle;
+    try {
+      bundle = createKeyRecoveryBundle(cryptoBox.key, String(body.password || ''));
+    } catch (e) {
+      return c.json({ error: e.message }, 400);
+    }
+    const now = new Date().toISOString();
+    try {
+      const previous = await readRecoveryMarker(paths.keys);
+      await writeRecoveryMarker(paths.keys, {
+        version: 1,
+        fingerprint: bundle.key_fingerprint,
+        exported_at: now,
+        ...(previous?.fingerprint === bundle.key_fingerprint && previous?.imported_at
+          ? { imported_at: previous.imported_at }
+          : {}),
+        kdf: bundle.kdf,
+        key_storage: cryptoBox.keyStorage,
+      });
+    } catch (e) {
+      return c.json({ error: `تعذر حفظ حالة تصدير المفتاح: ${e.message}` }, 500);
+    }
+    await auditRecovery(env, auth.user, c, 'export', {
+      format: bundle.format,
+      version: bundle.version,
+      key_fingerprint: bundle.key_fingerprint,
+      kdf: bundle.kdf.name,
+      iterations: bundle.kdf.iterations,
+    });
+    const filename = `whb-key-recovery-${now.slice(0, 10)}.whbrecovery`;
+    return new Response(JSON.stringify(bundle, null, 2), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Cache-Control': 'no-store',
+        'X-Key-Fingerprint': bundle.key_fingerprint,
+      },
+    });
+  });
+
+  app.post('/api/admin/key-recovery/import', async (c) => {
+    const auth = await requireAdmin(c, env);
+    if (auth.response) return auth.response;
+    let body;
+    try {
+      body = JSON.parse(await readBoundedBody(c, 80 * 1024));
+    } catch (e) {
+      return c.json({ error: e.message || 'طلب غير صالح' }, 400);
+    }
+    const password = String(body?.password || '');
+    const bundleText = typeof body?.bundle === 'string' ? body.bundle : '';
+    if (!bundleText) return c.json({ error: 'أرفق ملف حزمة استعادة المفتاح أولًا' }, 400);
+
+    let decoded;
+    try {
+      decoded = openKeyRecoveryBundle(bundleText, password);
+    } catch (e) {
+      return c.json({ error: e.message }, 400);
+    }
+
+    const previousKey = Buffer.from(cryptoBox.key);
+    const sameKey = decoded.fingerprint === cryptoBox.fingerprint;
+    if (!sameKey) cryptoBox.setKey(decoded.key);
+
+    let sample;
+    try {
+      sample = await verifySampleDocuments(bucket);
+    } catch (e) {
+      sample = { checked: 0, encrypted_checked: 0, failed: 1, ok: false, key_verified: false, note: e.message };
+    }
+    if (!sample.key_verified) {
+      if (!sameKey) cryptoBox.setKey(previousKey);
+      return c.json(
+        {
+          error: 'المفتاح لا يطابق المستندات المشفّرة في هذا الجهاز — لم يُغيَّر المفتاح الحالي',
+          sample,
+        },
+        409
+      );
+    }
+
+    let persisted = false;
+    if (!sameKey) {
+      if (typeof db.setFieldKey === 'function') db.setFieldKey(cryptoBox.key);
+      try {
+        if (!process.env.WHB_ENCRYPTION_KEY) {
+          if (cryptoBox.keyStore) await cryptoBox.saveTo();
+          else if (cryptoBox.keyFile) await cryptoBox.saveTo(cryptoBox.keyFile);
+          persisted = Boolean(cryptoBox.keyStore || cryptoBox.keyFile);
+        }
+      } catch (e) {
+        if (typeof db.setFieldKey === 'function') db.setFieldKey(previousKey);
+        cryptoBox.setKey(previousKey);
+        return c.json({ error: `تعذر حفظ المفتاح المستورد: ${e.message}` }, 500);
+      }
+    } else {
+      persisted = true;
+    }
+
+    const now = new Date().toISOString();
+    try {
+      await writeRecoveryMarker(paths.keys, {
+        version: 1,
+        fingerprint: decoded.fingerprint,
+        exported_at: decoded.created_at || now,
+        imported_at: now,
+        kdf: decoded.kdf,
+        key_storage: cryptoBox.keyStorage,
+      });
+    } catch (e) {
+      console.error('key recovery marker failed', e?.message || e);
+    }
+    await auditRecovery(env, auth.user, c, 'import', {
+      key_fingerprint: decoded.fingerprint,
+      source_created_at: decoded.created_at,
+      kdf: decoded.kdf.name,
+      persisted,
+      sample_checked: sample.checked,
+      sample_encrypted: sample.encrypted_checked,
+    });
+
+    return c.json({
+      ok: true,
+      fingerprint: decoded.fingerprint,
+      key_storage: cryptoBox.keyStorage,
+      persisted,
+      sample,
+      note: persisted
+        ? sample.ok
+          ? 'استُورد مفتاح التشفير وحُفظ في مخزن مفاتيح النظام، وفحص فك تشفير عينة المستندات بنجاح.'
+          : 'استُورد المفتاح ونجح في فتح عينة واحدة على الأقل، لكن فشلت عينات أخرى — راجع تفاصيل الفحص.'
+        : 'استُورد المفتاح في الذاكرة، لكنه لم يُحفظ لأن الخادم يعمل بمتغير WHB_ENCRYPTION_KEY. أعد تشغيلًا بمخزن مفاتيح نظام لحفظه.',
+    });
+  });
+
+  app.post('/api/admin/key-recovery/verify', async (c) => {
+    const auth = await requireAdmin(c, env);
+    if (auth.response) return auth.response;
+    const sample = await verifySampleDocuments(bucket);
+    if (!sample.ok) {
+      return c.json({ error: 'فشل فك تشفير عينة المستندات — المفتاح الحالي لا يطابق الملفات', sample }, 409);
+    }
+    return c.json({ ok: true, sample });
+  });
+
   app.post('/api/admin/restore/zip', async (c) => {
     const auth = await requireAdmin(c, env);
     if (auth.response) return auth.response;
@@ -378,12 +598,26 @@ export function registerLocalBackupRoutes(app, { db, bucket, paths, env, port, c
 
       if (restoredKey) {
         cryptoBox.setKey(restoredKey);
+        if (typeof db.setFieldKey === 'function') db.setFieldKey(restoredKey);
         if (!process.env.WHB_ENCRYPTION_KEY) {
           // يُحفظ في مخزن المفاتيح إن وُجد، وإلا في ملف المفتاح المحلي
           if (cryptoBox.keyStore) await cryptoBox.saveTo();
           else if (cryptoBox.keyFile) await cryptoBox.saveTo(cryptoBox.keyFile);
         }
       }
+
+      /* ZIP لا يحمل المفاتيح. إن كانت المستندات مشفّرة بمفتاح آخر، فُتحت
+       * القاعدة لكن لم تُفتح الملفات؛ يجب استيراد حزمة الاستعادة الآن. */
+      const postRestoreSample = await verifySampleDocuments(bucket).catch((e) => ({
+        checked: 0,
+        encrypted_checked: 0,
+        failed: 1,
+        ok: false,
+        key_verified: false,
+        note: e.message,
+      }));
+      const keyRecoveryRequired =
+        postRestoreSample.encrypted_checked > 0 && postRestoreSample.key_verified === false;
 
       resetSchemaCache();
       await ensureSchema(env);
@@ -394,7 +628,11 @@ export function registerLocalBackupRoutes(app, { db, bucket, paths, env, port, c
         encryption: 'AES-256-GCM',
         key_mode: keyMode,
         key_rewrapped: rewrapped,
-        note: 'أُعيد تشغيل الجلسات — قد تحتاج تسجيل الدخول مجددًا',
+        key_recovery_required: keyRecoveryRequired,
+        sample: postRestoreSample,
+        note: keyRecoveryRequired
+          ? 'استُعيدت البيانات، لكن الملفات مشفّرة بمفتاح غير موجود على هذا الجهاز. استورد حزمة استعادة مفتاح التشفير ثم أعد فحص العينة. أُعيد تشغيل الجلسات — قد تحتاج تسجيل الدخول مجددًا'
+          : 'أُعيد تشغيل الجلسات — قد تحتاج تسجيل الدخول مجددًا',
       });
     } catch (e) {
       console.error('restore failed', e && e.stack ? e.stack : e);
