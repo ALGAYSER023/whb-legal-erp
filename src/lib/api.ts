@@ -286,6 +286,13 @@ export function installAccessLinkHandler(): void {
       if (!anchor) return;
       const raw = anchor.getAttribute('href') || '';
       if (!accessLinkInfo(raw)) return;
+      /* روابط المرفقات القابلة للعرض يفتحها العارض المدمج بدل اعتراضها هنا */
+      try {
+        const page = new URL(anchor.href, window.location.href).pathname;
+        if (page.includes('/api/files/') && /\.(pdf|png|jpe?g|gif|webp|bmp|svg)$/i.test(page)) return;
+      } catch {
+        /* رابط غير صالح — يُترك للمعالج العام */
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       beginAccessOpen(anchor.href, anchor.target || '_self', undefined);
