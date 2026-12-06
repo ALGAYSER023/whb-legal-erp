@@ -1097,7 +1097,7 @@ function displayCell(report, column, row) {
   return String(value);
 }
 
-function printReport(report, office) {
+export function printReport(report, office) {
   const summary = report.summary?.length
     ? `<div class="summary">${report.summary
         .map(
