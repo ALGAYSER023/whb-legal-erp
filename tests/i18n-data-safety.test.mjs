@@ -164,6 +164,9 @@ test('التبديل للإنجليزية لا يترجم بيانات المو�
         ...process.env,
         WHB_DATA_DIR: dataDir,
         WHB_HARDWARE_ID: TEST_HARDWARE_ID,
+        /* مفاتيح الاختبار داخل مجلد البيانات المؤقت، لا في مخزن النظام المشترك
+           بين النسخ والأجهزة (وإلا رفض المفتاح المغلَّف لبصمة جهاز سابقة). */
+        WHB_KEY_STORE: 'none',
         WHB_DIST_DIR: DIST,
         WHB_LICENSE_FILE: licenseFile,
         WHB_LICENSE_PUBLIC_KEY_FILE: publicKeyFile,

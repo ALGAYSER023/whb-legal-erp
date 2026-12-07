@@ -369,9 +369,10 @@ export function letterheadCss({ template = 'royal', font = '', page = 'A4 portra
   .doc-sheet[data-preprinted="1"] .doc-body { padding-top:0; }
   ${
     prePrinted
-      ? `/* الورق المطبوع مسبقًا: ينطبق على المحاضر والتقارير أيضًا */
-  .sheet, .minute-sheet { padding-top:${safeTop}mm; }
-  .sheet .lh, .sheet .lh-rule, .minute-sheet .lh, .minute-sheet .lh-rule { display:none; }`
+      ? `/* الورق المطبوع مسبقًا: للتقارير وأوراق المستندات.
+         أنماط المحاضر تبقى في minutes-print.js حتى لا يدخل مولّدها إلى حزمة المتصفح. */
+  .sheet { padding-top:${safeTop}mm; }
+  .sheet .lh, .sheet .lh-rule { display:none; }`
       : ''
   }
   .doc-title { text-align:center; color:var(--lh-ink); font-size:16pt; margin:4mm 0 1mm; }

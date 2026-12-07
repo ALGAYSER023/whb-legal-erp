@@ -178,7 +178,8 @@ test('طباعة كشف الحساب A4 عربية', async () => {
   assert.match(String(headers.get('content-type')), /text\/html/);
   assert.match(data, /كشف حساب الموكل الشامل/);
   assert.match(data, /الأتعاب المتفق عليها/);
-  assert.match(data, /طباعة كشف الحساب/);
+  /* شريط أزرار الطباعة حُذف من الصفحة: الطباعة من الواجهة، وتُختم الصفحة بخانات التوقيع */
+  assert.match(data, /<div class="sign"><div>المحاسب<\/div><div>الموكل<\/div><div>ختم المكتب<\/div><\/div>/);
 });
 
 test('منع الوصول بلا صلاحية مالية', async () => {

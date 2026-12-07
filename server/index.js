@@ -51,7 +51,10 @@ try {
  * مفتاح المكتب في مخزن مفاتيح نظام التشغيل (DPAPI/Keychain/libsecret) خارج
  * مجلد البيانات. keyFile هنا مسار هجرة فقط للنسخ القديمة ثم يُحذف.
  */
-const keyStore = new SystemKeyStore({ service: 'whb-lex' });
+/* WHB_KEY_STORE=none: عزل الاختبارات — المفاتيح ملفات داخل مجلد البيانات المؤقت
+ * بدل مخزن مفاتيح النظام المشترك بين النسخ والأجهزة. */
+const keyStore =
+  process.env.WHB_KEY_STORE === 'none' ? null : new SystemKeyStore({ service: 'whb-lex' });
 const cryptoBox = new CryptoBox({
   keyStore,
   keyFile: process.env.WHB_ENCRYPTION_KEY_FILE || path.join(paths.keys, 'encryption.key'),
