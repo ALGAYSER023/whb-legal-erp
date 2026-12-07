@@ -6,6 +6,7 @@
  * - عشرات الأسماء القصيرة: كل خانة كاملة، والعمودان مستعملان في كل صفحة.
  * - أسماء طويلة تلتف ثلاثة أسطر: لا خانة ولا سطر توقيع يُقتطع.
  * - وسوم الاستمرارية مرقّمة «(تابع ٢)» «(تابع ٣)»: لا تكرار لوسم متطابق.
+ * - عنوان صفحات التوقيع نفسه متسلسل: «خانات التوقيع» ثم «(تابع ٢)» «(تابع ٣)»…
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -238,4 +239,40 @@ test('وسوم الاستمرارية مرقّمة بلا تكرار: (تابع 
 
   assert.equal(names.length, 18, 'كل الأسماء موجودة مرة واحدة');
   assert.deepEqual(names, groups.flatMap((group) => group.names), 'ترتيب الأسماء محفوظ عبر الأجزاء');
+});
+
+test('عنوان صفحات التوقيع متسلسل بلا تكرار: «خانات التوقيع» ثم (تابع ٢) (تابع ٣)…', { timeout: 60000 }, async () => {
+  const AR_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+  const western = (value) => Number([...value].map((digit) => AR_DIGITS.indexOf(digit)).join(''));
+  const html = await minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة تحكيم',
+    title: 'محضر عناوين توقيع متسلسلة',
+    ref: 'ARB-SHEET-LABELS',
+    dateText: '2026-12-06',
+    signatureGroups: [
+      { label: 'الموقّعون', names: Array.from({ length: 80 }, (_, index) => `طرف ${index + 1}`) },
+    ],
+    pages: 2,
+  });
+
+  /* شريط الأنماط يحمل اسم الصنف نفسه فلا يُحتسب: نطاق النص وحده */
+  const body = html.slice(html.indexOf('<body>'));
+  const headings = body
+    .split('class="sheet minute-sheet')
+    .filter((sheet) => sheet.includes('min-signature-sheet'))
+    .map((sheet) => /class="min-cont">([^<]*)</.exec(sheet)[1].trim());
+
+  assert.ok(headings.length >= 3, `صفحات توقيع متعددة لتُرّقم عناوينها: ${JSON.stringify(headings)}`);
+  assert.equal(headings[0], 'خانات التوقيع', 'العنوان الأول بلا وسم استمرارية');
+  assert.equal(new Set(headings).size, headings.length, `لا عنوان مكرر: ${JSON.stringify(headings)}`);
+  assert.ok(
+    !headings.some((heading) => heading === 'خانات التوقيع (تابع)'),
+    `لا عنوان استمرارية غير مرقّم: ${JSON.stringify(headings)}`
+  );
+  headings.slice(1).forEach((heading, index) => {
+    const match = /^خانات التوقيع \(تابع ([٠-٩]+)\)$/.exec(heading);
+    assert.ok(match, `عنوان استمرارية بالصيغة المرقّمة: ${heading}`);
+    assert.equal(western(match[1]), index + 2, `ترقيم متسلسل بلا فجوة: ${headings.join(' | ')}`);
+  });
 });

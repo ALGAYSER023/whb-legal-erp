@@ -583,7 +583,7 @@ export async function minutesPrintHtml({
         <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
         <span>${pageLabel}</span>
       </div>
-      <div class="min-cont">${index === 0 ? 'خانات التوقيع' : 'خانات التوقيع (تابع)'}</div>
+      <div class="min-cont">${index === 0 ? 'خانات التوقيع' : `خانات التوقيع (تابع ${arabicNumber(index + 1)})`}</div>
       <div class="min-ref">${esc(kind)}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>
       ${signatureColumnsHtml(sheet.columns, hideSignatureNames)}
       ${lastSignatureSheet && note ? `<div class="min-note">${esc(note)}</div>` : ''}
