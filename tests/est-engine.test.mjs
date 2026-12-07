@@ -701,7 +701,7 @@ test('محضر التركات: ثلاثون وارثًا يظهرون كاملي
 
   const sheets = (html.match(/class="sheet minute-sheet/g) || []).length;
   assert.ok(sheets > 3, `صفحات الأطراف يجب أن تُضاف فوق الثلاث المطلوبة (الفعلي ${sheets})`);
-  assert.match(html, /بيانات الأطراف — تابع/);
+  assert.match(html, /بيانات الأطراف — تابع [٠-٩]+/);
   assert.match(html, /الأطراف \(الورثة\) \(تابع [٠-٩]+\)/);
   heirs.forEach((_, i) => {
     const name = `وارث رقم ${i + 1}`;

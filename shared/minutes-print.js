@@ -555,7 +555,7 @@ export async function minutesPrintHtml({
         <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
         <span>${pageLabel}</span>
       </div>
-      <div class="min-cont">بيانات الأطراف — تابع</div>
+      <div class="min-cont">بيانات الأطراف — تابع ${arabicNumber(pageIndex + 1)}</div>
       <div class="min-ref">${esc(kind)}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>
       <div class="min-parties">${partyBlocksHtml(partyPages[pageIndex].blocks)}</div>
       ${seal}

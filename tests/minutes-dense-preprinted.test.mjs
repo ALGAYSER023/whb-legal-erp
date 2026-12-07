@@ -5,7 +5,8 @@
  * يتحقق في Chromium من أن كل جدول/صف/سطر/خانة توقيع يبقى داخل مساحة المحتوى
  * (لا يتسلل إلى الهامش العلوي المخصص للورق الجاهز ولا يُقتطع أسفل الورقة)،
  * وأن كل أسماء الأطراف والموقّعين تظهر كاملة مرة واحدة.
- * ويُثبت أن وسوم استمرارية جداول الأطراف مرقّمة «(تابع ٢)» «(تابع ٣)» بلا تكرار.
+ * ويُثبت أن وسوم استمرارية جداول الأطراف مرقّمة «(تابع ٢)» «(تابع ٣)» بلا تكرار،
+ * وأن عناوين صفحات الأطراف الإضافية متسلسلة: «بيانات الأطراف — تابع ٢» ثم ٣…
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -259,4 +260,49 @@ test('جداول الأطراف الممتدة: وسوم استمرارية مر
     labels.length,
     'كل جزء يستعيد رأس جدوله'
   );
+});
+
+test('عناوين صفحات الأطراف الإضافية متسلسلة بلا تكرار', { timeout: 60000 }, async () => {
+  const AR_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+  const western = (value) => Number([...value].map((digit) => AR_DIGITS.indexOf(digit)).join(''));
+  const sections = [
+    {
+      title: 'الأطراف الحاضرون',
+      columns: ['الاسم', 'الصفة', 'العنوان'],
+      rows: Array.from({ length: 60 }, (_, index) => [
+        `الطرف ${index + 1} عبدالله محمد صالح الأحمدي`,
+        'حاضر',
+        'صنعاء — شارع طويل جدًا يلتف على أكثر من سطر في الجدول',
+      ]),
+    },
+  ];
+  const html = await minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة فرز وقسمة',
+    title: 'محضر صفحات أطراف متسلسلة',
+    ref: 'EST-PARTY-PAGES',
+    dateText: '2026-12-06',
+    partySections: sections,
+    signatureGroups: [{ label: 'التوقيعات', names: ['أحمد'] }],
+    pages: 2,
+  });
+
+  /* صفحات الأطراف الإضافية وحدها، وعناوينها من نطاق النص لا من شريط الأنماط */
+  const body = html.slice(html.indexOf('<body>'));
+  const headings = body
+    .split('class="sheet minute-sheet')
+    .filter((sheet) => sheet.includes('min-info-sheet'))
+    .map((sheet) => /class="min-cont">([^<]*)</.exec(sheet)[1].trim());
+
+  assert.ok(headings.length >= 3, `صفحات أطراف إضافية متعددة لتُرّقم عناوينها: ${JSON.stringify(headings)}`);
+  assert.equal(new Set(headings).size, headings.length, `لا عنوان مكرر: ${JSON.stringify(headings)}`);
+  assert.ok(
+    !headings.some((heading) => heading === 'بيانات الأطراف — تابع'),
+    `لا عنوان استمرارية غير مرقّم: ${JSON.stringify(headings)}`
+  );
+  headings.forEach((heading, index) => {
+    const match = /^بيانات الأطراف — تابع ([٠-٩]+)$/.exec(heading);
+    assert.ok(match, `عنوان صفحة أطراف بالصيغة المرقّمة: ${heading}`);
+    assert.equal(western(match[1]), index + 2, `ترقيم متسلسل بلا فجوة: ${headings.join(' | ')}`);
+  });
 });
