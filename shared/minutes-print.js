@@ -144,26 +144,48 @@ const signatureCellHeight = (chunk) =>
 function splitSignatureChunk(chunk) {
   if (signatureCellHeight(chunk) <= SIGNATURE_CELL_TARGET_PX || chunk.names.length < 2) return [chunk];
   const middle = Math.ceil(chunk.names.length / 2);
-  const baseLabel = chunk.label.replace(/ \(تابع\)$/, '');
   const first = { ...chunk, names: chunk.names.slice(0, middle) };
-  const second = { ...chunk, label: `${baseLabel} (تابع)`, names: chunk.names.slice(middle) };
+  const second = { ...chunk, names: chunk.names.slice(middle) };
   first.units = first.names.reduce((sum, name) => sum + nameUnits(name), 0);
   second.units = second.names.reduce((sum, name) => sum + nameUnits(name), 0);
   return [...splitSignatureChunk(first), ...splitSignatureChunk(second)];
 }
 
+const AR_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+const arabicNumber = (value) =>
+  String(value)
+    .split('')
+    .map((digit) => AR_DIGITS[Number(digit)] ?? digit)
+    .join('');
+
+/**
+ * ترقيم أجزاء المجموعة بعد التوزيع النهائي: الجزء الأول بلا وسم، وما بعده
+ * «(تابع ٢)» و«(تابع ٣)»… فلا يتكرر وسم متطابق مرتين في المحضر.
+ */
+function labelSignatureChunks(pages) {
+  const parts = new Map();
+  for (const page of pages) {
+    for (const column of page.columns) {
+      for (const chunk of column) {
+        const part = (parts.get(chunk.group) || 0) + 1;
+        parts.set(chunk.group, part);
+        chunk.label = part === 1 ? chunk.baseLabel : `${chunk.baseLabel} (تابع ${arabicNumber(part)})`;
+      }
+    }
+  }
+  return pages;
+}
+
 function signatureChunks(groups) {
   const chunks = [];
-  for (const group of cleanGroups(groups)) {
+  cleanGroups(groups).forEach((group, groupIndex) => {
     let names = [];
     let units = 0;
-    let part = 1;
     const closeChunk = () => {
       if (!names.length) return;
-      chunks.push({ label: part === 1 ? group.label : `${group.label} (تابع)`, names, units });
+      chunks.push({ group: groupIndex, baseLabel: group.label, names, units });
       names = [];
       units = 0;
-      part += 1;
     };
     for (const name of group.names) {
       const nameCost = nameUnits(name);
@@ -174,7 +196,7 @@ function signatureChunks(groups) {
       units += nameCost;
     }
     closeChunk();
-  }
+  });
   return chunks.flatMap(splitSignatureChunk);
 }
 
@@ -218,13 +240,8 @@ function signaturePageFromChunks(chunks) {
     } else if (page.columns[0].length === 1 && page.columns[0][0].names.length > 1) {
       const chunk = page.columns[0][0];
       const middle = Math.ceil(chunk.names.length / 2);
-      const baseLabel = chunk.label.replace(/ \(تابع\)$/, '');
       const first = { ...chunk, names: chunk.names.slice(0, middle) };
-      const second = {
-        ...chunk,
-        label: `${baseLabel} (تابع)`,
-        names: chunk.names.slice(middle),
-      };
+      const second = { ...chunk, names: chunk.names.slice(middle) };
       first.units = first.names.reduce((sum, name) => sum + nameUnits(name), 0);
       second.units = second.names.reduce((sum, name) => sum + nameUnits(name), 0);
       page.columns = [[first], [second]];
@@ -277,7 +294,7 @@ function signaturePages(groups) {
     lists[index] = currentList;
   }
 
-  return lists.map(layout);
+  return labelSignatureChunks(lists.map(layout));
 }
 
 function signatureColumnsHtml(columns, hideNames = false) {

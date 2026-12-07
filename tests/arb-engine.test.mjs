@@ -428,7 +428,7 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.match(crowded, /محكم 2/);
   assert.match(crowded, /طرف 10/);
   assert.match(crowded, /خانات التوقيع/);
-  assert.match(crowded, /\(تابع\)/);
+  assert.match(crowded, /الأطراف الحاضرون \(تابع [٠-٩]+\)/);
 
   /* --- ستة موقّعين وأسماء طويلة: العدد المطلوب يبقى كليًا وكل الأسماء تظهر --- */
   const longNames = Array.from({ length: 20 }, (_, i) => `الموقّع رقم ${i + 1} — ${'اسم طويل '.repeat(3)}`);
@@ -442,7 +442,7 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   /* 20 اسمًا طويلًا: صفحتا توقيع بعمودين + صفحة كتابة، ولا يُفقد اسم */
   assert.equal((longMinute.match(/class="sheet minute-sheet/g) || []).length >= 3, true);
   longNames.forEach((name) => assert.equal(longMinute.includes(name.trim()), true));
-  assert.match(longMinute, /الأطراف الحاضرون \(تابع\)/);
+  assert.match(longMinute, /الأطراف الحاضرون \(تابع [٠-٩]+\)/);
 
   /* --- العزل: بلا صلاحية تحكيم يرفض الخادم --- */
   const denied = await call('GET', '/api/arb/cases', null, { perms: { modules: ['cases'], canEdit: true } });

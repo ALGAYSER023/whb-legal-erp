@@ -5,6 +5,7 @@
  * فلا تُحسب الخانة أقصر من ارتفاعها الحقيقي فتُقتطع. يتحقق هنا في Chromium:
  * - عشرات الأسماء القصيرة: كل خانة كاملة، والعمودان مستعملان في كل صفحة.
  * - أسماء طويلة تلتف ثلاثة أسطر: لا خانة ولا سطر توقيع يُقتطع.
+ * - وسوم الاستمرارية مرقّمة «(تابع ٢)» «(تابع ٣)»: لا تكرار لوسم متطابق.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -190,4 +191,51 @@ test('أسماء طويلة الأسطر على 80ملم: ارتفاع الخا�
   } finally {
     await browser.close().catch(() => undefined);
   }
+});
+
+test('وسوم الاستمرارية مرقّمة بلا تكرار: (تابع ٢) (تابع ٣)…', { timeout: 60000 }, async () => {
+  const AR_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+  const western = (value) => Number([...value].map((digit) => AR_DIGITS.indexOf(digit)).join(''));
+  const base = 'عبدالله محمد صالح أحمد الحميري الطويل الاسم ';
+  const long = (index) => `${base.repeat(3).slice(0, 58)} ${index}`;
+  const groups = [
+    { label: 'الموقّعون', names: Array.from({ length: 12 }, (_, index) => long(index + 1)) },
+    { label: 'الهيئة', names: Array.from({ length: 6 }, (_, index) => long(100 + index)) },
+  ];
+  const html = await minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة تحكيم',
+    title: 'محضر وسوم متسلسلة',
+    ref: 'ARB-LABELS',
+    dateText: '2026-12-06',
+    signatureGroups: groups,
+    pages: 2,
+  });
+
+  /* نطاق النص وحده: شريط الأنماط يحمل اسم الصنف نفسه فلا يُحتسب */
+  const body = html.slice(html.indexOf('<body>'));
+  const labels = [...body.matchAll(/class="sig-label">([^<]*)</g)].map((match) => match[1].trim());
+  const names = [...body.matchAll(/class="sig-name">([^<]*)</g)]
+    .map((match) => match[1].trim())
+    .filter(Boolean);
+
+  assert.ok(labels.length > 2, `توجد أجزاء استمرارية لتُرّقم: ${JSON.stringify(labels)}`);
+  assert.equal(new Set(labels).size, labels.length, `لا وسم مكرر في المحضر: ${JSON.stringify(labels)}`);
+  assert.ok(
+    !labels.some((label) => /\(تابع\)$/.test(label)),
+    `لا وسم استمرارية غير مرقّم: ${JSON.stringify(labels)}`
+  );
+
+  for (const group of groups) {
+    const sequence = labels.filter((label) => label.startsWith(group.label));
+    assert.equal(sequence[0], group.label, `الجزء الأول بلا وسم: ${group.label}`);
+    sequence.slice(1).forEach((label, index) => {
+      const match = new RegExp(`^${group.label} \\(تابع ([٠-٩]+)\\)$`).exec(label);
+      assert.ok(match, `وسم استمرارية بالصيغة المرقّمة: ${label}`);
+      assert.equal(western(match[1]), index + 2, `ترقيم متسلسل بلا فجوة في «${group.label}»: ${sequence.join(' | ')}`);
+    });
+  }
+
+  assert.equal(names.length, 18, 'كل الأسماء موجودة مرة واحدة');
+  assert.deepEqual(names, groups.flatMap((group) => group.names), 'ترتيب الأسماء محفوظ عبر الأجزاء');
 });
