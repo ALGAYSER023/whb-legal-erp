@@ -5,6 +5,7 @@
  * يتحقق في Chromium من أن كل جدول/صف/سطر/خانة توقيع يبقى داخل مساحة المحتوى
  * (لا يتسلل إلى الهامش العلوي المخصص للورق الجاهز ولا يُقتطع أسفل الورقة)،
  * وأن كل أسماء الأطراف والموقّعين تظهر كاملة مرة واحدة.
+ * ويُثبت أن وسوم استمرارية جداول الأطراف مرقّمة «(تابع ٢)» «(تابع ٣)» بلا تكرار.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -197,4 +198,65 @@ test('أسماء قصيرة كثيرة على 80 ملم: كل صفحة توقي�
   } finally {
     await browser.close().catch(() => undefined);
   }
+});
+
+test('جداول الأطراف الممتدة: وسوم استمرارية مرقّمة بلا تكرار', { timeout: 60000 }, async () => {
+  const AR_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+  const western = (value) => Number([...value].map((digit) => AR_DIGITS.indexOf(digit)).join(''));
+  const sections = [
+    {
+      title: 'الأطراف الحاضرون',
+      columns: ['الاسم', 'الصفة'],
+      rows: Array.from({ length: 60 }, (_, index) => [`طرف ${index + 1}`, 'حاضر']),
+    },
+    {
+      title: 'الورثة',
+      columns: ['الاسم', 'الصفة'],
+      rows: Array.from({ length: 12 }, (_, index) => [`وارث ${index + 1}`, 'وريث']),
+    },
+  ];
+  const html = await minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة فرز وقسمة',
+    title: 'محضر أطراف ممتدة',
+    ref: 'EST-PARTY-LABELS',
+    dateText: '2026-12-06',
+    partySections: sections,
+    signatureGroups: [{ label: 'التوقيعات', names: ['أحمد'] }],
+    pages: 2,
+  });
+
+  /* جداول الأطراف وحدها: عناوينها h3 داخل نطاق النص */
+  const body = html.slice(html.indexOf('<body>'));
+  const labels = [...body.matchAll(/<h3>([^<]*)<\/h3>/g)].map((match) => match[1].trim());
+  const firstCells = [...body.matchAll(/<tr><td>([^<]*)<\/td>/g)].map((match) => match[1].trim());
+
+  assert.ok(labels.length > 2, `الجداول تمتد على عدة أجزاء: ${JSON.stringify(labels)}`);
+  assert.equal(new Set(labels).size, labels.length, `لا وسم مكرر في المحضر: ${JSON.stringify(labels)}`);
+  assert.ok(
+    !labels.some((label) => /\(تابع\)$/.test(label)),
+    `لا وسم استمرارية غير مرقّم: ${JSON.stringify(labels)}`
+  );
+
+  for (const section of sections) {
+    const sequence = labels.filter((label) => label.startsWith(section.title));
+    assert.equal(sequence[0], section.title, `الجزء الأول بلا وسم: ${section.title}`);
+    sequence.slice(1).forEach((label, index) => {
+      const match = new RegExp(`^${section.title} \\(تابع ([٠-٩]+)\\)$`).exec(label);
+      assert.ok(match, `وسم استمرارية بالصيغة المرقّمة: ${label}`);
+      assert.equal(western(match[1]), index + 2, `ترقيم متسلسل بلا فجوة في «${section.title}»: ${sequence.join(' | ')}`);
+    });
+  }
+
+  assert.equal(firstCells.length, 72, 'كل صفوف الأطراف موجودة مرة واحدة');
+  assert.deepEqual(
+    firstCells,
+    sections.flatMap((section) => section.rows.map((row) => row[0])),
+    'ترتيب الصفوف محفوظ عبر الأجزاء'
+  );
+  assert.equal(
+    (body.match(/<thead>/g) || []).length,
+    labels.length,
+    'كل جزء يستعيد رأس جدوله'
+  );
 });

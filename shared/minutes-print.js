@@ -338,7 +338,7 @@ function partyBlocksHtml(blocks) {
   return blocks
     .map((block) => {
       if (block.note) return `<p>${esc(block.note)}</p>`;
-      const label = block.continued ? `${block.title} (تابع)` : block.title;
+      const label = block.part > 1 ? `${block.title} (تابع ${arabicNumber(block.part)})` : block.title;
       if (!block.rows.length) {
         return `<h3>${esc(label)}</h3>${
           block.emptyText ? `<p class="muted">${esc(block.emptyText)}</p>` : ''
@@ -355,7 +355,8 @@ function partyBlocksHtml(blocks) {
 
 /**
  * تقسيم جداول الأطراف على صفحات: كل صفحة تحمل رأس الجدول مرة أخرى، ويُوسم
- * الجزء التالي «(تابع)». تعيد قائمة صفحات، كل صفحة قائمة كتل.
+ * الجزء التالي «(تابع ٢)» ثم «(تابع ٣)»… فلا يتكرر وسم متطابق. تعيد قائمة
+ * صفحات، كل صفحة قائمة كتل.
  */
 function paginateParties(sections) {
   const clean = cleanPartySections(sections);
@@ -377,12 +378,12 @@ function paginateParties(sections) {
         columns: section.columns,
         rows: [],
         emptyText: section.emptyText,
-        continued: false,
+        part: 1,
       });
       page.units += need;
     } else {
       let index = 0;
-      let continued = false;
+      let part = 1;
       while (index < section.rows.length) {
         /* 3 وحدات تقديرية لعنوان الجدول ورأس الأعمدة */
         const capacity = budget() - page.units - 3;
@@ -403,10 +404,10 @@ function paginateParties(sections) {
           title: section.title,
           columns: section.columns,
           rows,
-          continued,
+          part,
         });
         page.units += 3 + units;
-        continued = true;
+        part += 1;
         if (index < section.rows.length) flush();
       }
     }
