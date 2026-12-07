@@ -11,7 +11,7 @@
 | الواجهة (React + Vite) | تعمل، وتُبنى في CI، ومقسّمة إلى حزم | 1724 وحدة، 21 مسارًا + `*`، أكبر حزمة 549.92 ك.ب بعد `React.lazy`/`Suspense` |
 | تقسيم الحزمة | الصفحات الثقيلة تُحمَّل عند الطلب | `src/App.tsx` — مكتبة، أرشيف، تحكيم، تركات، مسودات، إعدادات، جوال |
 | الخادم المحلي (Node/Hono + SQLite) | يعمل، ومساراته مختبرة | 22 ملف اختبار، منها الأمان والمصادقة والنسخ وبصمة المحاضر والقائمة الجانبية |
-| الاختبارات في CI | 116/116 على ubuntu وwindows | `node --test tests/*.test.mjs tests/*.test.js` (محليًا 115/116؛ فحص الترجمة يحتاج `libglib` غير المتوفر في حاوية التحقق) |
+| الاختبارات في CI | 116/116 على ubuntu وwindows | `npm run verify` — يشغّل كل ملفات `tests/*.test.mjs` و`tests/*.test.js` عبر `node --test` ثم حارس الطباعة والتوثيق والحزمة (محليًا 115/116؛ فحص الترجمة يحتاج `libglib` غير المتوفر في حاوية التحقق) |
 | تشفير البيانات الساكنة | حقول حساسة مشفّرة AES-256-GCM داخل SQLite | `server/field-cipher.js` + مشغّلات `server/d1.js`، اختبار `tests/at-rest-encryption.test.mjs` |
 | مفتاح التشفير الرئيسي | في مخزن مفاتيح نظام التشغيل خارج `data/` | Windows DPAPI / macOS Keychain / libsecret، و`data/keys` للهجرة فقط، بلا مفاتيح في أي نسخة ZIP؛ وحزمة استعادة منفصلة مشفّرة بكلمة مرور للانتقال إلى جهاز جديد (`server/key-recovery.js`) |
 | البحث النصي الكامل | FTS5 للمكتبة والأرشيف مع تجريد الجذور العربية | `worker/index.js` — `legal_sources_fts` و`archive_documents_fts` ومشغّلات مزامنة، `tests/search-fts.test.mjs` |

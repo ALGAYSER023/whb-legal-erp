@@ -47,12 +47,18 @@ npm run dev        # http://localhost:5173
 ## الفحوص
 
 ```bash
-node --test tests/*.test.mjs tests/*.test.js   # كل الاختبارات
+npm run verify                                 # البناء + كل الاختبارات + الطباعة + التوثيق + الحزمة
+node --test tests/*.test.mjs tests/*.test.js   # الاختبارات وحدها
 npm run build                                  # TypeScript + Vite
 npm run docs:check                             # بناء + حارس الحزمة + فحص التوثيق
 npm run test:print                             # محضر 30 وارثًا → PDF A4 وفحص القصّ
 npm audit --audit-level=high
 ```
+
+`npm run verify` هو مصدر الحقيقة الواحد: يشغّله CI (`.github/workflows/ci.yml`) ويشغّله
+خطاف `pre-push` المحلي قبل كل دفع. الربط يحدث تلقائيًا بعد `npm install` عبر `prepare`
+(أو يدويًا بـ`npm run hooks:install`)، والتجاوز الاضطراري مرة واحدة:
+`WHB_SKIP_VERIFY=1 git push`.
 
 `npm run test:print` يصدّر محضرًا فعليًا بـ30 وارثًا وأسماء طويلة عبر Chromium،
 ويرفض أي عنصر يتجاوز ورقته أو أي صف أطراف يلامس التذييل. يحتاج مرة واحدة:

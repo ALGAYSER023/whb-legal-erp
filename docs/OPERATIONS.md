@@ -123,11 +123,17 @@ curl -X POST -H "Authorization: Bearer <token>" \
 ## 6. الفحوص
 
 ```bash
-node --test tests/*.test.mjs tests/*.test.js
+npm run verify                # البناء + كل الاختبارات + الطباعة + التوثيق + الحزمة
+node --test tests/*.test.mjs tests/*.test.js   # الاختبارات وحدها
 npm run build
 npm run docs:check
 npm audit --audit-level=high
 ```
+
+`npm run verify` هو نفس الأمر الذي يشغّله CI في `.github/workflows/ci.yml` ويشغّله خطاف
+`pre-push` قبل كل دفع، فيكفي تشغيله محليًا ليطابق الفحص المنشور. الخطاف يُربط تلقائيًا
+بعد `npm install` (سكربت `prepare`)، أو بـ`npm run hooks:install`، والتجاوز الاضطراري
+مرة واحدة: `WHB_SKIP_VERIFY=1 git push`.
 
 `npm run typecheck` معطّل في هذا المستودع بسبب إعدادات `tsc` (`TS5055`/`TS5096`)؛
 `npm run build` هو فحص TypeScript العملي المعتمد.

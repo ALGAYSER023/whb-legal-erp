@@ -6,8 +6,11 @@
  *   1) البناء (npm run build: tsc -b + Vite)
  *   2) كل ملفات الاختبار tests/*.test.mjs و tests/*.test.js
  *   3) حارس طباعة المحضر A4 (يشغّل Chromium ويصدّر PDF فعليًا)
- *   4) فحص معلومات التوثيق
- *   5) فحص حزمة المتصفح على dist الناتج من هذا الجلسة (بلا بناء ثانٍ)
+ *   4) فحص التوثيق وحزمة المتصفح على dist الناتج من هذا الجلسة (بلا بناء ثانٍ،
+ *      عبر docs:check --no-build الذي يمرّر --no-build إلى check-bundle)
+ *
+ * لا خطوة حزمة منفصلة: docs:check يشغّل حارس الحزمة أصلًا، فإعادته مسحًا ثانيًا
+ * لـdist تكرار بلا فائدة.
  *
  * يعمل على Linux وWindows: لا يعتمد على توسيع glob في الصدفة، بل يعدّد
  * ملفات الاختبار بـ fs ويمرّرها صراحة إلى node --test.
@@ -40,8 +43,7 @@ const steps = [
   { name: 'البناء (TypeScript + Vite)', command: NPM, args: ['run', 'build'] },
   { name: `الاختبارات (${files.length} ملفًا)`, command: NODE, args: ['--test', ...files] },
   { name: 'حارس طباعة المحضر A4', command: NODE, args: ['scripts/check-minutes-a4.mjs'] },
-  { name: 'فحص معلومات التوثيق', command: NODE, args: ['scripts/check-docs.mjs'] },
-  { name: 'فحص حزمة المتصفح', command: NODE, args: ['scripts/check-bundle.mjs', '--no-build'] },
+  { name: 'فحص التوثيق وحزمة المتصفح', command: NODE, args: ['scripts/check-docs.mjs', '--no-build'] },
 ];
 
 for (const [index, step] of steps.entries()) {

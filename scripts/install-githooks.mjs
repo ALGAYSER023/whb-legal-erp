@@ -30,11 +30,25 @@ if (!existsSync(join(ROOT, '.githooks', 'pre-push'))) {
   process.exit(0);
 }
 
-const current = git(['config', '--get', 'core.hooksPath']);
+// --local فقط: القيمة العامة (global) ليست إعداد هذا المستودع، وقد تكون من husky
+// أو أداة أخرى. قراءتها بلا --local كانت تجعل السكربت يتوهم أن الخطاف مربوط هنا.
+const current = git(['config', '--local', '--get', 'core.hooksPath']);
 const value = current.status === 0 ? current.stdout.trim() : '';
-if (value && value !== '.githooks' && value !== join(ROOT, '.githooks')) {
-  console.log(`hooks: موجود مسبقًا (${value}) — لم يُغيَّر`);
+if (value === '.githooks' || value === join(ROOT, '.githooks')) {
+  console.log('hooks: مربوط مسبقًا (core.hooksPath=.githooks)');
   process.exit(0);
+}
+if (value) {
+  console.log(`hooks: قيمة محلية مخصّصة (${value}) — لم يُغيَّر`);
+  process.exit(0);
+}
+
+const globalConfig = git(['config', '--global', '--get', 'core.hooksPath']);
+const globalValue = globalConfig.status === 0 ? globalConfig.stdout.trim() : '';
+if (globalValue && globalValue !== '.githooks') {
+  console.warn(
+    `hooks: تحذير — core.hooksPath العام مضبوط على (${globalValue})؛ سيُضبط محليًا على .githooks ليتقدّم عليه`
+  );
 }
 
 const set = git(['config', 'core.hooksPath', '.githooks']);

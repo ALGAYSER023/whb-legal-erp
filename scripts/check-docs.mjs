@@ -19,13 +19,19 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join, normalize, relative } from 'node:path';
 
 const ROOT = process.cwd();
+/*
+ * --no-build: افحص dist الناتج من نفس الجلسة بدل بناء ثانٍ.
+ * يستخدمه npm run verify بعد خطوة البناء، فيتجنّب بناءً مكررًا.
+ */
+const passthrough = process.argv.includes('--no-build') ? ['--no-build'] : [];
 
 /*
- * حارس الحزمة أولًا: يبني الواجهة ويفشل إن تسلّلت علامات مولّد طباعة المحضر
- * (shared/minutes-print.js) إلى dist. المولّد للسيرفر فقط، والواجهة تستورد
- * shared/minute-pages.js وحده. هذا يمنع عودة الاستيراد الثقيل سهوًا.
+ * حارس الحزمة أولًا: يبني الواجهة (أو يفحص dist الحالي مع --no-build) ويفشل إن
+ * تسلّلت علامات مولّد طباعة المحضر (shared/minutes-print.js) إلى dist. المولّد
+ * للسيرفر فقط، والواجهة تستورد shared/minute-pages.js وحده. هذا يمنع عودة
+ * الاستيراد الثقيل سهوًا.
  */
-const bundleCheck = spawnSync(process.execPath, [join(ROOT, 'scripts', 'check-bundle.mjs')], {
+const bundleCheck = spawnSync(process.execPath, [join(ROOT, 'scripts', 'check-bundle.mjs'), ...passthrough], {
   cwd: ROOT,
   stdio: 'inherit',
 });

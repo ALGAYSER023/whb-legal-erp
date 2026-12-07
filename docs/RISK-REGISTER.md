@@ -29,7 +29,7 @@
 | R-03 | القوائم بلا `limit` تعيد صفًا واحدًا | متوسطة | `worker/index.js:4270-4275` — الافتراضي 50 والمدى 1..100 مع `Number.isFinite` | AUDIT F-03 · FULL 7.1(3) |
 | R-04 | قضية بلا `type` تعيد 500 | متوسطة | `shared/modules.js:220` يعدّ `type` و`venue_type` مطلوبين، فيرجع `cleanBody` رسالة 400 عربية | AUDIT F-04 · FULL 7.1(4) |
 | R-05 | اختبارات الأمان تفشل بكاملها | عالية | 105/105 عند `node --test tests/*.test.mjs tests/*.test.js`، ومنها 14/14 في `tests/security-audit.test.js`؛ CI يشغّل الأمر نفسه على ubuntu وwindows | TECHNICAL 4.1 |
-| R-06 | CI يشغّل ملفَي اختبار فقط | عالية | `.github/workflows/ci.yml` → `node --test tests/*.test.mjs tests/*.test.js` | TECHNICAL 4.1 · FULL 7.1(5) |
+| R-06 | CI يشغّل ملفَي اختبار فقط | عالية | `.github/workflows/ci.yml` → `npm run verify` (يشغّل كل ملفات `tests/*.test.mjs` و`tests/*.test.js` عبر `node --test`، ثم حارس الطباعة والتوثيق والحزمة) | TECHNICAL 4.1 · FULL 7.1(5) |
 | R-07 | ثغرة عالية في حزمة `tar` | عالية | `package.json` يثبّت 8.0.5، و`npm audit --audit-level=high` يعيد 0 ثغرات (2 ديسمبر 2026) | TECHNICAL 4.6 · Dependabot |
 | R-08 | عودة معلومات متقادمة إلى التوثيق | متوسطة | `scripts/check-docs.mjs` + خطوة CI «فحص معلومات التوثيق» (تشغيل 46932975321) | ملاحظة تشغيلية |
 | R-09 | اسم المثبّت لا يحمل الإصدار الصحيح | منخفضة | `electron-builder.yml` → `artifactName: WHB-Lex-Setup-${version}.${ext}`، والبناء المحلي أنتج `WHB-Lex-Setup-1.0.0.exe` | FINAL 5(12) |
