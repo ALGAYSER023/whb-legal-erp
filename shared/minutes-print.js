@@ -124,6 +124,9 @@ const SIGNATURE_CELL_MAX_UNITS = 8;
 const SIGNATURE_CELL_MAX_NAMES = 4;
 const SIGNATURE_COLUMN_HEIGHT_PX = 640;
 const SIGNATURE_COLUMN_GAP_PX = 8;
+/* سقف ارتفاع الخانة: نصف العمود تقريبًا، فيتسع عمودان لخانتين أو ثلاث
+   وتُملأ الصفحة بدل خانة واحدة طويلة تترك بقية العمود فارغة. */
+const SIGNATURE_CELL_TARGET_PX = 312;
 /* 50 حرفًا في سطر الاسم (القياس: 53 حرفًا في 312.5px)، فنُقدّر التفاف الاسم بلا نقص */
 const SIGNATURE_NAME_CHARS_PER_LINE = 50;
 const SIGNATURE_NAME_BASE_PX = 68;
@@ -136,6 +139,18 @@ const signatureCellHeight = (chunk) =>
     (sum, name) => sum + SIGNATURE_NAME_BASE_PX + (signatureNameLines(name) - 1) * SIGNATURE_NAME_EXTRA_LINE_PX,
     0
   );
+
+/** يُقسَّم الجزء الطويل إلى جزأين متساويين حتى لا يتجاوز سقف الخانة */
+function splitSignatureChunk(chunk) {
+  if (signatureCellHeight(chunk) <= SIGNATURE_CELL_TARGET_PX || chunk.names.length < 2) return [chunk];
+  const middle = Math.ceil(chunk.names.length / 2);
+  const baseLabel = chunk.label.replace(/ \(تابع\)$/, '');
+  const first = { ...chunk, names: chunk.names.slice(0, middle) };
+  const second = { ...chunk, label: `${baseLabel} (تابع)`, names: chunk.names.slice(middle) };
+  first.units = first.names.reduce((sum, name) => sum + nameUnits(name), 0);
+  second.units = second.names.reduce((sum, name) => sum + nameUnits(name), 0);
+  return [...splitSignatureChunk(first), ...splitSignatureChunk(second)];
+}
 
 function signatureChunks(groups) {
   const chunks = [];
@@ -160,7 +175,7 @@ function signatureChunks(groups) {
     }
     closeChunk();
   }
-  return chunks;
+  return chunks.flatMap(splitSignatureChunk);
 }
 
 /**

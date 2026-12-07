@@ -120,6 +120,43 @@ test('عشرات الأسماء القصيرة على 80ملم: كل خانة ك
   }
 });
 
+test('مجموعات متعددة على 80ملم: تُملأ الصفحة بالعمودين بلا صفحة شبه فارغة لكل مجموعة', { timeout: 120000 }, async () => {
+  const base = 'عبدالله محمد صالح أحمد الحميري الطويل الاسم ';
+  const groups = Array.from({ length: 6 }, (_, group) => ({
+    label: `مجموعة التوقيع ${group + 1}`,
+    names: Array.from({ length: 4 }, (_, index) =>
+      `${base.repeat(3).slice(0, 58)} ${group * 10 + index + 1}`
+    ),
+  }));
+  const html = await minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة تحكيم',
+    title: 'محضر مجموعات متعددة',
+    ref: 'ARB-GROUPS-6',
+    dateText: '2026-12-06',
+    signatureGroups: groups,
+    pages: 2,
+  });
+
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 1400 } });
+    const result = await measure(page, html);
+
+    assert.equal(result.names.length, 24, 'كل الأسماء موجودة مرة واحدة');
+    assert.equal(new Set(result.names).size, 24, 'لا تكرار ولا فقدان في الأسماء');
+    assert.ok(result.pages <= 2, `الـ24 اسمًا تُرصّ في صفحتين بدل صفحة لكل مجموعة (${result.pages})`);
+    assert.ok(
+      result.layouts.every((columns) => columns[0] > 0 && columns[1] > 0),
+      `كل صفحة توقيع تستعمل العمودين بلا عمود شبه فارغ: ${JSON.stringify(result.layouts)}`
+    );
+    assert.deepEqual(result.clipped, [], 'لا خانة مقتطعة بعد الرصّ');
+    assert.deepEqual(result.overlapping, [], 'لا تراكب بين الخانات');
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+});
+
 test('أسماء طويلة الأسطر على 80ملم: ارتفاع الخانة يحسب أسطر كل اسم فلا اقتطاع', { timeout: 120000 }, async () => {
   const base = 'عبدالله محمد صالح أحمد الحميري الطويل الاسم ';
   /* 60 حرفًا: اسم يلتف سطرين، وكان التقدير القديم يضع خانتين منه في عمود فيُقتطع */
