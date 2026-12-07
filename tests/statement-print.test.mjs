@@ -136,3 +136,86 @@ test('كشف حساب طويل متعدد الصفحات: الصفوف كامل�
     await browser.close().catch(() => undefined);
   }
 });
+
+test('كشف حساب ٦٠ حركة على ورق مطبوع مسبقًا 80ملم: لا اقتطاع والتذييل والترقيم في كل صفحة', { timeout: 120000 }, async () => {
+  const data = longStatement(60);
+  const response = statementHtml(data, { ...OFFICE, paperMode: 'preprinted', paperMarginMm: 80 });
+  const html = await response.text();
+
+  let browser;
+  try {
+    browser = await chromium.launch();
+  } catch (error) {
+    const message = String(error?.message || error);
+    if (/Executable doesn't exist|Host system is missing dependencies|error while loading shared libraries/i.test(message)) {
+      throw new Error(
+        'تعذر تشغيل Chromium، لذلك لم يُنفَّذ فحص كشف الحساب المطبوع مسبقًا.\n' +
+          'ثبّت المتصفح وتوابعه أولًا: npx playwright install --with-deps chromium\n' +
+          `\nتفاصيل الخطأ:\n${message}`,
+        { cause: error }
+      );
+    }
+    throw error;
+  }
+
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 1200 } });
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.waitForTimeout(800);
+
+    const result = await page.evaluate(() => {
+      const sheets = [...document.querySelectorAll('.doc-sheet')];
+      const rows = [...document.querySelectorAll('.stmt-table tbody tr')];
+      const clipped = [];
+      rows.forEach((row) => {
+        const sheet = row.closest('.doc-sheet');
+        const body = sheet?.querySelector('.doc-body');
+        if (!sheet || !body) {
+          clipped.push('صف خارج الورقة');
+          return;
+        }
+        const r = row.getBoundingClientRect();
+        const b = body.getBoundingClientRect();
+        const s = sheet.getBoundingClientRect();
+        if (r.top < b.top - 1 || r.bottom > b.bottom + 1 || r.bottom > s.bottom + 1) {
+          clipped.push(row.textContent.trim().slice(0, 60));
+        }
+      });
+      return {
+        pages: sheets.length,
+        rowCount: rows.length,
+        clipped,
+        headers: sheets.filter((s) => s.querySelector('.lh-basmala')).length,
+        footers: sheets.filter((s) => s.querySelector('.lh-foot')).length,
+        tablePages: sheets.filter((s) => s.querySelector('.stmt-table tbody tr')).length,
+        tablesWithHead: sheets.filter(
+          (s) => s.querySelector('.stmt-table tbody tr') && s.querySelector('.stmt-table thead th')
+        ).length,
+        tailPages: sheets.filter((s) => !s.querySelector('.stmt-table tbody tr')).map((s) => ({
+          hasSign: Boolean(s.querySelector('.sign')),
+          text: s.querySelector('.doc-body')?.textContent.trim() || '',
+        })),
+        labels: sheets.map((s) => s.querySelector('.lh-page')?.textContent.trim() || ''),
+        overflows: sheets.filter((s) => s.querySelector('.doc-body').scrollHeight - s.querySelector('.doc-body').clientHeight > 2).length,
+      };
+    });
+
+    assert.ok(result.pages > 1, `الكشف يجب أن يمتد لعدة صفحات (فعلًا ${result.pages})`);
+    assert.equal(result.rowCount, 60, 'كل الحركات موجودة مرة واحدة');
+    assert.deepEqual(result.clipped, [], 'لا صف مقصوص عند حدود الصفحة على ورق 80ملم');
+    assert.equal(result.overflows, 0, 'لا محتوى فائض مخفي داخل أي صفحة');
+    assert.equal(result.headers, 0, 'الترويسة غير مطبوعة لأن الورق مطبوع مسبقًا');
+    assert.equal(result.footers, result.pages, 'التذييل يتكرر في كل صفحة');
+    assert.equal(result.tablesWithHead, result.tablePages, 'رأس الجدول يتكرر في كل صفحة تحمل صفوفًا');
+    assert.ok(result.tailPages.length <= 1, 'لا صفحات بلا صفوف سوى صفحة التوقيع الختامية إن لزمت');
+    result.tailPages.forEach((p) => {
+      assert.ok(p.hasSign && p.text.length < 80, 'الصفحة الختامية تحمل خانات التوقيع وحدها بلا صفوف مقتطعة');
+    });
+    result.labels.forEach((label, index, all) => {
+      assert.match(label, /^الصفحة\s+[٠-٩]+\s+من\s+[٠-٩]+$/, `ترقيم الصفحة ${index + 1}`);
+      assert.ok(label.includes(String(all.length).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[+d])), `إجمالي الصفحات في الترقيم ${index + 1}`);
+    });
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+});
