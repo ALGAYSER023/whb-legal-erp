@@ -114,16 +114,28 @@ function signatureGrid(groups, hideNames = false) {
  * يتجاوز المحتوى الورقة. تُقسَّم المجموعة الطويلة بين صفحتين بوسم «(تابع)».
  */
 /**
- * ارتفاع خانة توقيع واحدة بالبكسل: كل سطر توقيع نحو 63px (اسم + مساحة توقيع
- * 9ملم) بغض النظر عن طول الاسم، مضافًا إليه عنوان المجموعة والحواشي.
- * تُستخدم 68px لكل اسم بهامش أمان لسطر التفاف إضافي.
+ * ارتفاع خانة توقيع واحدة بالبكسل: لكل اسم سطر توقيع نحو 63px (اسم + مساحة
+ * توقيع 9ملم)، ويُزاد 14px عن كل سطر التفاف إضافي في الاسم نفسه، مع عنوان
+ * المجموعة والحواشي. القياس الفعلي لعمود التوقيع: 4 أسماء في سطر واحد =
+ * 287.5px، والاسم الملتف سطرين يزيد 14px. 68px لكل اسم هامش أمان.
  */
 const SIGNATURE_CELL_MAX_UNITS = 8;
 /* حد الأسماء في الخانة: خانة بأربعة أسماء تبقى مع خانتين أخريين داخل العمود */
 const SIGNATURE_CELL_MAX_NAMES = 4;
 const SIGNATURE_COLUMN_HEIGHT_PX = 640;
 const SIGNATURE_COLUMN_GAP_PX = 8;
-const signatureCellHeight = (chunk) => 40 + 68 * chunk.names.length;
+/* 50 حرفًا في سطر الاسم (القياس: 53 حرفًا في 312.5px)، فنُقدّر التفاف الاسم بلا نقص */
+const SIGNATURE_NAME_CHARS_PER_LINE = 50;
+const SIGNATURE_NAME_BASE_PX = 68;
+const SIGNATURE_NAME_EXTRA_LINE_PX = 14;
+const signatureNameLines = (name) =>
+  Math.max(1, Math.ceil(String(name || '').trim().length / SIGNATURE_NAME_CHARS_PER_LINE));
+const signatureCellHeight = (chunk) =>
+  40 +
+  chunk.names.reduce(
+    (sum, name) => sum + SIGNATURE_NAME_BASE_PX + (signatureNameLines(name) - 1) * SIGNATURE_NAME_EXTRA_LINE_PX,
+    0
+  );
 
 function signatureChunks(groups) {
   const chunks = [];

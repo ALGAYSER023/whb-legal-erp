@@ -1,0 +1,156 @@
+/**
+ * خانات التوقيع على ورق مطبوع مسبقًا بمسافة 80ملم.
+ *
+ * يقدّر مولّد الطباعة ارتفاع الخانة من عدد الأسماء وعدد أسطر كل اسم معًا،
+ * فلا تُحسب الخانة أقصر من ارتفاعها الحقيقي فتُقتطع. يتحقق هنا في Chromium:
+ * - عشرات الأسماء القصيرة: كل خانة كاملة، والعمودان مستعملان في كل صفحة.
+ * - أسماء طويلة تلتف ثلاثة أسطر: لا خانة ولا سطر توقيع يُقتطع.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { minutesPrintHtml } from '../shared/minutes-print.js';
+
+const OFFICE = {
+  name: 'مكتب النور للمحاماة',
+  nameEn: 'Al Noor Law Firm',
+  manager: 'أحمد النور',
+  managerTitle: 'المحامي والمستشار القانوني',
+  license: '12345',
+  address: 'صنعاء — شارع القصر',
+  phone: '017770001',
+  email: 'info@noor-law.ye',
+  template: 'royal',
+  mark: 'scales',
+  paperMode: 'preprinted',
+  paperMarginMm: 80,
+};
+
+async function launch() {
+  try {
+    return await chromium.launch();
+  } catch (error) {
+    const message = String(error?.message || error);
+    if (/Executable doesn't exist|Host system is missing dependencies|error while loading shared libraries/i.test(message)) {
+      throw new Error(
+        'تعذر تشغيل Chromium، لذلك لم يُنفَّذ فحص خانات التوقيع.\n' +
+          'ثبّت المتصفح وتوابعه أولًا: npx playwright install --with-deps chromium\n' +
+          `\nتفاصيل الخطأ:\n${message}`,
+        { cause: error }
+      );
+    }
+    throw error;
+  }
+}
+
+async function measure(page, html) {
+  await page.setContent(html, { waitUntil: 'load' });
+  await page.waitForTimeout(700);
+  return page.evaluate(() => {
+    const sheets = [...document.querySelectorAll('.min-signature-sheet')];
+    const clipped = [];
+    const overlapping = [];
+    for (const sheet of sheets) {
+      const cs = getComputedStyle(sheet);
+      const rect = sheet.getBoundingClientRect();
+      const top = rect.top + parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth);
+      const bottom = rect.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth);
+      for (const column of sheet.querySelectorAll('.sig-col')) {
+        const cells = [...column.querySelectorAll('.sig-group')];
+        for (const [index, cell] of cells.entries()) {
+          const box = cell.getBoundingClientRect();
+          if (box.height > 0 && (box.top < top - 1 || box.bottom > bottom + 1)) {
+            clipped.push(`صفحة ${sheets.indexOf(sheet) + 1}: ${cell.querySelector('.sig-label')?.textContent}`);
+          }
+          if (index > 0) {
+            const previous = cells[index - 1].getBoundingClientRect();
+            if (box.top < previous.bottom - 0.5) {
+              overlapping.push(`${cell.querySelector('.sig-label')?.textContent} فوق الخانة السابقة`);
+            }
+          }
+        }
+      }
+      sheet.querySelectorAll('.sig-row, .sig-space').forEach((el) => {
+        const box = el.getBoundingClientRect();
+        if (box.height > 0 && box.bottom > bottom + 1) {
+          clipped.push(`صف/مساحة: ${(el.textContent || '').trim().slice(0, 30)}`);
+        }
+      });
+    }
+    return {
+      pages: sheets.length,
+      layouts: sheets.map((sheet) => [...sheet.querySelectorAll('.sig-col')].map((column) => column.children.length)),
+      names: [...document.querySelectorAll('.sig-name')].map((el) => el.textContent.trim()).filter(Boolean),
+      clipped,
+      overlapping,
+      footers: sheets.filter((sheet) => sheet.querySelector('.lh-foot .lh-page')).length,
+    };
+  });
+}
+
+test('عشرات الأسماء القصيرة على 80ملم: كل خانة كاملة والعمودان مستعملان', { timeout: 120000 }, async () => {
+  const names = Array.from({ length: 40 }, (_, index) => `طرف ${index + 1}`);
+  const html = await minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة تحكيم',
+    title: 'محضر أسماء قصيرة كثيرة',
+    ref: 'ARB-SHORT-40',
+    dateText: '2026-12-06',
+    signatureGroups: [{ label: 'الأطراف الحاضرون', names }],
+    pages: 2,
+  });
+
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 1400 } });
+    const result = await measure(page, html);
+
+    assert.ok(result.pages >= 2, `صفحات التوقيع متعددة (${result.pages})`);
+    assert.ok(
+      result.layouts.every((columns) => columns[0] > 0 && columns[1] > 0),
+      `كل صفحة توقيع تستعمل العمودين: ${JSON.stringify(result.layouts)}`
+    );
+    assert.equal(result.names.length, 40, 'كل الأسماء موجودة مرة واحدة');
+    assert.equal(new Set(result.names).size, 40, 'لا تكرار ولا فقدان في الأسماء');
+    assert.deepEqual(result.clipped, [], 'لا خانة ولا سطر توقيع مقتطع');
+    assert.deepEqual(result.overlapping, [], 'لا خانة تتراكب مع أخرى في العمود نفسه');
+    assert.equal(result.footers, result.pages, 'ترقيم الصفحات وتذييلها في كل صفحة');
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+});
+
+test('أسماء طويلة الأسطر على 80ملم: ارتفاع الخانة يحسب أسطر كل اسم فلا اقتطاع', { timeout: 120000 }, async () => {
+  const base = 'عبدالله محمد صالح أحمد الحميري الطويل الاسم ';
+  /* 60 حرفًا: اسم يلتف سطرين، وكان التقدير القديم يضع خانتين منه في عمود فيُقتطع */
+  const names = Array.from({ length: 12 }, (_, index) =>
+    `${base.repeat(3).slice(0, 58)} ${index + 1}`
+  );
+  const html = await minutesPrintHtml({
+    office: OFFICE,
+    kind: 'محضر جلسة تحكيم',
+    title: 'محضر أسماء ملتفة',
+    ref: 'ARB-WRAP-12',
+    dateText: '2026-12-06',
+    signatureGroups: [{ label: 'الموقّعون', names }],
+    pages: 2,
+  });
+
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 1400 } });
+    const result = await measure(page, html);
+
+    assert.ok(result.pages >= 1, 'توجد صفحات توقيع');
+    assert.equal(result.names.length, 12, 'كل الأسماء موجودة مرة واحدة');
+    assert.equal(new Set(result.names).size, 12, 'لا تكرار ولا فقدان في الأسماء');
+    assert.deepEqual(result.clipped, [], 'لا خانة ملتفة تُقتطع أسفل الورقة');
+    assert.deepEqual(result.overlapping, [], 'لا خانة تتراكب مع أخرى في العمود نفسه');
+    assert.ok(
+      result.layouts.every((columns) => columns[0] > 0 && columns[1] > 0),
+      `كل صفحة توقيع تستعمل العمودين مع الأسماء الملتفة: ${JSON.stringify(result.layouts)}`
+    );
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+});
