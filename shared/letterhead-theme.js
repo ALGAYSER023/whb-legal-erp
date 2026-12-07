@@ -426,8 +426,6 @@ export const paginateScript = `
     var holder = first.parentNode;
     var pages = [];
     var body = null;
-    /* رقم جزء كل قسم أثناء الترحيل: «(تابع ٢)» ثم «(تابع ٣)»… فلا يتكرر وسم متطابق */
-    var sectionParts = new Map();
     first.remove();
     function over() { return body.scrollHeight - body.clientHeight > 2; }
     function newPage() {
@@ -453,6 +451,9 @@ export const paginateScript = `
       if (!tbody || rows.length < 2) return false;
       var title = block.querySelector('h3');
       var titleText = title ? title.textContent : '';
+      /* أجزاء هذا القسم: «(تابع ٢)» ثم «(تابع ٣)»… فلا يتكرر وسم متطابق.
+         عدّاد محلي لأن الدالة تخدم كتلة واحدة، والنسخ كلها تُنشأ داخلها. */
+      var part = 1;
       while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
       var shell = block;
       tbody.appendChild(rows.shift());
@@ -472,8 +473,7 @@ export const paginateScript = `
         while (cloneBody.firstChild) cloneBody.removeChild(cloneBody.firstChild);
         var cloneTitle = clone.querySelector('h3');
         if (cloneTitle && titleText) {
-          var part = (sectionParts.get(block) || 1) + 1;
-          sectionParts.set(block, part);
+          part += 1;
           cloneTitle.textContent = titleText + ' (تابع ' + num(part) + ')';
         }
         body.appendChild(clone);
