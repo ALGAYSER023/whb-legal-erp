@@ -347,7 +347,7 @@ test('عقد الطباعة: الترحيل يقسّم الصفوف ويُعيد
     for (const table of tables) {
       const thead = table.querySelector('thead');
       assert.ok(thead, `جدول في الصفحة ${index + 1} بلا رأس thead`);
-      const head = table.parentNode.querySelector('h3').textContent.replace(/ \(تابع\)$/, '');
+      const head = table.parentNode.querySelector('h3').textContent.replace(/ \(تابع [٠-٩]+\)$/, '');
       const section = columnCounts.get(head);
       assert.ok(section, `قسم غير معروف في الصفحة ${index + 1}: ${head}`);
       assert.equal(thead.querySelectorAll('th').length, section, `أعمدة رأس «${head}» في الصفحة ${index + 1}`);
@@ -368,7 +368,59 @@ test('عقد الطباعة: الترحيل يقسّم الصفوف ويُعيد
 
   // الأقسام التابعة تُعلَّم وتُبقي عنوانها
   assert.ok(
-    pages.some((page) => page.querySelectorAll('h3').some((head) => head.textContent.includes('(تابع)'))),
-    'الصفحات التابعة لا تحمل عنوان القسم مع (تابع)'
+    pages.some((page) => page.querySelectorAll('h3').some((head) => /\(تابع [٠-٩]+\)/.test(head.textContent))),
+    'الصفحات التابعة لا تحمل عنوان القسم مع (تابع مرقّم)'
   );
+});
+
+test('عقد الطباعة: وسوم استمرارية أقسام الترحيل مرقّمة بلا تكرار', () => {
+  const base = sampleReport(200);
+  const second = {
+    key: 'party',
+    title: 'الأطراف والتوزيع',
+    columns: [
+      { key: 'bucket', label: 'الفئة' },
+      { key: 'total', label: 'الإجمالي', format: 'money' },
+    ],
+    rows: Array.from({ length: 30 }, (_, index) => ({ bucket: `فئة رقم ${index + 1}`, total: 100 + index })),
+  };
+  const report = { ...base, sections: [base.sections[0], second] };
+  const document = paginate(printReport(report, office));
+
+  const pages = document.body.querySelectorAll('.sheet.report');
+  assert.ok(pages.length > 2, `التقرير يمتد على عدة صفحات (${pages.length})`);
+
+  const labels = pages.flatMap((page) =>
+    page.querySelectorAll('h3').map((head) => head.textContent.trim())
+  );
+  assert.ok(labels.length > report.sections.length, `توجد أجزاء استمرارية لتُرّقم: ${JSON.stringify(labels)}`);
+  assert.equal(new Set(labels).size, labels.length, `لا وسم مكرر في التقرير: ${JSON.stringify(labels)}`);
+  assert.ok(
+    !labels.some((label) => /\(تابع\)$/.test(label)),
+    `لا وسم استمرارية غير مرقّم: ${JSON.stringify(labels)}`
+  );
+
+  for (const section of report.sections) {
+    const sequence = labels.filter((label) => label.startsWith(section.title));
+    assert.equal(sequence[0], section.title, `الجزء الأول بلا وسم: ${section.title}`);
+    sequence.slice(1).forEach((label, index) => {
+      const match = new RegExp(`^${section.title} \\(تابع ([٠-٩]+)\\)$`).exec(label);
+      assert.ok(match, `وسم استمرارية بالصيغة المرقّمة: ${label}`);
+      assert.equal(
+        Number([...match[1]].map((digit) => '٠١٢٣٤٥٦٧٨٩'.indexOf(digit)).join('')),
+        index + 2,
+        `ترقيم متسلسل بلا فجوة في «${section.title}»: ${sequence.join(' | ')}`
+      );
+    });
+  }
+
+  /* الصفوف كلها باقية مرة واحدة بالرغم من الأجزاء المرقّمة */
+  const rows = [];
+  for (const cell of document.body.querySelectorAll('tbody td')) {
+    if (cell.textContent.startsWith('موكل رقم') || cell.textContent.startsWith('فئة رقم')) {
+      rows.push(cell.textContent);
+    }
+  }
+  assert.equal(rows.length, 230, 'كل صفوف القسمين موجودة بعد الترحيل');
+  assert.equal(new Set(rows).size, 230, 'لا تكرار ولا فقدان في الصفوف');
 });
