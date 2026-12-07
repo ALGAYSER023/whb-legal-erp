@@ -19,6 +19,7 @@
     "bundle:check": "node scripts/check-bundle.mjs",
     "verify": "node scripts/verify.mjs",
     "hooks:install": "node scripts/install-githooks.mjs",
+    "prepare": "node scripts/install-githooks.mjs",
     "test:print": "node scripts/check-minutes-a4.mjs",
     "test:language": "node --test tests/language.test.mjs",
     "test:i18n": "node --test tests/i18n-data-safety.test.mjs",
