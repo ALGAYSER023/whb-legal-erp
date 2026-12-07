@@ -1,0 +1,22 @@
+#!/bin/sh
+# خطاف pre-push: يشغّل npm run verify قبل أي دفع، فيعمل كحارس CI محلي
+# عندما يكون GitHub Actions متوقفًا. للتجاوز الاضطراري مرة واحدة:
+#   WHB_SKIP_VERIFY=1 git push
+# التثبيت مرة واحدة لكل نسخة من المستودع: npm run hooks:install
+
+if [ "$WHB_SKIP_VERIFY" = "1" ]; then
+  echo "pre-push: تخطي التحقق الشامل (WHB_SKIP_VERIFY=1)"
+  exit 0
+fi
+
+# أثناء حذف فرع بعيد لا يوجد ما يُفحص
+if [ "$1" = "--delete" ] || [ -n "$WHB_HOOKS_NO_VERIFY" ]; then
+  exit 0
+fi
+
+echo "pre-push: تشغيل npm run verify (تجاوز بـ WHB_SKIP_VERIFY=1)…"
+if ! npm run --silent verify; then
+  echo "✖ pre-push: فشل التحقق الشامل — لم يُدفع شيء. أصلح الخطوة أعلاه أو استخدم WHB_SKIP_VERIFY=1."
+  exit 1
+fi
+echo "✔ pre-push: التحقق الشامل نجح"
