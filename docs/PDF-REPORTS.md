@@ -13,7 +13,7 @@ status-manifest openRisks=16 tests=105 testFiles=16 high=3 mid=6 low=7 statusDat
 
 | التقرير | المولّد | المحتوى |
 |---|---|---|
-| `AUDIT_REPORT.pdf` | [`scripts/build-audit-pdf.py`](../scripts/build-audit-pdf.py) | 4 صفحات: الحالة، المخاطر، القرارات وما ينتظر تحققًا |
+| `AUDIT_REPORT.pdf` | [`scripts/build-audit-pdf.py`](../scripts/build-audit-pdf.py) | 5 صفحات: الحالة، المخاطر، القرارات وما ينتظر تحققًا |
 | `FULL_SYSTEM_REPORT.pdf` | [`scripts/build-full-report.py`](../scripts/build-full-report.py) | 6 صفحات: البنية والتقنيات، الوحدات والميزات، الأمان، الاختبارات والخطوة التالية، المخاطر |
 
 يستورد مولّد التقرير الشامل محلّل `STATUS.md` وطابعة الصفحات من مولّد تقرير الحالة نفسه،
