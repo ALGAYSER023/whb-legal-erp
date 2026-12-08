@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { api, fileUrl } from '../lib/api';
 import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
 import { uploadBatchId, uploadFileKey } from '../../shared/upload-resume.js';
@@ -28,6 +28,25 @@ type DocumentItem = {
   size: number;
 };
 
+type NewSessionResult = {
+  /** ينشئ الجلسة على الخادم؛ true يعني النجاح فتُصفَّر الحقول المشتركة */
+  ok: boolean;
+  /** رابط محضر الجلسة الجديدة — يُعرض زرًا داخل الصفحة لا نافذة منبثقة */
+  url?: string;
+  /** نص الإشعار وزر الفتح، مثل «محضر MIN-12 جاهز للطباعة» */
+  label?: string;
+};
+
+type NewSessionConfig = {
+  create: (form: { session_date: string; session_time: string; place: string }) => Promise<NewSessionResult>;
+  /** false عند نقص وثيقة أو قفل الملف — تعطيل الزر قبل الطلب */
+  canCreate: boolean;
+  blockedReason?: string;
+  title?: string;
+  hint?: ReactNode;
+  submitLabel?: string;
+};
+
 type DocumentsConfig = {
   /** عنوان داخل النموذج — يُحذف إن لم يُمرَّر */
   title?: string;
@@ -49,6 +68,22 @@ type DocumentsConfig = {
   onError: (message: string) => void;
 };
 
+/**
+ * وثيقة إلزامية لإنشاء الجلسة (اتفاق التحكيم / إثبات صفة الورثة): تُرفع من
+ * الهاتف مباشرة فتُربط بالملف، بدل انتظار نسخة المكتب.
+ */
+type RequiredDocConfig = {
+  title: string;
+  hint?: ReactNode;
+  /** true عندما تكون الوثيقة مؤرشفة في الملف */
+  uploaded: boolean;
+  fileName?: string | null;
+  /** يرفع الملف ويربطه بالملف؛ false عند الفشل (الرسالة تظهر في الشاشة) */
+  upload: (file: File) => Promise<boolean>;
+  fileLabel?: string;
+  uploadLabel?: string;
+};
+
 export default function MobileSessionTools({
   sessions,
   pages,
@@ -59,6 +94,8 @@ export default function MobileSessionTools({
   signedLabel = 'عرض المحضر الموقّع',
   signedVisible,
   renderSessionFooter,
+  requiredDoc,
+  newSession,
   beforeDocuments,
   documents,
 }: {
@@ -72,14 +109,82 @@ export default function MobileSessionTools({
   /** شرط إضافي لإظهار رابط المحضر الموقّع (يبقى وجود الملف شرطًا) */
   signedVisible?: (session: MobileSessionRow) => boolean;
   renderSessionFooter?: (session: MobileSessionRow) => ReactNode;
+  /** بطاقة رفع الوثيقة الإلزامية — تُعرَض أعلى نموذج إنشاء الجلسة */
+  requiredDoc?: RequiredDocConfig;
+  /** نموذج إنشاء جلسة/محضر جديد — يُعرَض أعلى قائمة المحاضر */
+  newSession?: NewSessionConfig;
   beforeDocuments?: ReactNode;
   documents?: DocumentsConfig;
 }) {
+  const today = () => new Date().toISOString().slice(0, 10);
+  const [draft, setDraft] = useState({ session_date: today(), session_time: '', place: '' });
+  const [creating, setCreating] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   /** الملفات التي نجح رفعها — تبقى بعد فشل الشبكة لمتابعة الدفعة */
   const [uploaded, setUploaded] = useState<Record<number, DocumentItem>>({});
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(!documents?.collapsibleLabel);
+  /** آخر جلسة أُنشئت — يبقى زر فتح محضرها ظاهرًا في الصفحة */
+  const [created, setCreated] = useState<{ url?: string; label: string } | null>(null);
+  const [docFile, setDocFile] = useState<File | undefined>();
+  const [docBusy, setDocBusy] = useState(false);
+  const docInput = useRef<HTMLInputElement>(null);
+
+  const createBlocked = !newSession?.canCreate || Boolean(newSession?.blockedReason);
+
+  const createSession = async () => {
+    if (!newSession || creating || createBlocked) return;
+    /* تُفتح النافذة الآن ضمن نقرة المستخدم: بعد await تُحجب كثبويب منبثق في
+       المتصفحات وفي WebView. فإن حجبها مانع النوافذ يبقى زر «فتح المحضر»
+       داخل الصفحة هو المسار المضمون. */
+    let win: Window | null = null;
+    try {
+      win = window.open('', '_blank');
+    } catch {
+      win = null;
+    }
+    setCreating(true);
+    setCreated(null);
+    try {
+      const res = await newSession.create(draft);
+      if (!res?.ok) {
+        try { win?.close(); } catch { /* أُغلقت مسبقًا */ }
+        return;
+      }
+      setDraft({ session_date: today(), session_time: '', place: '' });
+      if (res.url) {
+        setCreated({ url: res.url, label: res.label || 'المحضر جاهز للطباعة' });
+        if (win) {
+          try {
+            win.opener = null;
+            win.location.replace(res.url);
+          } catch {
+            try { win.close(); } catch { /* أُغلقت مسبقًا */ }
+          }
+        }
+      } else {
+        try { win?.close(); } catch { /* أُغلقت مسبقًا */ }
+      }
+    } catch {
+      try { win?.close(); } catch { /* أُغلقت مسبقًا */ }
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const uploadDoc = async () => {
+    if (!requiredDoc || !docFile || docBusy) return;
+    setDocBusy(true);
+    try {
+      const done = await requiredDoc.upload(docFile);
+      if (done) {
+        setDocFile(undefined);
+        if (docInput.current) docInput.current.value = '';
+      }
+    } finally {
+      setDocBusy(false);
+    }
+  };
 
   const submit = async () => {
     if (!documents || saving) return;
@@ -138,6 +243,82 @@ export default function MobileSessionTools({
 
   return (
     <>
+      {requiredDoc && (
+        <div className="arb-mobile-form">
+          <h5>{requiredDoc.title}</h5>
+          {requiredDoc.hint && <p className="muted small">{requiredDoc.hint}</p>}
+          <p className={requiredDoc.uploaded ? 'ok small' : 'arb-warn small'}>
+            {requiredDoc.uploaded
+              ? `✓ مؤرشفة${requiredDoc.fileName ? `: ${requiredDoc.fileName}` : ''} — يمكن إنشاء الجلسات`
+              : '🔒 لم تُرفع بعد — إنشاء الجلسة معطّل حتى ترفعها.'}
+          </p>
+          <label className="btn ghost small arb-camera">
+            {requiredDoc.fileLabel || '📷 تصوير/اختيار الوثيقة (PDF أو صور)'}
+            <input
+              ref={docInput}
+              type="file"
+              accept="application/pdf,image/*"
+              className="hidden-input"
+              disabled={docBusy}
+              onChange={(e) => setDocFile(e.target.files?.[0])}
+            />
+          </label>
+          {docFile && <span className="small">✓ {docFile.name}</span>}
+          <button className="btn primary small" disabled={docBusy || !docFile} onClick={uploadDoc}>
+            {docBusy ? 'جارٍ الرفع…' : requiredDoc.uploadLabel || 'رفع الوثيقة وربطها بالملف'}
+          </button>
+        </div>
+      )}
+      {newSession && (
+        <div className="arb-mobile-form">
+          <h5>{newSession.title || 'إنشاء جلسة جديدة ومحضرها'}</h5>
+          {newSession.hint && <p className="muted small">{newSession.hint}</p>}
+          <div className="form-grid">
+            <label>
+              تاريخ الجلسة
+              <input
+                type="date"
+                value={draft.session_date}
+                disabled={creating || createBlocked}
+                onChange={(e) => setDraft({ ...draft, session_date: e.target.value })}
+              />
+            </label>
+            <label>
+              الوقت
+              <input
+                type="time"
+                value={draft.session_time}
+                disabled={creating || createBlocked}
+                onChange={(e) => setDraft({ ...draft, session_time: e.target.value })}
+              />
+            </label>
+            <label className="span-2">
+              مكان الانعقاد
+              <input
+                value={draft.place}
+                disabled={creating || createBlocked}
+                placeholder="مقر المكتب أو مكان الجلسة"
+                onChange={(e) => setDraft({ ...draft, place: e.target.value })}
+              />
+            </label>
+          </div>
+          {newSession.blockedReason && <p className="arb-warn small">🔒 {newSession.blockedReason}</p>}
+          <button className="btn primary small" disabled={creating || createBlocked} onClick={createSession}>
+            {creating ? 'جارٍ إنشاء الجلسة…' : newSession.submitLabel || '＋ إنشاء الجلسة'}
+          </button>
+        </div>
+      )}
+      {created && (
+        <div className="ok small arb-minute-link">
+          <span>{created.label}</span>
+          {created.url && (
+            <a className="btn ghost small" href={created.url} target="_blank" rel="noreferrer">
+              🖨 فتح المحضر
+            </a>
+          )}
+          <button className="btn ghost small" onClick={() => setCreated(null)}>إخفاء</button>
+        </div>
+      )}
       <div className="row-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <h5>المحاضر والجلسات ({sessions.length})</h5>
         <label className="small">

@@ -1497,6 +1497,7 @@ button:focus-visible, a:focus-visible {
 .arb-mobile-exhibits li > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 12.5px; }
 .arb-camera { cursor: pointer; display: inline-block; }
 .arb-mobile-form { border: 1px dashed #cfddf2; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.arb-minute-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 
 /* ------------------------------ الأرشيف الذكي ------------------------------ */
 .global-search { position: relative; flex: 1 1 320px; max-width: 460px; }

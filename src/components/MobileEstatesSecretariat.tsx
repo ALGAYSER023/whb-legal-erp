@@ -73,6 +73,56 @@ export default function MobileEstatesSecretariat() {
     }
   };
 
+  const createSession = async (form: { session_date: string; session_time: string; place: string }) => {
+    if (!selected) return { ok: false };
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.post(`/est/cases/${selected.id}/sessions`, form);
+      setData(res);
+      const created = (res.sessions || [])[(res.sessions || []).length - 1];
+      const label = `أُنشئت ${created?.minute_no || 'الجلسة'} — المحضر جاهز للطباعة`;
+      flash(label);
+      /* الرابط يعود للواجهة فتفتحه بزر داخل الصفحة بدل نافذة منبثقة */
+      return {
+        ok: true,
+        label,
+        url: created?.id
+          ? printUrl(`/est/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}`)
+          : undefined,
+      };
+    } catch (e: any) {
+      setError(e?.message || 'تعذر إنشاء الجلسة');
+      return { ok: false };
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uploadProof = async (file: File) => {
+    if (!selected) return false;
+    if (file.size > 25 * 1024 * 1024) {
+      setError('الحد الأقصى 25 ميجابايت');
+      return false;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const up = await api.upload(file);
+      const res = await api.patch(`/est/cases/${selected.id}`, {
+        proof: { file_key: up.key, file_name: file.name },
+      });
+      setData(res);
+      flash('أُرشفت وثيقة إثبات صفة الورثة — يمكن الآن إنشاء جلسة الفرز');
+      return true;
+    } catch (e: any) {
+      setError(e?.message || 'تعذر رفع وثيقة إثبات صفة الورثة');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!selected) {
     return (
       <section className="card arb-mobile">
@@ -103,6 +153,12 @@ export default function MobileEstatesSecretariat() {
   const sessions = data?.sessions || [];
   const heirs = data?.heirs || [];
   const openSessions = sessions.filter((s: any) => s.status !== 'archived_locked');
+  const lastSession = sessions[sessions.length - 1];
+  const createBlockedReason = !data?.rules?.can_schedule
+    ? 'وثيقة إثبات صفة الورثة غير مرفوعة — ارفعها من البطاقة أعلاه (أو من نسخة المكتب).'
+    : !data.rules.last_session_archived
+      ? `أرشف المحضر الموقّع للجلسة ${lastSession?.seq ?? ''} قبل إنشاء جلسة جديدة.`
+      : '';
 
   return (
     <section className="card arb-mobile">
@@ -125,8 +181,33 @@ export default function MobileEstatesSecretariat() {
           onPagesChange={setPages}
           printHref={(s) => printUrl(`/est/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}`)}
           dateText={(s) => fmtDate(s.session_date)}
-          emptyText="لا جلسات — تُنشأ من نسخة المكتب."
+          emptyText="لا جلسات بعد — أنشئ أول جلسة من الأعلى ويُفتح محضرها للطباعة."
           signedLabel="عرض الموقّع"
+          requiredDoc={{
+            title: 'وثيقة إثبات صفة الورثة (حصر الورثة)',
+            hint: 'صوّر الوثيقة أو اخترها من الهاتف؛ تُؤرشف في الملف فورًا ويفتح رفعها جدولة جلسة الفرز.',
+            uploaded: Boolean(data.case.proof_file_key),
+            fileName: data.case.proof_file_name,
+            upload: uploadProof,
+            fileLabel: '📷 تصوير/اختيار وثيقة إثبات صفة الورثة',
+            uploadLabel: 'أرشفة الوثيقة وفتح جدولة الجلسة',
+          }}
+          newSession={{
+            create: createSession,
+            canCreate: !createBlockedReason,
+            blockedReason: createBlockedReason,
+            title: 'إنشاء جلسة فرز ومحضرها',
+            hint: (
+              <>
+                يُولَّد رقم المحضر تلقائيًا{' '}
+                <b dir="ltr">
+                  {data.rules?.next_session_seq ? `${data.case.case_no}-MIN-${data.rules.next_session_seq}` : ''}
+                </b>{' '}
+                بترويسة المكتب، ويُفتح للطباعة والتوقيع فور الإنشاء.
+              </>
+            ),
+            submitLabel: '＋ إنشاء الجلسة وفتح المحضر',
+          }}
           renderSessionFooter={(s) =>
             s.status !== 'archived_locked' ? (
               <label className="btn ghost small arb-camera">

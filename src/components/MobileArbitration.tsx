@@ -101,6 +101,55 @@ export default function MobileArbitration() {
     }
   };
 
+  const createSession = async (form: { session_date: string; session_time: string; place: string }) => {
+    if (!selected) return { ok: false };
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.post(`/arb/cases/${selected.id}/sessions`, form);
+      setData(res);
+      await loadCases();
+      const created = (res.sessions || [])[(res.sessions || []).length - 1];
+      const label = `أُنشئت ${created?.minute_no || 'الجلسة'} — المحضر جاهز للطباعة`;
+      flash(label);
+      /* الرابط يعود للواجهة فتفتحه بزر داخل الصفحة بدل نافذة منبثقة */
+      return {
+        ok: true,
+        label,
+        url: created?.id
+          ? printUrl(`/arb/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}`)
+          : undefined,
+      };
+    } catch (e: any) {
+      setError(e?.message || 'تعذر إنشاء الجلسة');
+      return { ok: false };
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uploadAgreement = async (file: File) => {
+    if (!selected) return false;
+    setBusy(true);
+    setError('');
+    try {
+      const up = await pickAndUpload(file);
+      const res = await api.patch(`/arb/cases/${selected.id}`, {
+        agreement_file_key: up.key,
+        agreement_file_name: file.name,
+      });
+      setData(res);
+      await loadCases();
+      flash('أُرشفت وثيقة اتفاق التحكيم — يمكن الآن إنشاء الجلسة');
+      return true;
+    } catch (e: any) {
+      setError(e?.message || 'تعذر رفع وثيقة اتفاق التحكيم');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const removeDraft = async (session: any) => {
     if (!window.confirm(`حذف مسودة الجلسة ${session.minute_no}؟ يُسجَّل الحذف في سجل التدقيق.`)) return;
     setBusy(true);
@@ -115,6 +164,17 @@ export default function MobileArbitration() {
       setBusy(false);
     }
   };
+
+  const lastSession = data?.sessions?.[data.sessions.length - 1];
+  const createBlockedReason = !data?.case
+    ? 'جارٍ تحميل ملف القضية…'
+    : !data.case.agreement_file_key
+      ? 'وثيقة اتفاق التحكيم غير مرفوعة — ارفعها من البطاقة أعلاه (أو من «بيانات الملف» في نسخة المكتب).'
+      : data.case.award_locked
+        ? 'الملف مقفل بعد إصدار الحكم — الإنشاء من صلاحية مدير المكتب.'
+        : data.rules && !data.rules.last_session_archived
+          ? `أرشف المحضر الموقّع للجلسة ${lastSession?.seq ?? ''} قبل إنشاء جلسة جديدة.`
+          : '';
 
   return (
     <section className="card arb-mobile">
@@ -191,7 +251,32 @@ export default function MobileArbitration() {
                 onPagesChange={setPages}
                 printHref={(s) => printUrl(`/arb/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}`)}
                 dateText={(s) => String(s.session_date || '')}
-                emptyText="لا جلسات — تُنشأ من نسخة المكتب."
+                emptyText="لا جلسات بعد — أنشئ أول جلسة من الأعلى ويُفتح محضرها للطباعة."
+                requiredDoc={{
+                  title: 'وثيقة اتفاق التحكيم الموقّعة',
+                  hint: 'صوّر الوثيقة أو اخترها من الهاتف؛ تُؤرشف في الملف فورًا ويفتح رفعها إنشاء الجلسات.',
+                  uploaded: Boolean(data.case.agreement_file_key),
+                  fileName: data.case.agreement_file_name,
+                  upload: uploadAgreement,
+                  fileLabel: '📷 تصوير/اختيار وثيقة الاتفاق',
+                  uploadLabel: 'أرشفة الوثيقة وفتح إنشاء الجلسة',
+                }}
+                newSession={{
+                  create: createSession,
+                  canCreate: !createBlockedReason,
+                  blockedReason: createBlockedReason,
+                  title: 'إنشاء جلسة تحكيم ومحضرها',
+                  hint: (
+                    <>
+                      يُولَّد رقم المحضر تلقائيًا{' '}
+                      <b dir="ltr">
+                        {data.rules?.next_session_seq ? `${data.case.case_no}-MIN-${data.rules.next_session_seq}` : ''}
+                      </b>{' '}
+                      بترويسة المكتب، ويُفتح للطباعة والتوقيع فور الإنشاء.
+                    </>
+                  ),
+                  submitLabel: '＋ إنشاء الجلسة وفتح المحضر',
+                }}
                 signedLabel="عرض المحضر الموقّع"
                 signedVisible={(s) => s.status === 'archived_locked'}
                 renderSessionFooter={(s) =>
