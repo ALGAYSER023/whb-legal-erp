@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { PROFESSIONS } from '../../shared/professions.js';
+import { isNativeApp, saveDeviceToken } from '../lib/connection';
 import LanguageSwitch from '../components/LanguageSwitch';
 import StandaloneRestore from '../components/StandaloneRestore';
 
@@ -22,8 +23,12 @@ export default function Setup() {
     e.preventDefault();
     setBusy(true);
     setError('');
+    /* تطبيق الجوال يفتح مكتبه على محرّك محلي داخل WebView، وكوكي الجلسة
+       لا يُخزَّن هناك — نطلب رمز جهاز فنبدأ الجلسة فور إنشاء الحساب. */
+    const native = isNativeApp();
     try {
-      await api.post('/auth/setup', {
+      const res = await api.post('/auth/setup', {
+        device: native,
         full_name: fullName,
         username,
         password,
@@ -33,6 +38,7 @@ export default function Setup() {
         notary_register: notaryRegister,
         notary_area: notaryArea,
       });
+      if (res?.token) await saveDeviceToken(res.token, true);
       await refresh();
     } catch (e: any) {
       setError(e.message);

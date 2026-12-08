@@ -85,8 +85,11 @@ export default function Login() {
       if (native) {
         if (localFirst) {
           try {
-            const res = await api.post('/auth/login', { username: name, password });
-            if (res?.token) await saveDeviceToken(res.token, remember);
+            // المحرّك المحلي يرد من JavaScript: كوكي الجلسة لا يُخزَّن في WebView،
+            // فيلزم رمز جهاز صريح وإلا نجح الطلب بلا جلسة وعاد المستخدم لشاشة الدخول.
+            const res = await api.post('/auth/login', { username: name, password, device: true });
+            if (!res?.token) throw new Error('تعذر بدء جلسة على هذا الجهاز — أعد المحاولة');
+            await saveDeviceToken(res.token, remember);
             await setRememberLogin(remember);
             await refresh();
             if (remember) await saveOfflineCredential(name, password, office);

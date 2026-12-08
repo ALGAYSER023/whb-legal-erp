@@ -2391,11 +2391,19 @@ async function handleApi(request, env, url) {
     } catch {
       /* لا تُفشل التهيئة إن تعذّر حفظ الصفة */
     }
-    const token = await createSession(request, env, id);
+    // تطبيق الجوال المستقل يستدعي هذا المسار عبر محرّك محلي داخل WebView،
+    // وكوكي الاستجابة الاصطناعية لا يُحفظ؛ فيُصدر له رمز جهاز كالدخول تمامًا.
+    const device = body.device === true;
+    const days = device ? 30 : SESSION_DAYS;
+    const token = await createSession(request, env, id, days);
     return json(
-      { ok: true, user: publicUser({ id, name, username, role: 'admin', active: 1, permissions: null }) },
+      {
+        ok: true,
+        user: publicUser({ id, name, username, role: 'admin', active: 1, permissions: null }),
+        ...(device ? { token, device: true } : {}),
+      },
       200,
-      { 'Set-Cookie': cookieHeader(request, token, SESSION_DAYS * 86400) }
+      { 'Set-Cookie': cookieHeader(request, token, days * 86400) }
     );
   }
 

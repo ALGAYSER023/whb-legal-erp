@@ -103,6 +103,8 @@ before(async () => {
 after(async () => {
   await state.local?.engine.close();
   await state.reopened?.engine.close();
+  await state.deviceSetup?.engine.close();
+  await state.webSetup?.engine.close();
 });
 
 test('مسارات الخادم تعمل محليًا: bootstrap والموكلون والقضايا', async () => {
@@ -176,6 +178,39 @@ test('إعادة فتح قاعدة الجهاز من بايتاتها يحفظ �
     body: { username: 'admin', password: PASSWORD, device: true },
   });
   assert.equal(login.status, 200, login.text);
+});
+
+test('تهيئة تطبيق الجوال تعيد رمز جهاز يعمل فورًا (بلا كوكي)', async () => {
+  /* محرّك الجهاز يرد من JavaScript داخل WebView، فلا يُحفظ Set-Cookie؛
+     فيجب أن تصدر التهيئة رمز جهاز كما يصدره الدخول. */
+  state.deviceSetup = await makeEngine();
+  const setup = await api(state.deviceSetup.engine, 'POST', '/api/auth/setup', {
+    body: { username: 'mobile_admin', password: PASSWORD, full_name: 'مدير الجوال', device: true },
+  });
+  assert.equal(setup.status, 200, setup.text);
+  assert.ok(setup.data.token, 'رمز جهاز بعد التهيئة');
+
+  const status = await api(state.deviceSetup.engine, 'GET', '/api/auth/status', {
+    token: setup.data.token,
+  });
+  assert.equal(status.status, 200, status.text);
+  assert.equal(status.data.user?.username, 'mobile_admin', 'الجلسة تعمل برمز الجهاز');
+
+  const boot = await api(state.deviceSetup.engine, 'GET', '/api/bootstrap', {
+    token: setup.data.token,
+  });
+  assert.equal(boot.status, 200, boot.text);
+  assert.equal(boot.data.user.username, 'mobile_admin');
+});
+
+test('تهيئة الويب تبقى على الكوكي ولا تصدر رمز جهاز', async () => {
+  state.webSetup = await makeEngine();
+  const setup = await api(state.webSetup.engine, 'POST', '/api/auth/setup', {
+    body: { username: 'web_admin', password: PASSWORD, full_name: 'مدير الويب' },
+  });
+  assert.equal(setup.status, 200, setup.text);
+  assert.equal(setup.data.token, undefined, 'بلا device لا يُعاد رمز');
+  assert.match(setup.headers.get('set-cookie') || '', /whb_session=/);
 });
 
 test('دفعة D1 داخل معاملة واحدة: الفشل يتراجع كاملًا', async () => {
