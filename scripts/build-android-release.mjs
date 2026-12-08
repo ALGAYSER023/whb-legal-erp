@@ -30,6 +30,8 @@ const NPX = IS_WIN ? 'npx.cmd' : 'npx';
 const GRADLEW = IS_WIN ? 'gradlew.bat' : './gradlew';
 const RELEASE_APK = path.join(ANDROID_DIR, 'app/build/outputs/apk/release/app-release.apk');
 const VERSION_RECORD = path.join(ANDROID_DIR, 'app/build/whb-version-code.txt');
+// العدّاد المشترك مع بناء GitHub Actions — ملف متتبَّع في git، يقرأه الـworkflow أيضًا
+const VERSION_BASELINE = path.join(ANDROID_DIR, 'version-code.txt');
 const GRADLE_HOME = process.env.GRADLE_USER_HOME || path.join(os.homedir(), '.gradle');
 
 const HELP = `بناء APK موقّع محليًا (${APP_ID})
@@ -40,7 +42,8 @@ const HELP = `بناء APK موقّع محليًا (${APP_ID})
 
 الخيارات:
   --version-code <n>   رقم الإصدار. إن لم يُحدَّد: الأعلى بين (المثبّت على الجهاز + 1)
-                       و(آخر بناء محلي + 1) و$WHB_VERSION_CODE. إلزامي إن لم يتوفر أي منها.
+                       و(آخر بناء محلي + 1) و(العدّاد المشترك android/version-code.txt + 1).
+                       ويُرفض أي رقم لا يزيد على المثبّت أو على العدّاد المشترك.
   --version-name <s>   اسم الإصدار. الافتراضي: $WHB_VERSION_NAME ثم نسخة package.json.
   --keystore <path>    ملف التوقيع (PKCS12). الافتراضي: WHB_RELEASE_STORE_FILE من
                        ~/.gradle/gradle.properties أو من البيئة.
@@ -251,25 +254,43 @@ function recordedVersionCode() {
   }
 }
 
+/** العدّاد المشترك: أدنى رقم يبدأ منه أي بناء، سواء أتى من الـworkflow أو من هنا. */
+function baselineVersionCode() {
+  try {
+    const value = Number(fs.readFileSync(VERSION_BASELINE, 'utf8').trim());
+    return Number.isInteger(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
 function resolveVersion(opts, toolchain) {
   const installed = installedVersionCode(toolchain, opts.serial);
+  const baseline = baselineVersionCode();
+  // لا يقبل رقمًا أدنى من المثبّت ولا من العدّاد، فلا ينخفض الرقم بين المسارين
+  const floor = Math.max(installed?.versionCode || 0, baseline);
   const explicit = opts.versionCode ?? process.env.WHB_VERSION_CODE;
   if (explicit !== undefined && explicit !== '') {
     const value = Number(explicit);
     if (!Number.isInteger(value) || value <= 0) fail(`رقم إصدار غير صالح: ${explicit}`);
-    if (installed?.versionCode && value <= installed.versionCode) {
+    if (value <= floor) {
+      const why = [
+        installed?.versionCode ? `المثبّت على ${installed.serial} (${installed.versionCode})` : null,
+        baseline ? `العدّاد المشترك android/version-code.txt (${baseline})` : null,
+      ].filter(Boolean).join(' أو ');
       fail(
-        `versionCode=${value} ليس أعلى من المثبّت على ${installed.serial} (${installed.versionCode}).`,
-        `استخدم --version-code ${installed.versionCode + 1} على الأقل، أو احذف الخيار ليُحسب تلقائيًا.`
+        `versionCode=${value} لا يزيد على ${why}.`,
+        `استخدم --version-code ${floor + 1} على الأقل، أو احذف الخيار ليُحسب تلقائيًا.`
       );
     }
-    return { versionCode: value, installed, source: opts.versionCode ? 'الخيار --version-code' : 'المتغيّر WHB_VERSION_CODE' };
+    return { versionCode: value, installed, baseline, source: opts.versionCode ? 'الخيار --version-code' : 'المتغيّر WHB_VERSION_CODE' };
   }
 
   const candidates = [];
   if (installed?.versionCode) candidates.push({ value: installed.versionCode + 1, source: `المثبّت على ${installed.serial} (${installed.versionCode}) + 1` });
   const recorded = recordedVersionCode();
   if (recorded) candidates.push({ value: recorded + 1, source: `آخر بناء محلي (${recorded}) + 1` });
+  candidates.push({ value: baseline + 1, source: `العدّاد المشترك android/version-code.txt (${baseline}) + 1` });
   if (!candidates.length) {
     fail(
       'تعذّر تحديد versionCode: لا جهاز adb موصول ولا بناء محلي سابق.',
@@ -277,7 +298,7 @@ function resolveVersion(opts, toolchain) {
     );
   }
   candidates.sort((a, b) => b.value - a.value);
-  return { versionCode: candidates[0].value, installed, source: candidates[0].source };
+  return { versionCode: candidates[0].value, installed, baseline, source: candidates[0].source };
 }
 
 function resolveVersionName(opts) {
@@ -389,6 +410,15 @@ function main() {
   fs.mkdirSync(path.dirname(VERSION_RECORD), { recursive: true });
   fs.writeFileSync(VERSION_RECORD, `${version.versionCode}\n`);
   ok(`النسخة الجاهزة للتوزيع: ${path.relative(ROOT, output)}`);
+
+  // رفع العدّاد المشترك يجعل بناء GitHub Actions القادم أعلى من هذه النسخة
+  if (version.versionCode > version.baseline) {
+    fs.writeFileSync(VERSION_BASELINE, `${version.versionCode}\n`);
+    ok(
+      `العدّاد المشترك android/version-code.txt صار ${version.versionCode} — التزمه (git add android/version-code.txt)\n` +
+        '  وإلا فقد ينتج بناء GitHub Actions رقمًا أدنى فيُرفض التثبيت فوق هذه النسخة.'
+    );
+  }
 
   if (opts.install) {
     if (!toolchain.adb) fail('adb غير موجود في Android SDK — لا يمكن التثبيت.');

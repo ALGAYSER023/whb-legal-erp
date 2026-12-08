@@ -177,14 +177,15 @@ WHB_RELEASE_KEY_PASSWORD=كلمة-سر-المفتاح
 |---|---|---|
 | قبل البناء | JDK 17+، `ANDROID_SDK_ROOT`/`ANDROID_HOME`، منصة `android-36` من `android/variables.gradle`، `apksigner`/`aapt2`، `node_modules` | يذكر الأمر الناقص (`sdkmanager`) |
 | قبل البناء | المفتاح موجود وغير فارغ، ويفتحه `keytool` بالاسم المستعار وكلمة السر | يفصل بين كلمة سر المخزن وكلمة سر المفتاح |
-| قبل البناء | `versionCode` أعلى من المثبّت (يُقرأ بـ`adb shell dumpsys package`) | يرفض الرقم الأدنى ويقترح المطلوب |
+| قبل البناء | `versionCode` أعلى من المثبّت (يُقرأ بـ`adb shell dumpsys package`) وأعلى من العدّاد المشترك `android/version-code.txt` | يرفض الرقم الأدنى ويقترح المطلوب |
 | البناء | `npm run build` + `cap sync android` + `assembleRelease` مع `ORG_GRADLE_PROJECT_*` | يوقف عند أول خطوة فاشلة |
 | بعد البناء | `apksigner verify`، ومطابقة بصمة SHA-256 لبصمة الـkeystore، ومطابقة `applicationId` و`versionCode` بـ`aapt2` | يمنع تسليم APK بمفتاح آخر أو برقم إصدار خاطئ |
 | التثبيت (اختياري) | `adb install -r` ثم قراءة `versionCode` المثبّت | يشرح `UPDATE_INCOMPATIBLE` وينبّه إلى عدم حذف التطبيق |
 
 الناتج: `android/app/build/outputs/apk/release/app-release.apk`، ونسخة مسماة في
 `release/WHB-Lex-Mobile-<versionName>-release.apk`، وآخر `versionCode` محفوظ في
-`android/app/build/whb-version-code.txt` ليكمل الترقيم في البناء التالي.
+`android/app/build/whb-version-code.txt`، والعدّاد المشترك مع CI في `android/version-code.txt`
+حتى لا ينخفض الرقم بين المسارين.
 
 ### الخيارات
 
@@ -196,6 +197,36 @@ WHB_RELEASE_KEY_PASSWORD=كلمة-سر-المفتاح
 | `--skip-web-build` | يستخدم `dist/` الحالي بلا إعادة بناء ولا `cap sync` |
 | `--install` / `--serial <id>` | يثبّت فوق النسخة الحالية، ويحدّد الجهاز عند توصيل أكثر من واحد |
 | `--help` | الأوامر والخصائص المطلوبة |
+
+### توحيد versionCode بين GitHub Actions والبناء المحلي
+
+`versionCode` واحد مشترك بين المسارين حتى يُثبَّت أي بناء فوق أي بناء سابق بلا
+`INSTALL_FAILED_VERSION_DOWNGRADE`. المرجع `android/version-code.txt` (متتبَّع في git):
+
+| المسار | المعادلة |
+|---|---|
+| GitHub Actions (`.github/workflows/build-apk.yml`) | `versionCode = محتوى android/version-code.txt + GITHUB_RUN_NUMBER` |
+| السكربت المحلي (`npm run android:signed`) | `versionCode = الأعلى بين (المثبّت على الجهاز + 1) و(آخر بناء محلي + 1) و(محتوى android/version-code.txt + 1)` |
+| `./gradlew assembleRelease` بلا خصائص | `محتوى android/version-code.txt + 1` (افتراضي `android/app/build.gradle` فقط) |
+
+لماذا يعمل الاتجاهان:
+
+- **محلي ثم CI:** السكربت يرفع `android/version-code.txt` إلى رقم البناء المحلي، فيكون بناء CI
+  = العدّاد + رقم التشغيل > النسخة المحلية دائمًا، فيُثبَّت فوقها.
+- **CI ثم محلي:** السكربت يقرأ `versionCode` المثبّت على الجهاز (أيًّا كان من بناه) ويستخدمه + 1
+  عند `--install`، فلا ينتج رقمًا أدنى.
+- **جهاز غير موصول:** السكربت يبدأ من العدّاد المشترك + 1، فلا ينخفض رقمه حتى دون قراءة المثبّت.
+
+العادة الوحيدة المطلوبة: بعد كل بناء محلي ناجح التزم العدّاد:
+
+```bash
+git add android/version-code.txt
+git commit -m "build(android): رفع versionCode إلى <n>"
+```
+
+إن نُسي الالتزام فالعدّاد على `main` أقدم من نسختك المحلية، وقد ينتج CI رقمًا أدنى منها. عندها
+التزم العدّاد وأعد تشغيل الـworkflow (Run workflow) بدل تخفيض رقمك المحلي. ولا تُعدّل العدّاد
+يدويًا إلى رقم أقل مما هو عليه: هو الحد الأدنى الذي يرفض كل مسار النزول تحته.
 
 ### التثبيت فوق النسخة الحالية دون مسح البيانات
 
@@ -238,6 +269,8 @@ WHB_RELEASE_KEY_PASSWORD=كلمة-سر-المفتاح
 | «خصائص التوقيع الناقصة: …» | خاصية غائبة من `gradle.properties` والبيئة | أضِفها؛ لا تضعها في `android/gradle.properties` لأنه ملف متتبَّع |
 | «تعذّر فتح الـkeystore بالاسم المستعار …» | كلمة سر أو alias خاطئ | `keytool -list -v -keystore <file> -alias whb-upload` للتأكد |
 | «versionCode … ليس أعلى من المثبّت» | السكربت رفض رقمًا لا يزيد على نسخة الجهاز | احذف `--version-code` ليُحسب من الجهاز + 1، أو مرّر رقمًا أعلى |
+| «versionCode … لا يزيد على … العدّاد المشترك» | `android/version-code.txt` يحمل رقمًا أعلى من الرقم المطلوب | احذف `--version-code` أو استخدم العدّاد + 1؛ لا تُخفّض العدّاد |
+| بناء CI أنتج رقمًا أدنى من نسخة محلية | `android/version-code.txt` لم يُلتزم بعد البناء المحلي | التزم العدّاد ثم أعد تشغيل الـworkflow بدل تخفيض رقمك |
 | `INSTALL_FAILED_VERSION_DOWNGRADE` | `versionCode` في الـAPK أقل من المثبّت (ملف بُني خارج السكربت أو بخصائص قديمة) | أعد البناء بـ`npm run android:signed` بلا `--version-code`؛ لا تحذف التطبيق |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` أو `signatures do not match` | تعارض توقيع: الـAPK بمفتاح غير مفتاح النسخة المثبّتة (غالبًا build debug أو مفتاح أُعيد توليده) | لا تحذف التطبيق (ستفقد البيانات): اضبط `WHB_RELEASE_STORE_FILE` على `whb-release.p12` الأصلي وأعد البناء؛ المفتاح لا يُستبدل لتطبيق منشور |
 | «بصمة شهادة الـAPK … لا تطابق الـkeystore» | Gradle قرأ خصائص توقيع أخرى (بيئة أو طرفية قديمة) | أغلق الطرفية وأعد فتحها ثم أعد التشغيل؛ لا تتجاوز الفحص |

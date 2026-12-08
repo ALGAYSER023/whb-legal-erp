@@ -15,9 +15,12 @@ def missingSigningKeys = releaseSigningKeys.findAll {
 }
 def hasReleaseSigning = missingSigningKeys.isEmpty()
 
-// رقم الإصدار: يُمرَّر من الـworkflow كخاصية Gradle (WHB_VERSION_CODE/WHB_VERSION_NAME)
-// مع قيم افتراضية حتى تعمل البناءات المحلية بلا إعداد إضافي
-def whbVersionCode = (project.findProperty('WHB_VERSION_CODE') ?: '1').toString().toInteger()
+// رقم الإصدار: يُمرَّر من الـworkflow أو السكربت المحلي كخاصية Gradle (WHB_VERSION_CODE/WHB_VERSION_NAME).
+// الافتراضي (gradlew مباشرة) يقرأ العدّاد المشترك android/version-code.txt + 1، فلا ينتج
+// رقمًا أدنى من آخر نسخة بُنيت من المسار الآخر (docs/OPERATIONS.md → توحيد versionCode).
+def whbVersionBaselineFile = rootProject.file('version-code.txt')
+def whbVersionBaseline = whbVersionBaselineFile.exists() ? (whbVersionBaselineFile.text.trim() as Integer) : 0
+def whbVersionCode = (project.findProperty('WHB_VERSION_CODE') ?: (whbVersionBaseline + 1)).toString().toInteger()
 def whbVersionName = (project.findProperty('WHB_VERSION_NAME') ?: '1.0').toString()
 
 android {

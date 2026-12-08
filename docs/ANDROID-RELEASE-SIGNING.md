@@ -110,7 +110,8 @@ gh run watch
 - الخطوة 14: `✔ التوقيع سليم وبصمة الشهادة مطابقة: <hex>`
 - الخطوة 17: الأثر `WHB-Lex-Mobile-1.0.0-release-<sha7>.apk`
 
-`versionCode` يأتي تلقائيًا من `GITHUB_RUN_NUMBER`، و`versionName` من `package.json`.
+`versionCode` = محتوى `android/version-code.txt` + `GITHUB_RUN_NUMBER` (العدّاد يرفعه البناء
+المحلي فلا ينخفض الرقم بين المسارين)، و`versionName` من `package.json`.
 
 ### أخطاء شائعة وسببها
 
@@ -217,8 +218,10 @@ gh run watch
    بـ`ANDROID_CERT_SHA256` — أي اختلاف يفشل الـworkflow.
 5. حذف الـkeystore من مساحة العمل مهما كانت نتيجة البناء.
 
-`versionCode` يأتي من رقم تشغيل الـworkflow (`GITHUB_RUN_NUMBER`) و`versionName` من الوسم
-أو من `package.json`، فلا حاجة لتعديلهما يدويًا.
+`versionCode` = العدّاد المشترك `android/version-code.txt` + رقم تشغيل الـworkflow
+(`GITHUB_RUN_NUMBER`) و`versionName` من الوسم أو من `package.json`، فلا حاجة لتعديلهما يدويًا.
+العدّاد المتتبَّع في git هو ما يمنع بناء CI من إنتاج رقم أدنى من نسخة بُنيت محليًا؛ راجع
+[OPERATIONS.md](OPERATIONS.md) → «توحيد versionCode بين GitHub Actions والبناء المحلي».
 
 ---
 
@@ -249,7 +252,7 @@ npm run android:signed -- --install
 | `توقيع الإصدار غير مضبوط. الخصائص الناقصة: ...` | بناء محلي لـ`assembleRelease` بلا خصائص Gradle؛ مرّر الأربع أو استخدم الـworkflow |
 | `بصمة الشهادة لا تطابق ANDROID_CERT_SHA256` | الـkeystore ليس المفتاح المقصود، أو البصمة قديمة؛ حدّث السر من `keytool -list -v` |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` على الجهاز | نسخة مثبتة قديمة بمفتاح debug؛ أزل التطبيق ثم ثبّت الموقّع |
-| رفض Google Play: `versionCode already used` | ارفع `versionCode`؛ في الـworkflow يزيد تلقائيًا مع كل تشغيل |
+| رفض Google Play: `versionCode already used` | ارفع `android/version-code.txt`؛ الـworkflow يضيف رقم التشغيل فوقه فيزيد تلقائيًا |
 
 ---
 
