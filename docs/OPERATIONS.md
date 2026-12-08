@@ -138,7 +138,113 @@ npm audit --audit-level=high
 `npm run typecheck` معطّل في هذا المستودع بسبب إعدادات `tsc` (`TS5055`/`TS5096`)؛
 `npm run build` هو فحص TypeScript العملي المعتمد.
 
-## 7. استكشاف الأخطاء
+## 7. بناء APK موقّع محليًا وتثبيته فوق النسخة الحالية
+
+لتثبيت تحديث فوق نسخة موجودة على جهاز المكتب استخدم السكربت، لا `./gradlew assembleRelease`
+مباشرة:
+
+```bash
+npm run android:signed -- --install
+```
+
+`scripts/build-android-release.mjs` يغلّف خطوات البناء نفسها في `.github/workflows/build-apk.yml`
+لكن يمنع أخطاء التوقيع و`versionCode` قبل حدوثها: كلمات السر لا تظهر في سجلّ الصدفة ولا في
+`ps`، و`versionCode` لا يقلّ عن المثبّت، وبصمة الشهادة تُقارن بالـkeystore بعد البناء.
+
+### الإعداد مرة واحدة
+
+خصائص التوقيع في `~/.gradle/gradle.properties` (على Windows: `%USERPROFILE%\\.gradle\\gradle.properties`)
+وهو ملف خارج المستودع، فيبقى المفتاح وكلماته بعيدًا عن git:
+
+```properties
+WHB_RELEASE_STORE_FILE=/absolute/path/to/android/app/whb-release.p12
+WHB_RELEASE_STORE_PASSWORD=كلمة-سر-المخزن
+WHB_RELEASE_KEY_ALIAS=whb-upload
+WHB_RELEASE_KEY_PASSWORD=كلمة-سر-المفتاح
+```
+
+- المسار المطلق أفضل من النسبي: السكربت والـworkflow يقرآن نفس الخصائص، والمسار النسبي
+  يُحلّ إلى `android/app`.
+- على Windows استخدم `/` أو `\\` مزدوجة داخل المسار.
+- كلمة سر واحدة للمخزن والمفتاح في PKCS12؛ اختلافهما مع أن الاسم المستعار صحيح هو أكثر
+  سبب لفشل التوقيع.
+- لا تحذف `whb-release.p12`: بدونه لا يمكن إنتاج تحديث يقبله Android فوق النسخة المثبّتة
+  (راجع [ANDROID-RELEASE-SIGNING.md](ANDROID-RELEASE-SIGNING.md)).
+
+### ما يتحقق منه السكربت
+
+| المرحلة | الفحص | الرسالة عند الفشل |
+|---|---|---|
+| قبل البناء | JDK 17+، `ANDROID_SDK_ROOT`/`ANDROID_HOME`، منصة `android-36` من `android/variables.gradle`، `apksigner`/`aapt2`، `node_modules` | يذكر الأمر الناقص (`sdkmanager`) |
+| قبل البناء | المفتاح موجود وغير فارغ، ويفتحه `keytool` بالاسم المستعار وكلمة السر | يفصل بين كلمة سر المخزن وكلمة سر المفتاح |
+| قبل البناء | `versionCode` أعلى من المثبّت (يُقرأ بـ`adb shell dumpsys package`) | يرفض الرقم الأدنى ويقترح المطلوب |
+| البناء | `npm run build` + `cap sync android` + `assembleRelease` مع `ORG_GRADLE_PROJECT_*` | يوقف عند أول خطوة فاشلة |
+| بعد البناء | `apksigner verify`، ومطابقة بصمة SHA-256 لبصمة الـkeystore، ومطابقة `applicationId` و`versionCode` بـ`aapt2` | يمنع تسليم APK بمفتاح آخر أو برقم إصدار خاطئ |
+| التثبيت (اختياري) | `adb install -r` ثم قراءة `versionCode` المثبّت | يشرح `UPDATE_INCOMPATIBLE` وينبّه إلى عدم حذف التطبيق |
+
+الناتج: `android/app/build/outputs/apk/release/app-release.apk`، ونسخة مسماة في
+`release/WHB-Lex-Mobile-<versionName>-release.apk`، وآخر `versionCode` محفوظ في
+`android/app/build/whb-version-code.txt` ليكمل الترقيم في البناء التالي.
+
+### الخيارات
+
+| الخيار | الأثر |
+|---|---|
+| `--version-code <n>` | رقم إصدار صريح؛ يلزم عند عدم توصيل جهاز وعدم وجود بناء محلي سابق |
+| `--version-name <s>` | اسم الإصدار بدل نسخة `package.json` |
+| `--keystore <path>` | مفتاح بديل (لا تستخدمه إن كانت النسخة منشورة بالمفتاح الأصلي) |
+| `--skip-web-build` | يستخدم `dist/` الحالي بلا إعادة بناء ولا `cap sync` |
+| `--install` / `--serial <id>` | يثبّت فوق النسخة الحالية، ويحدّد الجهاز عند توصيل أكثر من واحد |
+| `--help` | الأوامر والخصائص المطلوبة |
+
+### التثبيت فوق النسخة الحالية دون مسح البيانات
+
+`adb install -r` يستبدل كود التطبيق ويُبقي مجلد بياناته كما هو، شرط تحقّق ثلاثة أمور: نفس
+`applicationId` (`ly.whb.lexmobile`)، ونفس مفتاح التوقيع، و`versionCode` غير منخفض. السكربت
+يفرض الثلاثة، لذلك التثبيت عبره لا يمسّ قاعدة SQLite ولا ملفات القضايا ولا جلسة الدخول.
+
+1. **نسخة أمان داخل التطبيق أولًا** (موصى به): الإعدادات ← النسخة المضغوطة ZIP، واحفظها خارج
+   الجهاز. التطبيق يعلن `android:allowBackup="false"`، فلا نسخة تلقائية من نظام Android.
+2. **ابنِ وثبّت بأمر واحد** مع الجهاز موصولًا وتصحيح USB مفعّلًا:
+
+   ```bash
+   npm run android:signed -- --install
+   ```
+
+   أو ثبّت ملفًا مبنيًا مسبقًا بعد التحقق منه:
+
+   ```bash
+   adb install -r release/WHB-Lex-Mobile-<versionName>-release.apk
+   ```
+
+3. **لا تحذف التطبيق ولا تستخدم `pm clear`** ولا «مسح البيانات» في إعدادات Android: هذه وحدها
+   التي تمحو الموكلين والقضايا. إن رفض Android التحديث فالمشكلة في التوقيع أو `versionCode`
+   (جدول الأخطاء أدناه)، وليست سببًا لحذف التطبيق.
+4. **تحقّق بعد التثبيت:**
+
+   ```bash
+   adb shell dumpsys package ly.whb.lexmobile | grep -i versionCode
+   ```
+
+   - رقم `versionCode` يساوي الذي بنيته.
+   - التطبيق يفتح على شاشة الدخول لا على معالج التهيئة (ظهور التهيئة يعني أن البيانات مُسحت).
+   - الدخول بكلمة مرور المكتب ينجح، والموكلون والقضايا والمستندات كما كانت.
+   - أغلق التطبيق وأعد فتحه: الجلسة باقية.
+
+### أخطاء شائعة
+
+| الرسالة | السبب | المعالجة |
+|---|---|---|
+| «خصائص التوقيع الناقصة: …» | خاصية غائبة من `gradle.properties` والبيئة | أضِفها؛ لا تضعها في `android/gradle.properties` لأنه ملف متتبَّع |
+| «تعذّر فتح الـkeystore بالاسم المستعار …» | كلمة سر أو alias خاطئ | `keytool -list -v -keystore <file> -alias whb-upload` للتأكد |
+| «versionCode … ليس أعلى من المثبّت» | السكربت رفض رقمًا لا يزيد على نسخة الجهاز | احذف `--version-code` ليُحسب من الجهاز + 1، أو مرّر رقمًا أعلى |
+| `INSTALL_FAILED_VERSION_DOWNGRADE` | `versionCode` في الـAPK أقل من المثبّت (ملف بُني خارج السكربت أو بخصائص قديمة) | أعد البناء بـ`npm run android:signed` بلا `--version-code`؛ لا تحذف التطبيق |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` أو `signatures do not match` | تعارض توقيع: الـAPK بمفتاح غير مفتاح النسخة المثبّتة (غالبًا build debug أو مفتاح أُعيد توليده) | لا تحذف التطبيق (ستفقد البيانات): اضبط `WHB_RELEASE_STORE_FILE` على `whb-release.p12` الأصلي وأعد البناء؛ المفتاح لا يُستبدل لتطبيق منشور |
+| «بصمة شهادة الـAPK … لا تطابق الـkeystore» | Gradle قرأ خصائص توقيع أخرى (بيئة أو طرفية قديمة) | أغلق الطرفية وأعد فتحها ثم أعد التشغيل؛ لا تتجاوز الفحص |
+| `INSTALL_FAILED_OLDER_SDK` | الجهاز أقدم من Android 7.0 (`minSdkVersion 24`) | لا يمكن تثبيت هذا الإصدار عليه |
+| التطبيق يفتح على معالج التهيئة بعد التحديث | بيانات التطبيق مُسحت سابقًا (`pm clear` أو حذف/إعادة تثبيت بمفتاح آخر) | استعد نسخة ZIP من الإعدادات ثم حزمة استعادة المفتاح |
+
+## 8. استكشاف الأخطاء
 
 | العَرَض | السبب المرجّح | المعالجة |
 |---|---|---|
@@ -148,7 +254,7 @@ npm audit --audit-level=high
 | تنبيه «لم تُصدَّر حزمة» رغم وجود ملف قديم | تغيّر مفتاح التشفير | صدّر حزمة جديدة من الجهاز الحالي |
 | فشل حفظ المفتاح بعد الاستيراد | الخادم يعمل بـ`WHB_ENCRYPTION_KEY` | شغّله بمخزن مفاتيح نظام أو ملف `0600` دائم |
 
-## 8. قواعد أمنية
+## 9. قواعد أمنية
 
 - لا تضع كلمة مرور الاستعادة أو المفتاح الخام في سجلات الخادم أو أوامر shell التاريخية.
 - لا تشارك `key-recovery.whbrecovery` مع ZIP في المكان نفسه.

@@ -34,6 +34,7 @@
     "mobile:sync": "npm run build && cap sync android",
     "android:apk": "npm run mobile:sync && cd android && ./gradlew assembleDebug && mkdir -p ../release && cp app/build/outputs/apk/debug/app-debug.apk ../release/WHB-Lex-Mobile.apk",
     "android:release": "npm run mobile:sync && cd android && ./gradlew assembleRelease",
+    "android:signed": "node scripts/build-android-release.mjs",
     "android:open": "cap open android",
     "electron": "electron .",
     "electron:dir": "npm run build && electron-builder --dir --win",

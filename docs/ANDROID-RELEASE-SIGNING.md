@@ -224,23 +224,18 @@ gh run watch
 
 ## 7) بناء موقّع محليًا (اختياري)
 
-```bash
-cd android
-./gradlew assembleRelease \
-  -PWHB_RELEASE_STORE_FILE="$PWD/app/whb-release.jks" \
-  -PWHB_RELEASE_STORE_PASSWORD='كلمة-سر-المخزن' \
-  -PWHB_RELEASE_KEY_ALIAS=whb-upload \
-  -PWHB_RELEASE_KEY_PASSWORD='كلمة-سر-المفتاح' \
-  -PWHB_VERSION_CODE=42 \
-  -PWHB_VERSION_NAME=1.2.0
-```
-
-لا تنفّذ هذا على جهاز مشترك. وللتحقق:
+استخدم السكربت بدل أمر Gradle اليدوي:
 
 ```bash
-"$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --verbose --print-certs \
-  app/build/outputs/apk/release/app-release.apk
+npm run android:signed -- --install
 ```
+
+يقرأ خصائص التوقيع الأربع من `~/.gradle/gradle.properties` أو من البيئة، ويتحقق من الـkeystore
+و`versionCode` قبل البناء، ويقارن بصمة شهادة الـAPK ببصمة الـkeystore بعده. **لا تمرّر كلمات
+السر على سطر الأوامر:** تبقى في سجلّ الصدفة وفي `ps`.
+
+الخصائص والخيارات وأخطاء التوقيع الشائعة في [OPERATIONS.md](OPERATIONS.md) → «بناء APK موقّع محليًا».
+لا تنفّذ البناء على جهاز مشترك.
 
 ---
 
