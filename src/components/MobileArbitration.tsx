@@ -109,10 +109,10 @@ export default function MobileArbitration() {
       const res = await api.post(`/arb/cases/${selected.id}/sessions`, form);
       setData(res);
       await loadCases();
+      /* المحاضر مرتّبة بـseq تصاعديًا، فالأخيرة هي الجديدة؛ والرسالة تُعرض
+         مع زر الفتح في شريط المحضر فلا إشعار ثانٍ مكرر. */
       const created = (res.sessions || [])[(res.sessions || []).length - 1];
       const label = `أُنشئت ${created?.minute_no || 'الجلسة'} — المحضر جاهز للطباعة`;
-      flash(label);
-      /* الرابط يعود للواجهة فتفتحه بزر داخل الصفحة بدل نافذة منبثقة */
       return {
         ok: true,
         label,
@@ -166,9 +166,10 @@ export default function MobileArbitration() {
   };
 
   const lastSession = data?.sessions?.[data.sessions.length - 1];
+  /* نفس شرط الخادم (`rules.can_schedule`) بدل إعادة تركيبه من حقول الملف */
   const createBlockedReason = !data?.case
     ? 'جارٍ تحميل ملف القضية…'
-    : !data.case.agreement_file_key
+    : data.rules && !data.rules.can_schedule
       ? 'وثيقة اتفاق التحكيم غير مرفوعة — ارفعها من البطاقة أعلاه (أو من «بيانات الملف» في نسخة المكتب).'
       : data.case.award_locked
         ? 'الملف مقفل بعد إصدار الحكم — الإنشاء من صلاحية مدير المكتب.'
@@ -246,6 +247,7 @@ export default function MobileArbitration() {
               </div>
 
               <MobileSessionTools
+                key={selected.id}
                 sessions={data.sessions}
                 pages={pages}
                 onPagesChange={setPages}

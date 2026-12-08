@@ -134,39 +134,15 @@ export default function MobileSessionTools({
 
   const createSession = async () => {
     if (!newSession || creating || createBlocked) return;
-    /* تُفتح النافذة الآن ضمن نقرة المستخدم: بعد await تُحجب كثبويب منبثق في
-       المتصفحات وفي WebView. فإن حجبها مانع النوافذ يبقى زر «فتح المحضر»
-       داخل الصفحة هو المسار المضمون. */
-    let win: Window | null = null;
-    try {
-      win = window.open('', '_blank');
-    } catch {
-      win = null;
-    }
+    /* لا نافذة مسبقة: في WebView لا تُفتح نافذة ثانية بموثوقية، وفتح المحضر
+       يتم من زر داخل الصفحة (رابط عادي) فلا يحجبه مانع النوافذ. */
     setCreating(true);
     setCreated(null);
     try {
       const res = await newSession.create(draft);
-      if (!res?.ok) {
-        try { win?.close(); } catch { /* أُغلقت مسبقًا */ }
-        return;
-      }
+      if (!res?.ok) return;
       setDraft({ session_date: today(), session_time: '', place: '' });
-      if (res.url) {
-        setCreated({ url: res.url, label: res.label || 'المحضر جاهز للطباعة' });
-        if (win) {
-          try {
-            win.opener = null;
-            win.location.replace(res.url);
-          } catch {
-            try { win.close(); } catch { /* أُغلقت مسبقًا */ }
-          }
-        }
-      } else {
-        try { win?.close(); } catch { /* أُغلقت مسبقًا */ }
-      }
-    } catch {
-      try { win?.close(); } catch { /* أُغلقت مسبقًا */ }
+      if (res.url) setCreated({ url: res.url, label: res.label || 'المحضر جاهز للطباعة' });
     } finally {
       setCreating(false);
     }

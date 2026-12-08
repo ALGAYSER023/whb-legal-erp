@@ -80,9 +80,10 @@ export default function MobileEstatesSecretariat() {
     try {
       const res = await api.post(`/est/cases/${selected.id}/sessions`, form);
       setData(res);
+      /* المحاضر مرتّبة بـseq تصاعديًا، فالأخيرة هي الجديدة؛ والرسالة تُعرض
+         مع زر الفتح في شريط المحضر فلا إشعار ثانٍ مكرر. */
       const created = (res.sessions || [])[(res.sessions || []).length - 1];
       const label = `أُنشئت ${created?.minute_no || 'الجلسة'} — المحضر جاهز للطباعة`;
-      flash(label);
       /* الرابط يعود للواجهة فتفتحه بزر داخل الصفحة بدل نافذة منبثقة */
       return {
         ok: true,
@@ -176,6 +177,7 @@ export default function MobileEstatesSecretariat() {
 
       {data && (
         <MobileSessionTools
+          key={selected.id}
           sessions={sessions}
           pages={pages}
           onPagesChange={setPages}
