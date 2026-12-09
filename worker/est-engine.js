@@ -19,6 +19,7 @@ import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlR
 import { minutesPrintHtml, minuteDateText } from '../shared/minutes-print.js';
 import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
+import { minuteLetterheadOffice, normalizeMinuteLetterhead } from '../shared/minute-letterheads.js';
 import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
 import { archiveSignedMinute } from './minute-archive.js';
@@ -608,6 +609,8 @@ export async function ensureEstSchema(env) {
     ['est_exhibits', 'presented_by', 'TEXT'],
     /* 1 = النسخة الموقّعة ورقة ممسوحة بلا بصمة QR — يظهر وسمها في ملف الجلسة */
     ['est_sessions', 'minutes_paper_only', 'INTEGER NOT NULL DEFAULT 0'],
+    /* ترويسة المحضر المختارة تُحفظ مع الجلسة فتُعاد نفسها عند إعادة الطباعة */
+    ['est_sessions', 'minute_letterhead', 'TEXT'],
     /* نسخة PDF المولّدة تلقائيًا لتقرير التثمين وربطها بمستندات الملف */
     ['est_field_reports', 'pdf_key', 'TEXT'],
     ['est_field_reports', 'pdf_sha256', 'TEXT'],
@@ -1193,8 +1196,7 @@ export function estMinuteSignatureGroups(data) {
   ];
 }
 
-async function printMinutes(env, data, session, { pages = 3 } = {}) {
-  const office = await estOffice(env);
+async function printMinutes(env, data, session, { pages = 3, letterhead = 'office' } = {}) {
   const c = data.case;
   const experts = (data.experts || []).filter((e) => e?.name);
   const heirs = (data.heirs || []).filter((h) => h?.name);
@@ -1224,6 +1226,11 @@ async function printMinutes(env, data, session, { pages = 3 } = {}) {
     experts.find((e) => /رئيس/.test(String(e.role || ''))) ||
     experts.find((e) => !/أمين سر/.test(String(e.role || '')));
   const others = experts.filter((e) => e !== president);
+  /* الترويسة المختارة: المكتب أو المحامي أو المحكم أو أمين السر أو وزارة العدل */
+  const office = minuteLetterheadOffice(await estOffice(env), letterhead, {
+    arbitrator: president?.name,
+    secretary,
+  });
   /* صدر المحضر بنص نموذج المحكمة: جلسة علنية لدى القسام، ثم الرئاسة والحضور */
   const leadHtml = [
     `بالجلسة المنعقدة علناً لدى القسام في يوم ${esc(minuteDateText(sessionDate))}${
@@ -2378,7 +2385,9 @@ export async function handleEstRoutes(ctx) {
       const session = data.sessions.find((s) => s.id === sessionId) || data.sessions[data.sessions.length - 1];
       if (!session) return fail('أنشئ الجلسة أولًا ثم اطبع نموذج المحضر', 400);
       const pages = normalizeMinutePages(params.get('pages'));
-      return htmlResponse(await printMinutes(env, data, session, { pages }));
+      /* بلا خيار في الرابط تُستخدم الترويسة المحفوظة مع الجلسة نفسها */
+      const letterhead = normalizeMinuteLetterhead(params.get('letterhead') || session.minute_letterhead);
+      return htmlResponse(await printMinutes(env, data, session, { pages, letterhead }));
     }
     if (kind === 'survey' || kind === 'valuation') return printFieldReport(env, data, kind);
     if (kind === 'tarkeaz' || kind === 'farz' || kind === 'delivery') {
@@ -2902,8 +2911,8 @@ export async function handleEstRoutes(ctx) {
       await env.DB.prepare(
         `INSERT INTO est_sessions
           (id, case_id, seq, minute_no, session_date, session_time, place, attendees, decisions, next_date,
-           status, created_by, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+           status, minute_letterhead, created_by, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
         .bind(
           uid(),
@@ -2917,6 +2926,7 @@ export async function handleEstRoutes(ctx) {
           text(body.decisions, 20000),
           text(body.next_date, 10),
           'draft',
+          normalizeMinuteLetterhead(body.minute_letterhead ?? body.letterhead),
           user.id,
           now,
           now

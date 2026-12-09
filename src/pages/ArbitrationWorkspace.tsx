@@ -7,6 +7,7 @@ import { useI18n } from '../lib/i18n';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
 import MinuteGeneratorDialog from '../components/MinuteGeneratorDialog';
+import MinuteLetterheadSelect from '../components/MinuteLetterheadSelect';
 import { MINUTE_PAGE_OPTIONS, minutePagesLabel } from '../../shared/minute-pages.js';
 
 /* ==================================================================== */
@@ -406,7 +407,7 @@ export default function ArbitrationWorkspace() {
                   canEdit={canEdit}
                   defaultPlace={data.sessions[data.sessions.length - 1]?.place || ''}
                   onClose={() => setMinuteOpen(false)}
-                  onSubmit={async ({ session_date, place, pages }) => {
+                  onSubmit={async ({ session_date, place, pages, letterhead }) => {
                     /* فتح النافذة قبل الطلب حتى لا يحجبها مانع النوافذ المنبثقة.
                        في تطبيق الجوال لا نفتح نافذة فارغة: أندرويد يحوّلها إلى المتصفح
                        على صفحة بيضاء (صفحة بحث Google)، فنفتح رابط الطباعة نفسه بعد الإنشاء. */
@@ -421,7 +422,7 @@ export default function ArbitrationWorkspace() {
                       }
                     }
                     const res = await run(
-                      () => api.post(`/arb/cases/${selected.id}/sessions`, { session_date, place }),
+                      () => api.post(`/arb/cases/${selected.id}/sessions`, { session_date, place, letterhead }),
                       'أُنشئ المحضر — وقّعه حيًّا ثم ارفع النسخة الموقّعة لقفله.'
                     );
                     if (!res) {
@@ -430,7 +431,7 @@ export default function ArbitrationWorkspace() {
                     }
                     const created = (res.sessions || [])[(res.sessions || []).length - 1];
                     const url = printUrl(
-                      `/arb/cases/${selected.id}/print/minutes?session=${created?.id || ''}&pages=${pages}`
+                      `/arb/cases/${selected.id}/print/minutes?session=${created?.id || ''}&pages=${pages}&letterhead=${letterhead}`
                     );
                     if (win) win.location.href = url;
                     else window.open(url, '_blank', 'noopener');
@@ -946,6 +947,7 @@ function SessionsTab({
 }) {
   const [newSession, setNewSession] = useState({ session_date: '', session_time: '', place: '' });
   const [pages, setPages] = useState(3);
+  const [letterhead, setLetterhead] = useState('office');
   const [archiveFor, setArchiveFor] = useState('');
   const [archiveForm, setArchiveForm] = useState({ file_key: '', file_name: '', decisions: '', tags: '' });
   const blockedReason = !data.case.agreement_file_key
@@ -972,7 +974,8 @@ function SessionsTab({
               </option>
             ))}
           </select>
-        </label>
+        </label>{' '}
+        <MinuteLetterheadSelect value={letterhead} onChange={setLetterhead} label="ترويسة المحضر المطبوع" />
         <div className="form-grid">
           <label>
             تاريخ الجلسة
@@ -992,7 +995,10 @@ function SessionsTab({
           className="btn primary"
           disabled={!canEdit || !!blockedReason || locked}
           onClick={async () => {
-            const res = await run(() => api.post(`/arb/cases/${id}/sessions`, newSession), 'أُنشئت الجلسة — اطبع نموذج المحضر الآن');
+            const res = await run(
+              () => api.post(`/arb/cases/${id}/sessions`, { ...newSession, letterhead }),
+              'أُنشئت الجلسة — اطبع نموذج المحضر الآن'
+            );
             if (res) setNewSession({ session_date: '', session_time: '', place: '' });
           }}
         >
@@ -1026,7 +1032,12 @@ function SessionsTab({
                     نسخة ورقية بلا بصمة
                   </span>
                 ) : null}
-                <button className="btn gold small" onClick={() => openPrint(id, 'minutes', `?session=${s.id}&pages=${pages}`)}>
+                <button
+                  className="btn gold small"
+                  onClick={() =>
+                    openPrint(id, 'minutes', `?session=${s.id}&pages=${pages}&letterhead=${s.minute_letterhead || letterhead}`)
+                  }
+                >
                   🖨 طباعة المحضر ({minutePagesLabel(pages)})
                 </button>
                 {!archived && canEdit && !locked && (

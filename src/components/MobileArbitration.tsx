@@ -42,6 +42,7 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const [pages, setPages] = useState(3);
+  const [letterhead, setLetterhead] = useState('office');
   const [exhibitForm, setExhibitForm] = useState({ side: 'CL', session_id: '', doc_type: 'مذكرة' });
 
   const flash = (m: string) => {
@@ -115,7 +116,7 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
     setBusy(true);
     setError('');
     try {
-      const res = await api.post(`/arb/cases/${selected.id}/sessions`, form);
+      const res = await api.post(`/arb/cases/${selected.id}/sessions`, { ...form, letterhead });
       setData(res);
       await loadCases();
       /* المحاضر مرتّبة بـseq تصاعديًا، فالأخيرة هي الجديدة؛ والرسالة تُعرض
@@ -126,7 +127,7 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
         ok: true,
         label,
         url: created?.id
-          ? printUrl(`/arb/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}`)
+          ? printUrl(`/arb/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}&letterhead=${letterhead}`)
           : undefined,
       };
     } catch (e: any) {
@@ -135,7 +136,7 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
       if (created) return {
         ok: true,
         label: `أُنشئت ${created.minute_no || 'الجلسة'} — المحضر جاهز للطباعة`,
-        url: printUrl(`/arb/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}`),
+        url: printUrl(`/arb/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}&letterhead=${letterhead}`),
       };
       setError(e?.message || 'تعذر إنشاء الجلسة');
       return { ok: false };
@@ -262,7 +263,11 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
                 sessions={data.sessions}
                 pages={pages}
                 onPagesChange={setPages}
-                printHref={(s) => printUrl(`/arb/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}`)}
+                letterhead={letterhead}
+                onLetterheadChange={setLetterhead}
+                printHref={(s) =>
+                  printUrl(`/arb/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}&letterhead=${s.minute_letterhead || letterhead}`)
+                }
                 dateText={(s) => String(s.session_date || '')}
                 emptyText="لا جلسات بعد — أنشئ أول جلسة من الأعلى ويُفتح محضرها للطباعة."
                 requiredDoc={{

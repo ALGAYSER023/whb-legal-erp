@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { api, fileUrl } from '../lib/api';
 import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
+import MinuteLetterheadSelect from './MinuteLetterheadSelect';
 import { uploadBatchId, uploadFileKey } from '../../shared/upload-resume.js';
 
 /**
@@ -21,6 +22,8 @@ export type MobileSessionRow = {
   minutes_file_name?: string | null;
   /** 1 = النسخة الموقّعة ورقة ممسوحة بلا بصمة QR */
   minutes_paper_only?: number | null;
+  /** ترويسة المحضر المحفوظة مع الجلسة */
+  minute_letterhead?: string | null;
 };
 
 type DocumentItem = {
@@ -91,6 +94,8 @@ export default function MobileSessionTools({
   sessions,
   pages,
   onPagesChange,
+  letterhead,
+  onLetterheadChange,
   printHref,
   dateText,
   emptyText,
@@ -105,6 +110,8 @@ export default function MobileSessionTools({
   sessions: MobileSessionRow[];
   pages: number;
   onPagesChange: (pages: number) => void;
+  letterhead: string;
+  onLetterheadChange: (letterhead: string) => void;
   printHref: (session: MobileSessionRow) => string;
   dateText: (session: MobileSessionRow) => string;
   emptyText: string;
@@ -308,6 +315,7 @@ export default function MobileSessionTools({
             ))}
           </select>
         </label>
+        <MinuteLetterheadSelect value={letterhead} onChange={onLetterheadChange} />
       </div>
       {sessions.length === 0 && <p className="muted small">{emptyText}</p>}
       {sessions.map((s) => (

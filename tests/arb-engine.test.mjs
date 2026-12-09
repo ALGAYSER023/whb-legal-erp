@@ -290,9 +290,25 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.equal(archived1.data.exhibits.every((x) => x.locked === 1), true);
 
   /* --- الجلسة الثانية ثم أرشفتها --- */
-  const s2 = await call('POST', `/api/arb/cases/${caseId}/sessions`, { session_date: '2026-03-10' });
+  const s2 = await call('POST', `/api/arb/cases/${caseId}/sessions`, {
+    session_date: '2026-03-10',
+    letterhead: 'ministry',
+  });
   assert.equal(s2.status, 201);
-  assert.equal(s2.data.sessions[1].minute_no, 'ARB-2026-001-MIN-2');
+  const session2 = s2.data.sessions[1];
+  assert.equal(session2.minute_no, 'ARB-2026-001-MIN-2');
+
+  /* الترويسة تُحفظ مع الجلسة: الطباعة الأولى ثم إعادة الطباعة بلا خيار في الرابط */
+  assert.equal(session2.minute_letterhead, 'ministry');
+  const firstMinistryPrint = await call(
+    'GET',
+    `/api/arb/cases/${caseId}/print/minutes?session=${session2.id}&pages=1&letterhead=ministry`
+  );
+  assert.match(firstMinistryPrint.data, /الجمهورية اليمنية/);
+  const reprint = await call('GET', `/api/arb/cases/${caseId}/print/minutes?session=${session2.id}&pages=1`);
+  assert.equal(reprint.status, 200);
+  assert.match(reprint.data, /الجمهورية اليمنية/, 'إعادة الطباعة تستخدم الترويسة المحفوظة');
+  assert.doesNotMatch(reprint.data, /777000111/, 'ترويسة الوزارة بلا هاتف مكتب خاص');
   const delArchived = await call('DELETE', `/api/arb/cases/${caseId}/sessions/${session1.id}`);
   assert.equal(delArchived.status, 423);
 
@@ -407,6 +423,18 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.match(minutePrint.data, /توقيع أمين السر/);
   assert.match(minutePrint.data, /الصفحة/);
   assert.equal((minutePrint.data.match(/class="min-qr"/g) || []).length, 2);
+
+  /* ترويسة المحضر قابلة للاختيار: هذا الاختبار يمر بأخذ الخيار من الرابط */
+  const ministryPrint = await call(
+    'GET',
+    `/api/arb/cases/${caseId}/print/minutes?session=${session1.id}&pages=2&letterhead=ministry`
+  );
+  assert.equal(ministryPrint.status, 200);
+  assert.match(ministryPrint.data, /الجمهورية اليمنية/);
+  assert.match(ministryPrint.data, /وزارة العدل/);
+  /* ترويسة الوزارة لا تحمل هاتف المكتب ولا عنوانه */
+  assert.doesNotMatch(ministryPrint.data, /777000111/);
+  assert.doesNotMatch(ministryPrint.data, /شارع القصر/);
 
   /* --- كثرة الأطراف: خانات التوقيع تنتقل إلى صفحات مستقلة بدل قصّها --- */
   const crowded = await minutesPrintHtml({

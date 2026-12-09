@@ -8,6 +8,7 @@ import { Field } from '../components/FormField';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
 import MinuteGeneratorDialog from '../components/MinuteGeneratorDialog';
+import MinuteLetterheadSelect from '../components/MinuteLetterheadSelect';
 import { MINUTE_PAGE_OPTIONS, minutePagesLabel } from '../../shared/minute-pages.js';
 import { SIGNER_CAPACITIES } from '../../shared/signer-capacity.js';
 
@@ -570,7 +571,7 @@ export default function EstatesWorkspace() {
                   canEdit={canEdit}
                   defaultPlace={data.sessions[data.sessions.length - 1]?.place || ''}
                   onClose={() => setMinuteOpen(false)}
-                  onSubmit={async ({ session_date, place, pages }) => {
+                  onSubmit={async ({ session_date, place, pages, letterhead }) => {
                     /* في تطبيق الجوال لا نفتح نافذة فارغة: أندرويد يحوّلها إلى المتصفح
                        على صفحة بيضاء (صفحة بحث Google)، فنفتح رابط الطباعة نفسه بعد الإنشاء. */
                     const win = isNativeApp() ? null : window.open('', '_blank');
@@ -584,7 +585,7 @@ export default function EstatesWorkspace() {
                       }
                     }
                     const res = await run(
-                      () => api.post(`/est/cases/${selected.id}/sessions`, { session_date, place }),
+                      () => api.post(`/est/cases/${selected.id}/sessions`, { session_date, place, letterhead }),
                       'أُنشئ المحضر — وقّعه حيًّا ثم ارفع النسخة الموقّعة لقفله.'
                     );
                     if (!res) {
@@ -593,7 +594,7 @@ export default function EstatesWorkspace() {
                     }
                     const created = (res.sessions || [])[(res.sessions || []).length - 1];
                     const url = printUrl(
-                      `/est/cases/${selected.id}/print/minutes?session=${created?.id || ''}&pages=${pages}`
+                      `/est/cases/${selected.id}/print/minutes?session=${created?.id || ''}&pages=${pages}&letterhead=${letterhead}`
                     );
                     if (win) win.location.href = url;
                     else window.open(url, '_blank', 'noopener');
@@ -1367,6 +1368,7 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
   const [form, setForm] = useState<any>({ session_date: '', session_time: '', place: '', attendees: '' });
   const [archive, setArchive] = useState<Record<string, any>>({});
   const [pages, setPages] = useState(3);
+  const [letterhead, setLetterhead] = useState('office');
 
   const add = async () => {
     await run(
@@ -1375,6 +1377,7 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
           ...form,
           decisions: '',
           next_date: '',
+          letterhead,
         }),
       'أُنشئت جلسة الفرز — اطبع النموذج ووقّعه حيًّا ثم أرشفه.'
     );
@@ -1399,7 +1402,8 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
                 </option>
               ))}
           </select>
-        </label>
+        </label>{' '}
+        <MinuteLetterheadSelect value={letterhead} onChange={setLetterhead} label="ترويسة المحضر المطبوع" />
         {canEdit && data.rules.can_schedule && (
           <div className="grid-2">
             <Field label="تاريخ الجلسة">
@@ -1447,7 +1451,7 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
             <div className="module-tools">
               <a
                 className="btn ghost small"
-                href={printUrl(`/est/cases/${id}/print/minutes?session=${s.id}&pages=${pages}`)}
+                href={printUrl(`/est/cases/${id}/print/minutes?session=${s.id}&pages=${pages}&letterhead=${s.minute_letterhead || letterhead}`)}
                 target="_blank"
                 rel="noreferrer"
               >

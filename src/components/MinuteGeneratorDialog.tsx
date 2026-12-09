@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { MINUTE_PAGE_OPTIONS, minutePagesLabel } from '../../shared/minute-pages.js';
+import MinuteLetterheadSelect from './MinuteLetterheadSelect';
 
 /**
  * نافذة توليد محضر جلسة للطباعة — قضية تحكيم أو تركة.
@@ -29,7 +30,7 @@ export default function MinuteGeneratorDialog({
   canEdit: boolean;
   defaultPlace?: string;
   onClose: () => void;
-  onSubmit: (payload: { session_date: string; place: string; pages: number }) => Promise<boolean>;
+  onSubmit: (payload: { session_date: string; place: string; pages: number; letterhead: string }) => Promise<boolean>;
 }) {
   const todayIso = () => {
     const now = new Date();
@@ -39,6 +40,7 @@ export default function MinuteGeneratorDialog({
   const [date, setDate] = useState(todayIso);
   const [place, setPlace] = useState(defaultPlace);
   const [pages, setPages] = useState(3);
+  const [letterhead, setLetterhead] = useState('office');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -47,6 +49,7 @@ export default function MinuteGeneratorDialog({
     setDate(todayIso());
     setPlace(defaultPlace || '');
     setPages(3);
+    setLetterhead('office');
     setBusy(false);
     setError('');
   }, [open, defaultPlace]);
@@ -72,7 +75,7 @@ export default function MinuteGeneratorDialog({
     setBusy(true);
     setError('');
     try {
-      const done = await onSubmit({ session_date: date, place: place.trim(), pages });
+      const done = await onSubmit({ session_date: date, place: place.trim(), pages, letterhead });
       if (!done) setError('تعذّر إنشاء المحضر — راجع رسالة الخطأ أعلى الشاشة.');
     } catch (e: any) {
       setError(e?.message || 'تعذّر إنشاء المحضر.');
@@ -121,8 +124,10 @@ export default function MinuteGeneratorDialog({
             </select>
           </label>
 
+          <MinuteLetterheadSelect value={letterhead} onChange={setLetterhead} />
+
           <p className="muted small">
-            تُطبع ترويسة المكتب وتذييله على كل صفحة، ويُفتح المحضر في معاينة الطباعة فور التوليد.
+            تُطبع الترويسة المختارة وتذييل المكتب على كل صفحة، ويُفتح المحضر في معاينة الطباعة فور التوليد.
           </p>
 
           {blocked && (

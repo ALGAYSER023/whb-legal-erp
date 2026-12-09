@@ -334,6 +334,7 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   const first = await call('POST', `/api/est/cases/${caseId}/sessions`, { session_date: '2026-02-10', place: 'الموقع' });
   assert.equal(first.status, 201);
   assert.equal(first.data.sessions[0].minute_no, 'EST-2026-001-MIN-1');
+  assert.equal(first.data.sessions[0].minute_letterhead, 'office', 'الافتراضي ترويسة المكتب');
 
   /* لا محضر ثانٍ قبل أرشفة الأول */
   const secondBlocked = await call('POST', `/api/est/cases/${caseId}/sessions`, { session_date: '2026-02-12' });
@@ -435,9 +436,25 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   const modifyLocked = await call('PATCH', `/api/est/cases/${caseId}/sessions/${sessionId}`, { place: 'تغيير' });
   assert.equal(modifyLocked.status, 423);
 
-  const second = await call('POST', `/api/est/cases/${caseId}/sessions`, { session_date: '2026-02-15' });
+  const second = await call('POST', `/api/est/cases/${caseId}/sessions`, {
+    session_date: '2026-02-15',
+    letterhead: 'ministry',
+  });
   assert.equal(second.status, 201);
-  assert.equal(second.data.sessions[1].minute_no, 'EST-2026-001-MIN-2');
+  const secondSession = second.data.sessions[1];
+  assert.equal(secondSession.minute_no, 'EST-2026-001-MIN-2');
+
+  /* الترويسة تُحفظ مع الجلسة: الطباعة الأولى ثم إعادة الطباعة بلا خيار في الرابط */
+  assert.equal(secondSession.minute_letterhead, 'ministry');
+  const firstMinistryPrint = await call(
+    'GET',
+    `/api/est/cases/${caseId}/print/minutes?session=${secondSession.id}&pages=1&letterhead=ministry`
+  );
+  assert.match(firstMinistryPrint.data, /وزارة العدل/);
+  const reprint = await call('GET', `/api/est/cases/${caseId}/print/minutes?session=${secondSession.id}&pages=1`);
+  assert.equal(reprint.status, 200);
+  assert.match(reprint.data, /وزارة العدل/, 'إعادة الطباعة تستخدم الترويسة المحفوظة');
+  assert.doesNotMatch(reprint.data, /777123456/, 'ترويسة الوزارة بلا بيانات مكتب خاص');
 
   /* ترتيب الأكليشات: لا فروز قبل قفل التراكيز */
   const farzEarly = await call('POST', `/api/est/cases/${caseId}/distributions/generate`, { kind: 'farz' });

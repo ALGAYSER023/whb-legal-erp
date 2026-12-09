@@ -17,6 +17,7 @@ export default function MobileEstatesSecretariat() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [pages, setPages] = useState(3);
+  const [letterhead, setLetterhead] = useState('office');
   const [form, setForm] = useState({ session_id: '', presented_by: 'الطرف الأول', heir_id: '', doc_type: 'بصيرة' });
 
   const flash = (msg: string) => {
@@ -85,7 +86,7 @@ export default function MobileEstatesSecretariat() {
     setBusy(true);
     setError('');
     try {
-      const res = await api.post(`/est/cases/${selected.id}/sessions`, form);
+      const res = await api.post(`/est/cases/${selected.id}/sessions`, { ...form, letterhead });
       setData(res);
       /* المحاضر مرتّبة بـseq تصاعديًا، فالأخيرة هي الجديدة؛ والرسالة تُعرض
          مع زر الفتح في شريط المحضر فلا إشعار ثانٍ مكرر. */
@@ -96,7 +97,7 @@ export default function MobileEstatesSecretariat() {
         ok: true,
         label,
         url: created?.id
-          ? printUrl(`/est/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}`)
+          ? printUrl(`/est/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}&letterhead=${letterhead}`)
           : undefined,
       };
     } catch (e: any) {
@@ -105,7 +106,7 @@ export default function MobileEstatesSecretariat() {
       if (created) return {
         ok: true,
         label: `أُنشئت ${created.minute_no || 'الجلسة'} — المحضر جاهز للطباعة`,
-        url: printUrl(`/est/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}`),
+        url: printUrl(`/est/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}&letterhead=${letterhead}`),
       };
       setError(e?.message || 'تعذر إنشاء الجلسة');
       return { ok: false };
@@ -187,7 +188,11 @@ export default function MobileEstatesSecretariat() {
           sessions={sessions}
           pages={pages}
           onPagesChange={setPages}
-          printHref={(s) => printUrl(`/est/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}`)}
+          letterhead={letterhead}
+          onLetterheadChange={setLetterhead}
+          printHref={(s) =>
+            printUrl(`/est/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}&letterhead=${s.minute_letterhead || letterhead}`)
+          }
           dateText={(s) => fmtDate(s.session_date)}
           emptyText="لا جلسات بعد — أنشئ أول جلسة من الأعلى ويُفتح محضرها للطباعة."
           signedLabel="عرض الموقّع"

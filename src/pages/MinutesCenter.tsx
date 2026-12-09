@@ -54,8 +54,11 @@ export default function MinutesCenter() {
   }, [load]);
 
   const visible = (rows || []).filter((row) => filter === 'all' || row.module === filter);
+  /* الترويسة محفوظة مع كل جلسة، فالرابط لا يفرض ترويسة أخرى. */
   const printHref = (row: MinuteRow) =>
-    printUrl(`/${row.module === 'arb' ? 'arb' : 'est'}/cases/${row.case_id}/print/minutes?session=${row.session_id}&pages=${pages}`);
+    printUrl(
+      `/${row.module === 'arb' ? 'arb' : 'est'}/cases/${row.case_id}/print/minutes?session=${row.session_id}&pages=${pages}`
+    );
 
   return (
     <div className="stack">
@@ -64,8 +67,8 @@ export default function MinutesCenter() {
           <div>
             <h2>{t('محاضر الجلسات')}</h2>
             <p className="muted small">
-              محاضر جلسات التحكيم وقسمة التركات في مكان واحد. ولّد المحضر واطبعه بترويسة المكتب وورق مسطر، أو افتح
-              النسخة الموقّعة المرفوعة.
+              محاضر جلسات التحكيم وقسمة التركات في مكان واحد. يُطبع كل محضر بالترويسة المحفوظة مع جلسته وورق
+              مسطر، أو افتح النسخة الموقّعة المرفوعة.
             </p>
           </div>
           <span className="pill">{counts.total}</span>

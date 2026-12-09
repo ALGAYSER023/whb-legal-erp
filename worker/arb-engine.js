@@ -14,6 +14,7 @@ import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlR
 import { minutesPrintHtml, minuteDateText } from '../shared/minutes-print.js';
 import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
+import { minuteLetterheadOffice, normalizeMinuteLetterhead } from '../shared/minute-letterheads.js';
 import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
 import { archiveSignedMinute } from './minute-archive.js';
@@ -312,6 +313,8 @@ export async function ensureArbSchema(env) {
     ['arb_sessions', 'tags', 'TEXT'],
     /* 1 = النسخة الموقّعة ورقة ممسوحة بلا بصمة QR — يظهر وسمها في ملف الجلسة */
     ['arb_sessions', 'minutes_paper_only', 'INTEGER NOT NULL DEFAULT 0'],
+    /* ترويسة المحضر المختارة تُحفظ مع الجلسة فتُعاد نفسها عند إعادة الطباعة */
+    ['arb_sessions', 'minute_letterhead', 'TEXT'],
     ['arb_cases', 'arbitrators_json', "TEXT NOT NULL DEFAULT '[]'"],
   ];
   for (const [table, column, def] of additions) {
@@ -627,8 +630,7 @@ export function arbMinuteSignatureGroups(data) {
   ];
 }
 
-async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
-  const office = await arbOffice(env);
+async function printMinutesTemplate(env, data, session, { pages = 3, letterhead = 'office' } = {}) {
   const c = data.case;
   const parties = data.parties || [];
   const tribunal = (data.tribunal.arbitrators || []).filter((a) => a?.name);
@@ -663,6 +665,11 @@ async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
   const sessionDate = session.session_date || today();
   const president = tribunal.find((a) => /رئيس/.test(String(a.role || ''))) || tribunal[0];
   const others = tribunal.filter((a) => a !== president);
+  /* الترويسة المختارة: المكتب أو المحامي أو المحكم أو أمين السر أو وزارة العدل */
+  const office = minuteLetterheadOffice(await arbOffice(env), letterhead, {
+    arbitrator: president?.name,
+    secretary,
+  });
   const partyLine = (p) => esc([p?.name, p?.representative].filter(Boolean).join(' — ') || '—');
   const claimant = parties.find((p) => p?.side === 'CL') || parties[0];
   const respondent = parties.find((p) => p !== claimant);
@@ -1128,7 +1135,9 @@ export async function handleArbRoutes(ctx) {
       if (!session) return fail('أنشئ الجلسة أولًا ثم اطبع نموذج المحضر', 400);
       if (clerkScoped && !assignedIds?.has(session.id)) return fail('هذه الجلسة غير مكلّف بها', 403);
       const pages = normalizeMinutePages(params.get('pages'));
-      return htmlResponse(await printMinutesTemplate(env, data, session, { pages }));
+      /* بلا خيار في الرابط تُستخدم الترويسة المحفوظة مع الجلسة نفسها */
+      const letterhead = normalizeMinuteLetterhead(params.get('letterhead') || session.minute_letterhead);
+      return htmlResponse(await printMinutesTemplate(env, data, session, { pages, letterhead }));
     }
     if (kind === 'award-draft') return htmlResponse(await printAwardDraft(env, data));
     if (kind === 'award-final') return htmlResponse(await printAwardFinal(env, data));
@@ -1291,8 +1300,8 @@ export async function handleArbRoutes(ctx) {
       await env.DB.prepare(
         `INSERT INTO arb_sessions
           (id, case_id, seq, minute_no, session_date, session_time, place, attendees, decisions, tags, status,
-           created_by, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+           minute_letterhead, created_by, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
         .bind(
           id,
@@ -1306,6 +1315,7 @@ export async function handleArbRoutes(ctx) {
           text(body.decisions, 20000),
           text(body.tags, 1000),
           'draft',
+          normalizeMinuteLetterhead(body.minute_letterhead ?? body.letterhead),
           user.id,
           now,
           now

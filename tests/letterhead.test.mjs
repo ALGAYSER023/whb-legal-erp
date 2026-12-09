@@ -13,6 +13,7 @@ import {
 } from '../shared/letterhead-theme.js';
 import { htmlToWordBody, docxResponse } from '../worker/draft-docx.js';
 import { PdfDoc } from '../worker/pdf-draft.js';
+import { minuteLetterheadOffice, normalizeMinuteLetterhead } from '../shared/minute-letterheads.js';
 import { draftBodyValue, MAX_DRAFT_BODY } from '../worker/drafts-extra.js';
 
 const office = {
@@ -39,6 +40,33 @@ test('الأكليشة: الترويسة تحمل الاسمين والتخصص�
   assert.match(html, /lh-emblem/);
   assert.match(html, /lh-royal/);
   assert.doesNotMatch(html, /وَهْب|WHB\s*Lex/i);
+});
+
+test('ترويسة المحضر: الخيارات الخمسة تغيّر الجهة أعلى الورقة', () => {
+  const base = {
+    name: 'مكتب النور للمحاماة',
+    manager: 'سامي أحمد',
+    managerTitle: 'محامي',
+    address: 'صنعاء',
+    phone: '777000111',
+    email: 'info@noor-law.ye',
+    logoSrc: 'data:image/png;base64,AA',
+  };
+  assert.equal(minuteLetterheadOffice(base, 'office').name, 'مكتب النور للمحاماة');
+  assert.equal(minuteLetterheadOffice(base, 'lawyer').name, 'سامي أحمد');
+  assert.equal(minuteLetterheadOffice(base, 'arbitrator', { arbitrator: 'عبدالله سالم' }).name, 'عبدالله سالم');
+  assert.equal(minuteLetterheadOffice(base, 'secretary', { secretary: 'محمد علي' }).name, 'محمد علي');
+  const ministry = minuteLetterheadOffice(base, 'ministry');
+  assert.equal(ministry.name, 'الجمهورية اليمنية');
+  assert.equal(ministry.manager, 'وزارة العدل');
+  /* ترويسة الوزارة لا تعرض أي بيانات مكتب خاص */
+  assert.equal(ministry.address, '');
+  assert.equal(ministry.phone, '');
+  assert.equal(ministry.email, '');
+  assert.equal(ministry.logoSrc, '');
+  assert.equal(ministry.footer, '');
+  assert.equal(minuteLetterheadOffice(base, 'unknown').name, base.name, 'أي خيار غير معروف يرجع لترويسة المكتب');
+  assert.equal(normalizeMinuteLetterhead('secretary'), 'secretary');
 });
 
 test('مولّد PDF يرسم شعار العدالة نفسه في ترويسة العرائض والمذكرات', () => {
