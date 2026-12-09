@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
+import { isNativeApp } from '../lib/connection';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
@@ -406,8 +407,19 @@ export default function ArbitrationWorkspace() {
                   defaultPlace={data.sessions[data.sessions.length - 1]?.place || ''}
                   onClose={() => setMinuteOpen(false)}
                   onSubmit={async ({ session_date, place, pages }) => {
-                    /* فتح النافذة قبل الطلب حتى لا يحجبها مانع النوافذ المنبثقة */
-                    const win = window.open('', '_blank');
+                    /* فتح النافذة قبل الطلب حتى لا يحجبها مانع النوافذ المنبثقة.
+                       في تطبيق الجوال لا نفتح نافذة فارغة: أندرويد يحوّلها إلى المتصفح
+                       على صفحة بيضاء (صفحة بحث Google)، فنفتح رابط الطباعة نفسه بعد الإنشاء. */
+                    const win = isNativeApp() ? null : window.open('', '_blank');
+                    if (win) {
+                      try {
+                        win.document.title = 'جارٍ تجهيز المحضر…';
+                        win.document.body.innerHTML =
+                          '<p style="font-family:sans-serif;padding:2rem;text-align:center">جارٍ تجهيز المحضر…</p>';
+                      } catch {
+                        /* نافذة لا تقبل الكتابة — تُترك حتى التنقل */
+                      }
+                    }
                     const res = await run(
                       () => api.post(`/arb/cases/${selected.id}/sessions`, { session_date, place }),
                       'أُنشئ المحضر — وقّعه حيًّا ثم ارفع النسخة الموقّعة لقفله.'

@@ -1,4 +1,4 @@
-import { getDeviceToken, getOfficeTunnelUrl, getServerUrl, saveServerUrl } from './connection';
+import { getDeviceToken, getOfficeTunnelUrl, getServerUrl, isNativeApp, saveServerUrl } from './connection';
 import { getLanguage } from './language';
 import { localEngineEnabled } from './local-engine/boot';
 
@@ -242,6 +242,12 @@ async function resolveAndOpen(
       placeholder.location.replace(destination);
       return;
     }
+    if (isNativeApp()) {
+      /* في التطبيق نطلب التنقل العلوي: WebViewClient في Capacitor يفتح عنوان
+         خادم المكتب في متصفح الجهاز ويمنع التنقل داخل التطبيق. لا نافذة فارغة. */
+      window.location.assign(destination);
+      return;
+    }
     window.location.assign(destination);
   } catch {
     if (placeholder && !placeholder.closed) placeholder.close();
@@ -256,7 +262,10 @@ async function resolveAndOpen(
 function beginAccessOpen(raw: string, target: string, features?: string): Window | null {
   const info = accessLinkInfo(raw);
   if (!info) return null;
-  const placeholder = target === '_self' || target === '_top' ? null : openPlaceholder(target, features);
+  /* في تطبيق الجوال لا نفتح نافذة about:blank: أندرويد يرسلها إلى المتصفح
+     على صفحة بيضاء. ننتظر الرمز ثم نفتح الرابط النهائي نفسه. */
+  const placeholder =
+    isNativeApp() || target === '_self' || target === '_top' ? null : openPlaceholder(target, features);
   void resolveAndOpen(info, raw, target, features, placeholder);
   return placeholder;
 }

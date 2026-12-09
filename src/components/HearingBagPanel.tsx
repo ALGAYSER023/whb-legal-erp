@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, fmtDate } from '../lib/api';
+import { isNativeApp } from '../lib/connection';
 import { useAuth } from '../lib/auth';
 
 /**
@@ -226,14 +227,27 @@ function BagCard({
   };
 
   const remind = async (channel: 'whatsapp' | 'sms') => {
-    const win = channel === 'whatsapp' ? window.open('', '_blank') : null;
+    /* في تطبيق الجوال لا نفتح نافذة about:blank: أندرويد يرسلها إلى المتصفح
+       على صفحة بيضاء. نفتح رابط واتساب نفسه بعد تجهيز الرسالة. */
+    const native = isNativeApp();
+    const win = channel === 'whatsapp' && !native ? window.open('', '_blank') : null;
+    if (win) {
+      try {
+        win.document.title = 'جارٍ فتح واتساب…';
+        win.document.body.innerHTML =
+          '<p style="font-family:sans-serif;padding:2rem;text-align:center">جارٍ فتح واتساب…</p>';
+      } catch {
+        /* نافذة لا تقبل الكتابة — تُترك حتى التنقل */
+      }
+    }
     setBusy(channel);
     onError('');
     try {
       const res = await api.post(`/hearings/${bag.id}/client-reminder`, { channel });
       if (channel === 'whatsapp') {
-        if (win && res.url) win.location.href = res.url;
-        else win?.close();
+        if (!res.url) win?.close();
+        else if (win) win.location.href = res.url;
+        else window.open(res.url, '_blank', 'noopener');
         onMessage(`أُعدّ تذكير واتساب للموكل (${res.phone}) وسُجّل في سجل القضية.`);
       } else {
         onMessage(`أُرسل تذكير الموكل عبر بوابة SMS إلى ${res.phone} وسُجّل في السجل.`);

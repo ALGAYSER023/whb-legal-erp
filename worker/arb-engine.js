@@ -661,6 +661,15 @@ async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
   const signatureGroups = arbMinuteSignatureGroups(data);
 
   const sessionDate = session.session_date || today();
+  /* «برئاسة» و«الحضور» كما في نموذج محضر الجلسة: رئيس الهيئة ثم بقية الأعضاء */
+  const president = tribunal.find((a) => /رئيس/.test(String(a.role || ''))) || tribunal[0];
+  const presidentText = president
+    ? [president.name, president.role].filter(Boolean).join(' — ')
+    : '';
+  const attendanceText = tribunal
+    .filter((a) => a !== president)
+    .map((a) => [a.name, a.role].filter(Boolean).join(' — '))
+    .join('، ');
 
   return minutesPrintHtml({
     office,
@@ -669,13 +678,15 @@ async function printMinutesTemplate(env, data, session, { pages = 3 } = {}) {
     ref: session.minute_no,
     dateText: minuteDateText(sessionDate),
     infoRows: [
-      ['رقم المحضر المتسلسل', session.minute_no],
-      ['رقم ملف التحكيم', c.case_no],
+      ['القضية رقم', c.case_no],
       ['موضوع النزاع', c.subject],
       ['يوم وتاريخ الجلسة', minuteDateText(sessionDate)],
+      ['برئاسة', presidentText],
+      ['الحضور', attendanceText],
+      ['أمين السر', secretary],
       ['وقت الجلسة', session.session_time || ''],
       ['مكان انعقاد الجلسة', session.place || ''],
-      ['أمين السر', secretary],
+      ['رقم المحضر المتسلسل', session.minute_no],
     ],
     partySections,
     signatureGroups,

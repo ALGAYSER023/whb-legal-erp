@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, fileUrl, fmtDate } from '../lib/api';
+import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
+import { isNativeApp } from '../lib/connection';
 import { useAuth } from '../lib/auth';
 import {
   AREA_UNITS,
@@ -156,9 +157,25 @@ export default function NotaryPage() {
   };
 
   const openPrint = async (path: string) => {
+    /* في تطبيق الجوال لا نفتح نافذة about:blank: أندرويد يرسلها إلى المتصفح
+       على صفحة بيضاء. نفتح رابط الطباعة نفسه في متصفح الجهاز. */
+    if (isNativeApp()) {
+      setError('');
+      window.open(printUrl(path), '_blank', 'noopener');
+      return;
+    }
     const win = window.open('', '_blank');
     setError('');
     try {
+      if (win) {
+        try {
+          win.document.title = 'جارٍ تجهيز المحرر…';
+          win.document.body.innerHTML =
+            '<p style="font-family:sans-serif;padding:2rem;text-align:center">جارٍ تجهيز المحرر…</p>';
+        } catch {
+          /* نافذة لا تقبل الكتابة — يُكتب فيها المحرر بعد الجلب */
+        }
+      }
       const html = await api.html(path);
       if (!win) {
         setError('اسمح بفتح النوافذ المنبثقة لطباعة المحرر.');

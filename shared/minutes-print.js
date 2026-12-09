@@ -525,17 +525,25 @@ export async function minutesPrintHtml({
       : '';
     htmlPages.push(`<div class="sheet minute-sheet${first ? ' min-first' : ''}${lastWriting ? ' min-last' : ''}">
       ${headerHtml}
-      <div class="min-band">
-        <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
-        <span>${first ? `التاريخ: ${esc(dateText)}` : pageLabel}</span>
-      </div>
       ${
         first
-          ? `<div class="doc-kind">${esc(kind)}</div>
-             <h1 class="doc-title">${esc(title)}</h1>
+          ? `<div class="min-form-head">
+               <span class="min-form-kind">${esc(kind)}</span>
+               <span class="min-form-tag">(نموذج: محضر جلسة)</span>
+             </div>
+             <h1 class="min-form-title">${esc(title)}</h1>
+             <div class="min-form-meta">
+               ${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}${
+                 dateText ? `${hideReference ? '' : ' · '}التاريخ: ${esc(dateText)}` : ''
+               }
+             </div>
              ${infoTable(infoRows)}
              ${partiesContent ? `<div class="min-parties">${partiesContent}</div>` : ''}`
-          : `<div class="min-cont">${esc(kind)} — تابع</div>
+          : `<div class="min-band">
+               <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
+               <span>${pageLabel}</span>
+             </div>
+             <div class="min-cont">${esc(kind)} — تابع</div>
              <div class="min-ref">${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>`
       }
       ${ruled(lines)}
@@ -608,9 +616,20 @@ export async function minutesPrintHtml({
   .min-band { display: flex; justify-content: space-between; gap: 10px; font-size: 8.8pt; color: #5b6577; margin: 2mm 0 0; }
   .min-cont { margin-top: 3mm; font-size: 10pt; font-weight: 700; color: var(--lh-gold); text-align: center; letter-spacing: .4px; }
   .min-ref { margin-top: 1.6mm; font-size: 8.8pt; color: #5b6577; text-align: center; }
-  .min-kv { margin-top: 3mm; }
-  .min-kv th, .min-kv td { border: .6pt solid #dbe2ef; padding: 1.4mm 2.4mm; text-align: right; font-size: 10.2pt; }
-  .min-kv th { background: #f3f6fc; color: var(--lh-ink); width: 30%; font-weight: 600; }
+  /* هوية المحضر الرسمية: نموذج المحكمة — تسمية النموذج يسارًا، نوع المحضر يمينًا،
+     ثم «محضر جلسة» وسطًا بخط مزدوج، ثم بيانات الجلسة على سطور منقّطة. */
+  .min-form-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-top: 1mm; font-size: 8.4pt; color: #5b6577; }
+  .min-form-tag { letter-spacing: .2px; }
+  .min-form-kind { font-weight: 700; color: var(--lh-gold); }
+  .min-form-title { margin: 2.4mm 0 0; padding-bottom: 2.8mm; text-align: center; font-size: 21pt; font-weight: 700; letter-spacing: .6px; color: var(--lh-ink); position: relative; line-height: 1.25; }
+  .min-form-title::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 62mm; border-bottom: 2.4pt double var(--lh-gold); }
+  .min-form-meta { margin-top: 3mm; text-align: center; font-size: 8.8pt; color: #5b6577; }
+  .min-form-meta b { color: var(--lh-ink2); }
+  .min-kv { margin-top: 3.4mm; border-collapse: collapse; }
+  .min-kv th, .min-kv td { border: 0; border-bottom: .5pt dotted #9aa8c2; padding: 1.6mm 2.4mm; text-align: right; font-size: 10.4pt; }
+  .min-kv th { background: transparent; color: var(--lh-ink); width: 28%; font-weight: 700; }
+  .min-kv td { font-weight: 500; }
+  .min-kv tr:last-child th, .min-kv tr:last-child td { border-bottom: .6pt solid #b9c2d1; }
   .min-parties { margin-top: 3mm; }
   .min-parties h3 { font-size: 11pt; color: var(--lh-ink); margin: 0 0 1.4mm; padding-bottom: 1mm; border-bottom: .6pt solid #e3e8f2; }
   .min-parties table { width: 100%; border-collapse: collapse; font-size: 9.6pt; }
