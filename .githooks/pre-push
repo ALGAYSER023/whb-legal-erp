@@ -1,16 +1,32 @@
 #!/bin/sh
-# خطاف pre-push: يشغّل npm run verify قبل أي دفع، فيعمل كحارس CI محلي
-# عندما يكون GitHub Actions متوقفًا. للتجاوز الاضطراري مرة واحدة:
-#   WHB_SKIP_VERIFY=1 git push
+# خطاف pre-push: حارس محلي قبل أي دفع
+#  1) فحص مبكر لنطاق workflow إن كان الدفع يعدّل .github/workflows (ثوانٍ، بلا بناء)
+#  2) npm run verify الشامل (دقائق) — كحارس CI محلي عندما يكون GitHub Actions متوقفًا
+#
+# التجاوز الاضطراري مرة واحدة:
+#   WHB_SKIP_VERIFY=1 git push     # تخطي التحقق الشامل فقط
+#   WHB_SKIP_SCOPE=1  git push     # تخطي فحص نطاق workflow فقط
 # الربط تلقائي بعد npm install (سكربت prepare)، أو يدويًا: npm run hooks:install
+
+# حذف فرع بعيد: لا محتوى يُفحص
+if [ "$1" = "--delete" ]; then
+  exit 0
+fi
+
+# مدخلات pre-push: <local ref> <local sha> <remote ref> <remote sha>
+# تُقرأ مرة واحدة وتُمرَّر لفحص النطاق، فيعرف الملفات المدفوعة فعلًا.
+push_input=$(cat 2>/dev/null || true)
+if ! printf '%s\n' "$push_input" | node scripts/check-push-scope.mjs; then
+  echo "✖ pre-push: توقّف الدفع قبل التحقق الشامل — أصلح نطاق الرمّز أو استخدم WHB_SKIP_SCOPE=1."
+  exit 1
+fi
 
 if [ "$WHB_SKIP_VERIFY" = "1" ]; then
   echo "pre-push: تخطي التحقق الشامل (WHB_SKIP_VERIFY=1)"
   exit 0
 fi
 
-# أثناء حذف فرع بعيد لا يوجد ما يُفحص
-if [ "$1" = "--delete" ] || [ -n "$WHB_HOOKS_NO_VERIFY" ]; then
+if [ -n "$WHB_HOOKS_NO_VERIFY" ]; then
   exit 0
 fi
 

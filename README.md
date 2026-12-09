@@ -60,6 +60,10 @@ npm audit --audit-level=high
 (أو يدويًا بـ`npm run hooks:install`)، والتجاوز الاضطراري مرة واحدة:
 `WHB_SKIP_VERIFY=1 git push`.
 
+قبل `verify`، يتحقق الخطاف من نطاق `workflow` في رمّز الدفع إن كان الدفع يمسّ
+`.github/workflows`، ويرفض فورًا برسالة واضحة بدل إهدار دقائق ثم رفض GitHub
+(`WHB_SKIP_SCOPE=1` للتجاوز). السكربت: `scripts/check-push-scope.mjs`.
+
 `npm run test:print` يصدّر محضرًا فعليًا بـ30 وارثًا وأسماء طويلة عبر Chromium،
 ويرفض أي عنصر يتجاوز ورقته أو أي صف أطراف يلامس التذييل. يحتاج مرة واحدة:
 `npx playwright install chromium` (أو مسار متصفح جاهز في `MINUTES_CHROMIUM_PATH`).

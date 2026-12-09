@@ -135,6 +135,13 @@ npm audit --audit-level=high
 بعد `npm install` (سكربت `prepare`)، أو بـ`npm run hooks:install`، والتجاوز الاضطراري
 مرة واحدة: `WHB_SKIP_VERIFY=1 git push`.
 
+قبل تشغيل `verify`، يفحص الخطاف عبر `scripts/check-push-scope.mjs` هل يعدّل هذا الدفع
+ملفات `.github/workflows/`: إن عدّلها سأل GitHub API عن نطاقات الرمّز في `GH_TOKEN`
+(أو `GITHUB_TOKEN`)، ويرفض الدفع فورًا برسالة عربية إن غاب نطاق `workflow` — لأن GitHub
+يرفض ذلك الدفع في كل الأحوال، ولا معنى لإهدار دقائق `verify` قبله. إن لم يمسّ الدفع
+ملفات workflow، أو لم يكن في البيئة رمّز (مساعد اعتماد/SSH)، أو كان الرمّز دقيقًا
+(fine-grained) لا يُعلن نطاقاته، يُطبع تنبيه ويُكمَل الدفع. التجاوز: `WHB_SKIP_SCOPE=1 git push`.
+
 `npm run typecheck` معطّل في هذا المستودع بسبب إعدادات `tsc` (`TS5055`/`TS5096`)؛
 `npm run build` هو فحص TypeScript العملي المعتمد.
 
