@@ -16,6 +16,9 @@ import OfficeLinks from '../components/OfficeLinks';
 import AppModeCard from '../components/AppModeCard';
 import AppLockSettings from '../components/AppLockSettings';
 import LicenseActivationCard from '../components/LicenseActivationCard';
+import DesktopDriveBackup from '../components/DesktopDriveBackup';
+import DesktopDriveFolder from '../components/DesktopDriveFolder';
+import { isElectronDesktop } from '../lib/desktop';
 import { BRAND } from '../../shared/brand.js';
 
 const SETTINGS_TABS = ['office', 'staff', 'security', 'reminders', 'remote', 'db', 'about'] as const;
@@ -1476,6 +1479,13 @@ export default function Settings() {
             تُقبل الاستعادة كما هي.
           </p>
         </div>
+
+        {/* بطاقة واحدة: الطريقة الافتراضية مجلد Drive المتزامن، وربط الحساب قسم ثانوي مطوي */}
+        {isElectronDesktop() && (
+          <DesktopDriveFolder passphrase={backupPassphrase}>
+            <DesktopDriveBackup passphrase={backupPassphrase} restoreZip={restoreZip} />
+          </DesktopDriveFolder>
+        )}
 
         <KeyRecoveryPanel onImported={() => setZipMsg('استُورد مفتاح التشفير وفحصت عينة المستندات. أعد تشغيل الخادم بعد التأكد من عمل الملفات.')} />
 

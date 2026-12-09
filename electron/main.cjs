@@ -21,8 +21,11 @@ const {
   session,
   utilityProcess,
   ipcMain,
+  safeStorage,
 } = require('electron');
 const { startLocalServer } = require('./server-runtime.cjs');
+const { createDrive } = require('./drive.cjs');
+const { createDriveFolderStore, detectDriveFolder, writeBackupFile } = require('./drive-folder.cjs');
 
 const APP_TITLE = 'وَهْب ليكس | WHB Lex — المنظومة الذكية لإدارة مكاتب المحاماة والترافع الميداني';
 const APP_ID = 'com.whb.legal.erp';
@@ -46,6 +49,42 @@ const SERVER_ENTRY = path.join(APP_PATH, 'server', 'index.js');
 const ICON_PATH = IS_PACKAGED
   ? path.join(process.resourcesPath, 'icon.png')
   : path.join(APP_PATH, 'build', 'icon.png');
+
+/**
+ * معرّف عميل OAuth من نوع Desktop app — ليس سرًا (لا client secret في النسخة).
+ * يُقرأ من متغير البيئة أولًا، ثم بجانب البرنامج، ثم من مجلد بيانات المستخدم.
+ */
+function desktopDriveClientId() {
+  const fromEnv = String(process.env.WHB_GOOGLE_DESKTOP_CLIENT_ID || '').trim();
+  if (fromEnv) return fromEnv;
+  const candidates = [
+    path.join(APP_PATH, 'google-desktop-client.txt'),
+    path.join(app.getPath('userData'), 'google-desktop-client.txt'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const value = fs.readFileSync(candidate, 'utf8').split(/\r?\n/)[0].trim();
+      if (value) return value;
+    } catch {
+      /* المسار التالي */
+    }
+  }
+  return '';
+}
+
+/* مجلد Google Drive المتزامن — يُختار يدويًا أو يُكتشف تلقائيًا. */
+const driveFolderStore = createDriveFolderStore({
+  configFile: path.join(app.getPath('userData'), 'drive-folder.json'),
+});
+
+/* عميل Google Drive للابتوب: الرمز يُحفظ في خزانة اعتماد النظام عبر safeStorage. */
+const drive = createDrive({
+  tokenFile: path.join(app.getPath('userData'), 'drive-token.bin'),
+  clientId: desktopDriveClientId(),
+  clientSecret: String(process.env.WHB_GOOGLE_DESKTOP_CLIENT_SECRET || '').trim(),
+  safeStorage,
+  openExternal: (url) => shell.openExternal(url),
+});
 
 let mainWindow = null;
 /* نوافذ المستندات الفرعية — تُغلق مع التطبيق ولا تستبدل النافذة الرئيسية */
@@ -210,7 +249,8 @@ function showAbout() {
       `الإصدار: ${version}\n` +
       `الخادم المحلي: http://127.0.0.1:${port}\n` +
       `مجلد البيانات: ${DATA_DIR}\n` +
-      `سجل الخادم: ${LOG_FILE}\n\n` +
+      `سجل الخادم: ${LOG_FILE}\n` +
+      `Google Drive: ${drive.hasClient ? 'مضبوط' : 'معرّف العميل غير مضبوط'}\n\n` +
       'يعمل النظام دون إنترنت على شبكة المكتب. إغلاق النافذة يوقف الخادم ويخرج من البرنامج بأمان.',
     buttons: ['حسنًا'],
     icon: iconImage(64) || undefined,
@@ -486,6 +526,84 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('whb:window-is-maximized', (event) => {
     const win = senderWindow(event);
     return Boolean(win && win.isMaximized());
+  });
+
+  /* Google Drive: طلبات من نافذة التطبيق الرئيسية فقط، والأخطاء تعود نصًا للواجهة. */
+  const driveFromMain = (event) => Boolean(mainWindow && BrowserWindow.fromWebContents(event.sender) === mainWindow);
+  const driveCall = async (run) => {
+    try {
+      return await run();
+    } catch (error) {
+      return { error: String((error && error.message) || error) };
+    }
+  };
+  ipcMain.handle('whb:drive-status', (event) =>
+    driveFromMain(event)
+      ? driveCall(() => drive.status())
+      : { signedIn: false, available: false, reason: 'طلب غير مصرّح به' }
+  );
+  ipcMain.handle('whb:drive-connect', (event) =>
+    driveFromMain(event) ? driveCall(() => drive.connect()) : { error: 'طلب غير مصرّح به' }
+  );
+  ipcMain.handle('whb:drive-signout', (event) =>
+    driveFromMain(event) ? driveCall(() => drive.signOut()) : { error: 'طلب غير مصرّح به' }
+  );
+  ipcMain.handle('whb:drive-list', (event) =>
+    driveFromMain(event) ? driveCall(() => drive.list()) : { error: 'طلب غير مصرّح به' }
+  );
+  ipcMain.handle('whb:drive-upload', (event, input = {}) =>
+    driveFromMain(event) ? driveCall(() => drive.upload(input)) : { error: 'طلب غير مصرّح به' }
+  );
+  ipcMain.handle('whb:drive-download', (event, input = {}) =>
+    driveFromMain(event) ? driveCall(() => drive.download(input)) : { error: 'طلب غير مصرّح به' }
+  );
+
+  /* مجلد Google Drive المتزامن: كتابة ZIP المشفّر ليُرفع تلقائيًا. */
+  const folderStatus = () => {
+    const chosen = driveFolderStore.read();
+    if (chosen) return { found: true, path: chosen, source: 'chosen' };
+    const detected = detectDriveFolder();
+    return detected
+      ? { found: true, path: detected, source: 'auto' }
+      : { found: false, path: '', reason: 'لم يُعثر على مجلد Google Drive المتزامن' };
+  };
+  ipcMain.handle('whb:drive-folder-status', (event) =>
+    driveFromMain(event) ? folderStatus() : { found: false, path: '', error: 'طلب غير مصرّح به' }
+  );
+  ipcMain.handle('whb:drive-folder-choose', async (event) => {
+    if (!driveFromMain(event)) return { found: false, path: '', error: 'طلب غير مصرّح به' };
+    try {
+      const chosen = await dialog.showOpenDialog(mainWindow || undefined, {
+        title: 'اختر مجلد Google Drive على هذا الجهاز',
+        buttonLabel: 'استخدام هذا المجلد',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      const picked = chosen.canceled ? '' : chosen.filePaths[0] || '';
+      if (!picked) return { ...folderStatus(), canceled: true };
+      return { found: true, path: driveFolderStore.write(picked), source: 'chosen' };
+    } catch (error) {
+      return { found: false, path: '', error: String((error && error.message) || error) };
+    }
+  });
+  ipcMain.handle('whb:drive-folder-save', (event, input = {}) => {
+    if (!driveFromMain(event)) return { error: 'طلب غير مصرّح به' };
+    try {
+      const folder = driveFolderStore.read() || detectDriveFolder();
+      if (!folder) {
+        return {
+          error:
+            'لا يوجد مجلد Google Drive على هذا الجهاز — ثبّت Google Drive for desktop أو اختر المجلد بزر «اختيار مجلد Drive»',
+        };
+      }
+      const saved = writeBackupFile({
+        folder,
+        name: input.name,
+        data: input.data instanceof Uint8Array ? input.data : new Uint8Array(),
+      });
+      return saved;
+    } catch (error) {
+      return { error: String((error && error.message) || error) };
+    }
   });
 
   /* زر الإغلاق داخل نافذة المستند الفرعية — لا يُقبل إلا من نافذة عارض */

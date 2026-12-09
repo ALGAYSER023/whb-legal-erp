@@ -88,6 +88,10 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.biometric:biometric:1.1.0"
+    // Google Sign-In + GoogleAuthUtil لنسخ Google Drive المباشر (صلاحية drive.file)
+    implementation "com.google.android.gms:play-services-auth:21.2.0"
+    // Tasks.await لانتظار مهمة signOut قبل الرد على الواجهة
+    implementation "com.google.android.gms:play-services-tasks:18.2.0"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

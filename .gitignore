@@ -54,3 +54,6 @@ android/app/whb-release.jks
 
 # أصول SQLite-WASM تُنسخ وقت البناء
 public/local-engine/
+
+# معرّف عميل Google Drive لسطح المكتب — قيمة تشغيل محلية، لا تُودَع
+/google-desktop-client.txt

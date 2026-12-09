@@ -9,6 +9,21 @@ contextBridge.exposeInMainWorld('whbDesktop', {
   exportPdf: (url, filename) => ipcRenderer.invoke('whb:export-pdf', { url, filename }),
   /* طباعة مستند واحد في نافذة مستقلة بدل الطباعة من داخل إطار PDF */
   printDocument: (url) => ipcRenderer.invoke('whb:print-document', { url }),
+  /* Google Drive: العميل وOAuth في العملية الرئيسية، والواجهة ترى النتيجة فقط */
+  drive: {
+    status: () => ipcRenderer.invoke('whb:drive-status'),
+    connect: () => ipcRenderer.invoke('whb:drive-connect'),
+    signOut: () => ipcRenderer.invoke('whb:drive-signout'),
+    list: () => ipcRenderer.invoke('whb:drive-list'),
+    upload: (input) => ipcRenderer.invoke('whb:drive-upload', input),
+    download: (input) => ipcRenderer.invoke('whb:drive-download', input),
+  },
+  /* حفظ ZIP المشفّر في مجلد Google Drive المتزامن (Drive for desktop) */
+  driveFolder: {
+    status: () => ipcRenderer.invoke('whb:drive-folder-status'),
+    choose: () => ipcRenderer.invoke('whb:drive-folder-choose'),
+    save: (input) => ipcRenderer.invoke('whb:drive-folder-save', input),
+  },
   windowControls: {
     minimize: () => ipcRenderer.send('whb:window-minimize'),
     toggleMaximize: () => ipcRenderer.send('whb:window-toggle-maximize'),
