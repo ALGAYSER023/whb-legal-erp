@@ -116,11 +116,13 @@ function BackupPanel() {
         target === 'telegram' ? TELEGRAM_PACKAGE : GOOGLE_DRIVE_PACKAGE
       );
       setMessage(
-        result.mode === 'shared'
-          ? `✓ أُرسلت النسخة (القاعدة المشفّرة + ${bundle.documents.count} مستندًا) إلى ${
-              target === 'telegram' ? 'Telegram' : 'Google Drive'
-            }.`
-          : 'المشاركة غير مدعومة في هذا المتصفح — نُزّلت النسختان إلى Downloads.'
+        result.mode === 'chooser'
+          ? `تطبيق ${target === 'telegram' ? 'Telegram' : 'Google Drive'} غير مثبت على هذا الهاتف — فُتحت قائمة المشاركة، اختر تطبيقًا آخر.`
+          : result.mode === 'shared'
+            ? `✓ أُرسلت النسخة (القاعدة المشفّرة + ${bundle.documents.count} مستندًا) إلى ${
+                target === 'telegram' ? 'Telegram' : 'Google Drive'
+              }.`
+            : 'المشاركة غير مدعومة في هذا المتصفح — نُزّلت النسختان إلى Downloads.'
       );
     });
   };
@@ -238,13 +240,16 @@ function BackupPanel() {
 
       <div className="backup-section">
         <strong>مشاركة النسخة الكاملة</strong>
-        <p className="muted small">تُشارك القاعدة المشفّرة وZIP المستندات معًا عبر تطبيق مثبّت.</p>
+        <p className="muted small">
+          يُنشئ الزر النسختين (القاعدة المشفّرة وZIP المستندات) ثم يفتح تطبيق Drive أو Telegram المثبّت على
+          هذا الهاتف. تُحفظ الملفات في حسابك أنت، لا في حساب المطوّر. إن لم يكن التطبيق مثبتًا تُفتح قائمة المشاركة.
+        </p>
         <div className="row-actions">
           <button className="btn ghost small" onClick={() => share('telegram')} disabled={Boolean(busy)}>
             {busy === 'share-telegram' ? 'جارٍ المشاركة…' : 'مشاركة إلى Telegram'}
           </button>
           <button className="btn ghost small" onClick={() => share('drive')} disabled={Boolean(busy)}>
-            {busy === 'share-drive' ? 'جارٍ الرفع…' : 'حفظ في Google Drive'}
+            {busy === 'share-drive' ? 'جارٍ التجهيز…' : 'إرسال إلى تطبيق Google Drive'}
           </button>
         </div>
       </div>
@@ -293,7 +298,7 @@ function BackupPanel() {
 
       <p className="muted small backup-warning">
         ⚠ ملف القاعدة مشفّر بكلمة سرك. احفظ كلمة السر في مكان منفصل وآمن؛ بدونها لا يمكن استعادة النسخة أو فك
-        تشفير مفتاح المستندات.
+        تشفير مفتاح المستندات. البيانات محفوظة على هذا الهاتف وحده، والنسخ إلى Drive يدوي — لا مزامنة تلقائية.
       </p>
     </section>
   );

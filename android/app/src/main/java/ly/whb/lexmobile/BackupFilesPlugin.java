@@ -174,7 +174,14 @@ public class BackupFilesPlugin extends Plugin {
                 try {
                     getActivity().startActivity(send);
                 } catch (android.content.ActivityNotFoundException notInstalled) {
-                    call.reject("التطبيق المطلوب غير مثبت على هذا الجهاز");
+                    /* التطبيق المطلوب غير مثبت: افتح قائمة المشاركة بدل إفشال العملية */
+                    send.setPackage(null);
+                    getActivity().startActivity(Intent.createChooser(send, title));
+                    JSObject fallback = new JSObject();
+                    fallback.put("ok", true);
+                    fallback.put("count", uris.size());
+                    fallback.put("targetMissing", true);
+                    call.resolve(fallback);
                     return;
                 }
             } else {

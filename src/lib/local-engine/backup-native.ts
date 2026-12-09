@@ -22,7 +22,7 @@ type BackupFilesPlugin = {
     files: BackupFilePayload[];
     title: string;
     target?: string;
-  }): Promise<{ ok: boolean; count: number }>;
+  }): Promise<{ ok: boolean; count: number; targetMissing?: boolean }>;
 };
 
 const Plugin = registerPlugin<BackupFilesPlugin>('BackupFiles');
@@ -77,7 +77,7 @@ export async function shareBackupFiles(
   files: { bytes: Uint8Array; fileName: string; mimeType: string }[],
   title: string,
   target?: string
-): Promise<{ mode: 'shared' | 'downloaded'; count: number }> {
+): Promise<{ mode: 'shared' | 'downloaded' | 'chooser'; count: number }> {
   if (!files.length) throw new Error('لا توجد ملفات للمشاركة');
   if (isNativeApp()) {
     const result = await Plugin.share({
@@ -89,7 +89,10 @@ export async function shareBackupFiles(
       title,
       ...(target ? { target } : {}),
     });
-    return { mode: 'shared', count: result?.count || files.length };
+    return {
+      mode: result?.targetMissing ? 'chooser' : 'shared',
+      count: result?.count || files.length,
+    };
   }
 
   try {
