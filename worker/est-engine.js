@@ -21,7 +21,8 @@ import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
-import { signedMinutesProblem } from './minute-seal.js';
+import { archiveSignedMinute } from './minute-archive.js';
+import { fileStoredProblem } from './upload-files.js';
 import { BRAND } from '../shared/brand.js';
 import { trialGate } from './trial.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
@@ -605,6 +606,8 @@ export async function ensureEstSchema(env) {
     ['est_heirs', 'capacity_basis', 'TEXT'],
     /* صفة مقدِّم المستند في الجلسة: الطرف الأول / الثاني / أحد الورثة */
     ['est_exhibits', 'presented_by', 'TEXT'],
+    /* 1 = النسخة الموقّعة ورقة ممسوحة بلا بصمة QR — يظهر وسمها في ملف الجلسة */
+    ['est_sessions', 'minutes_paper_only', 'INTEGER NOT NULL DEFAULT 0'],
     /* نسخة PDF المولّدة تلقائيًا لتقرير التثمين وربطها بمستندات الملف */
     ['est_field_reports', 'pdf_key', 'TEXT'],
     ['est_field_reports', 'pdf_sha256', 'TEXT'],
@@ -666,28 +669,7 @@ const FIELD_TOKEN_DAYS = 30;
 /* ------------------------------------------------------------------ */
 /* أدوات التحقق                                                        */
 /* ------------------------------------------------------------------ */
-function fileKeyProblem(key, required = true) {
-  const value = text(key, 500);
-  if (!value) return required ? 'ارفع الملف أولًا (سكانر/PDF/صورة)' : '';
-  if (!value.startsWith('uploads/') || value.includes('..')) return 'مسار الملف غير صالح';
-  return '';
-}
-
-async function fileStoredProblem(env, key, required = true) {
-  const basic = fileKeyProblem(key, required);
-  if (basic) return basic;
-  const value = text(key, 500);
-  if (!value) return '';
-  if (env?.FILES?.head) {
-    try {
-      const obj = await env.FILES.head(value);
-      if (!obj) return 'الملف غير موجود في المخزن — أعد رفعه';
-    } catch {
-      /* مخزن غير مربوط — الصيغة صحيحة */
-    }
-  }
-  return '';
-}
+/* فحص مسار الملف ووجوده في المخزن: worker/upload-files.js (مشترك مع التحكيم) */
 
 const canEditEst = (perms) => Boolean(perms?.canEdit);
 
@@ -2940,34 +2922,29 @@ export async function handleEstRoutes(ctx) {
           return fail('هذا المحضر مؤرشف ومقفل — لا يمكن استبداله إلا بصلاحية مدير المكتب', 423);
         }
         const body = await request.json().catch(() => ({}));
-        const problem = await fileStoredProblem(env, body.file_key, true);
-        if (problem) return fail(`نسخة المحضر الموقّع إلزامية — ${problem}`, 400);
         const expectedSeal = await signatureManifest(estMinuteSignatureGroups(await loadEstCase(env, caseId)));
-        const sealProblem = await signedMinutesProblem(env, {
-          key: text(body.file_key, 500),
-          fileName: text(body.file_name, 300),
-          ref: session.minute_no,
+        /* الفحص والقفل والوسم في وحدة مشتركة مع التحكيم */
+        const sealed = await archiveSignedMinute(env, {
+          table: 'est_sessions',
+          exhibitsTable: 'est_exhibits',
+          sessionId,
+          minuteNo: session.minute_no,
+          body,
+          user,
           expected: expectedSeal,
+          now: stamp(),
           checkTextNames: false,
         });
-        if (sealProblem) return fail(`لم تُؤرشف النسخة: ${sealProblem}`, 400);
-        const now = stamp();
-        await env.DB.prepare(
-          `UPDATE est_sessions SET status = 'archived_locked', minutes_file_key = ?, minutes_file_name = ?,
-             decisions = COALESCE(NULLIF(?, ''), decisions), archived_at = ?, archived_by = ?, updated_at = ? WHERE id = ?`
-        )
-          .bind(
-            text(body.file_key, 500),
-            text(body.file_name, 300),
-            text(body.decisions, 20000),
-            now,
-            user.name || user.username,
-            now,
-            sessionId
-          )
-          .run();
-        await env.DB.prepare('UPDATE est_exhibits SET locked = 1 WHERE session_id = ?').bind(sessionId).run();
-        await auditEst(env, user, caseId, 'أرشفة محضر فرز', `${session.minute_no} — مقفل للقراءة فقط`, 'est_sessions', sessionId);
+        if (!sealed.ok) return fail(sealed.error, sealed.status);
+        await auditEst(
+          env,
+          user,
+          caseId,
+          'أرشفة محضر فرز',
+          `${session.minute_no} — مقفل للقراءة فقط${sealed.note}`,
+          'est_sessions',
+          sessionId
+        );
         return ok(await loadEstCase(env, caseId));
       }
 

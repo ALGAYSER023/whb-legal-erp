@@ -97,6 +97,8 @@ test('الأدوار السبعة الرسمية ومعاملات الوحدات
   assert.ok(!ROLE_PERMS.accountant.includes('cases'));
   assert.ok(!ROLE_PERMS.accountant.includes('estates'));
   assert.ok(ROLE_PERMS.clerk.includes('estates'));
+  /* أمين السر يطبع محاضر التحكيم المكلّف بها ويرفع الموقّع — لا ينشئها */
+  assert.ok(ROLE_PERMS.clerk.includes('arbitration'));
   assert.equal(ESTATE_DUTIES.surveyor, 'survey');
   assert.equal(ESTATE_DUTIES.appraiser, 'valuation');
   assert.equal(ESTATE_DUTIES.divider, 'divider');

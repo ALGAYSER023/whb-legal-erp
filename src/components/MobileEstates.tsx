@@ -359,6 +359,16 @@ export default function MobileEstates() {
               <small className="muted">
                 {fmtDate(s.session_date)} — {s.status === 'archived_locked' ? 'مؤرشف ومقفل' : 'بانتظار رفع المحضر الموقّع'}
               </small>
+              {s.status === 'archived_locked' && s.minutes_paper_only ? (
+                <span className="pill" title="النسخة المرفوعة ورقة مكتوبة بخط اليد ومصوّرة بالسكانر — لا تحمل بصمة QR مقروءة">
+                  نسخة ورقية بلا بصمة
+                </span>
+              ) : null}
+              {s.minutes_file_key && (
+                <a className="btn ghost small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">
+                  عرض الموقّع
+                </a>
+              )}
               {s.status !== 'archived_locked' && (
                 <label className="btn ghost small">
                   📷 تصوير المحضر الموقّع وأرشفته

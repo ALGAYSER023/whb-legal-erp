@@ -43,6 +43,7 @@ const EstatesPage = lazy(() => import('./pages/EstatesPage'));
 const EstatesWorkspace = lazy(() => import('./pages/EstatesWorkspace'));
 const ArbitrationPage = lazy(() => import('./pages/ArbitrationPage'));
 const ArbitrationWorkspace = lazy(() => import('./pages/ArbitrationWorkspace'));
+const MinutesCenter = lazy(() => import('./pages/MinutesCenter'));
 const MobileApp = lazy(() => import('./pages/MobileApp'));
 const Settings = lazy(() => import('./pages/Settings'));
 const DraftsPage = lazy(() => import('./pages/DraftsPage'));
@@ -72,6 +73,7 @@ const PERM_OF: Record<string, string> = {
   '/archive': 'archive',
   '/finance': 'finance',
   '/reports': 'finance',
+  '/minutes': 'read',
   '/arbitration': 'arbitration',
   '/arbitration/legacy': 'arbitration',
   '/estates': 'estates',
@@ -483,6 +485,7 @@ export default function App() {
         <Route path="/hearings" element={<NativeShell><HearingsPage /></NativeShell>} />
         <Route path="/arbitration" element={<NativeShell><ArbitrationWorkspace /></NativeShell>} />
         <Route path="/estates" element={<NativeShell><EstatesWorkspace /></NativeShell>} />
+        <Route path="/minutes" element={<NativeShell><MinutesCenter /></NativeShell>} />
         <Route path="/notary" element={<NativeShell><NotaryPage /></NativeShell>} />
         <Route path="/archive" element={<NativeShell><ArchiveWorkspace /></NativeShell>} />
         <Route path="/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
@@ -526,6 +529,7 @@ export default function App() {
         <Route path="/arbitration" element={<ArbitrationWorkspace />} />
         <Route path="/arbitration/legacy" element={<ArbitrationPage />} />
         <Route path="/estates" element={<EstatesWorkspace />} />
+        <Route path="/minutes" element={<MinutesCenter />} />
         <Route path="/estates/legacy" element={<EstatesPage />} />
         <Route path="/notary" element={<NotaryPage />} />
         <Route path="/documents" element={<ModulePage moduleKey="documents" />} />

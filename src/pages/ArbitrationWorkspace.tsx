@@ -167,6 +167,8 @@ export default function ArbitrationWorkspace() {
   const { t } = useI18n();
   const canEdit = perms?.canEdit !== false;
   const isAdmin = user?.role === 'admin';
+  /* أمين السر يرى جلساته المكلّف بها فقط؛ إنشاء الجلسات والمحاضر من عمل المكتب */
+  const isClerk = user?.role === 'clerk';
 
   const [cases, setCases] = useState<AnyRow[]>([]);
   const [selected, setSelected] = useState<AnyRow | null>(null);
@@ -270,7 +272,7 @@ export default function ArbitrationWorkspace() {
           <Link className="btn ghost small" to="/arbitration/legacy">
             قضايا التحكيم السابقة
           </Link>
-          <button className="btn primary" onClick={() => setWizard(true)} disabled={!canEdit}>
+          <button className="btn primary" onClick={() => setWizard(true)} disabled={!canEdit || isClerk}>
             ＋ فتح ملف قضية تحكيم جديدة
           </button>
         </div>
@@ -371,7 +373,11 @@ export default function ArbitrationWorkspace() {
                     className="btn primary"
                     disabled={!canEdit}
                     onClick={() => setMinuteOpen(true)}
-                    title="توليد محضر الجلسة القادمة وطباعته بترويسة المكتب"
+                    title={
+                      isClerk
+                        ? 'توليد محضر جلستك وطباعته بترويسة المكتب، ثم رفع النسخة الموقّعة لقفلها'
+                        : 'توليد محضر الجلسة القادمة وطباعته بترويسة المكتب'
+                    }
                   >
                     🖨 توليد محضر جلسة للطباعة
                   </button>
@@ -439,7 +445,7 @@ export default function ArbitrationWorkspace() {
                 ))}
               </div>
 
-              {tab === 'file' && <FileTab data={data} canEdit={canEdit} run={run} id={selected.id} />}
+              {tab === 'file' && <FileTab data={data} canEdit={canEdit && !isClerk} run={run} id={selected.id} />}
               {tab === 'sessions' && <SessionsTab data={data} canEdit={canEdit} run={run} id={selected.id} openPrint={openPrint} />}
               {tab === 'exhibits' && (
                 <ExhibitsTab data={data} canEdit={canEdit} run={run} id={selected.id} isAdmin={isAdmin} focus={focusExhibit} />
@@ -1000,6 +1006,14 @@ function SessionsTab({
               </div>
               <div className="row-actions">
                 <span className={`pill ${archived ? 'ok' : 'warn'}`}>{archived ? 'مؤرشف ومقفل' : 'مسودة'}</span>
+                {archived && s.minutes_paper_only ? (
+                  <span
+                    className="pill"
+                    title="النسخة المرفوعة ورقة مكتوبة بخط اليد ومصوّرة بالسكانر — لا تحمل بصمة QR مقروءة"
+                  >
+                    نسخة ورقية بلا بصمة
+                  </span>
+                ) : null}
                 <button className="btn gold small" onClick={() => openPrint(id, 'minutes', `?session=${s.id}&pages=${pages}`)}>
                   🖨 طباعة المحضر ({minutePagesLabel(pages)})
                 </button>

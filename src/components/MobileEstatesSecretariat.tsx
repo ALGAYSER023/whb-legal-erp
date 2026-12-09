@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, fmtDate, printUrl } from '../lib/api';
+import { uploadRequiredDoc } from '../lib/required-doc';
 import MobileSessionTools from './MobileSessionTools';
 
 /**
@@ -47,11 +48,14 @@ export default function MobileEstatesSecretariat() {
     loadCases();
   }, [loadCases]);
 
+  /** يعيد بيانات الملف المحدّثة، أو null إن تعذّر الاتصال (يبقى العرض السابق) */
   const reload = async (id: string) => {
     try {
-      setData(await api.get(`/est/cases/${id}`));
+      const fresh = await api.get(`/est/cases/${id}`);
+      setData(fresh);
+      return fresh;
     } catch {
-      /* يبقى العرض السابق */
+      return null;
     }
   };
 
@@ -75,6 +79,9 @@ export default function MobileEstatesSecretariat() {
 
   const createSession = async (form: { session_date: string; session_time: string; place: string }) => {
     if (!selected) return { ok: false };
+    /* معرّفات ما قبل الطلب: قد يصل الطلب للخادم وينشئ الجلسة ثم ينقطع الرد،
+       فنكتشف الجلسة الجديدة بإعادة تحميل الملف قبل إعلان الفشل. */
+    const before = new Set<string>((data?.sessions || []).map((s: any) => String(s.id)));
     setBusy(true);
     setError('');
     try {
@@ -93,6 +100,13 @@ export default function MobileEstatesSecretariat() {
           : undefined,
       };
     } catch (e: any) {
+      const fresh = await reload(selected.id);
+      const created = (fresh?.sessions || []).find((s: any) => !before.has(String(s.id)));
+      if (created) return {
+        ok: true,
+        label: `أُنشئت ${created.minute_no || 'الجلسة'} — المحضر جاهز للطباعة`,
+        url: printUrl(`/est/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}`),
+      };
       setError(e?.message || 'تعذر إنشاء الجلسة');
       return { ok: false };
     } finally {
@@ -102,18 +116,10 @@ export default function MobileEstatesSecretariat() {
 
   const uploadProof = async (file: File) => {
     if (!selected) return false;
-    if (file.size > 25 * 1024 * 1024) {
-      setError('الحد الأقصى 25 ميجابايت');
-      return false;
-    }
     setBusy(true);
     setError('');
     try {
-      const up = await api.upload(file);
-      const res = await api.patch(`/est/cases/${selected.id}`, {
-        proof: { file_key: up.key, file_name: file.name },
-      });
-      setData(res);
+      setData(await uploadRequiredDoc('est-proof', selected.id, file));
       flash('أُرشفت وثيقة إثبات صفة الورثة — يمكن الآن إنشاء جلسة الفرز');
       return true;
     } catch (e: any) {

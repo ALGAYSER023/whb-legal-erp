@@ -25,6 +25,7 @@ import {
   ensureArbSchema,
   ensureArbAssignmentSchema,
   replaceArbSessionAssignments,
+  arbSessionScope,
 } from './arb-engine.js';
 import {
   inviteDeepLink,
@@ -35,7 +36,7 @@ import {
   INVITE_CODE_LENGTH,
   INVITE_TTL_MINUTES,
 } from '../shared/invite-code.js';
-import { handleEstRoutes, handleEstFieldRoutes, ensureEstSchema } from './est-engine.js';
+import { handleEstRoutes, handleEstFieldRoutes, ensureEstSchema, dutyForRole } from './est-engine.js';
 import {
   handleArcRoutes,
   ensureArcSchema,
@@ -2723,6 +2724,63 @@ async function handleApi(request, env, url) {
         .run();
     }
     return json({ ok: true, settings: await readOfficeSettings(env) });
+  }
+
+  /* ---- شاشة موحّدة: محاضر جلسات التحكيم والتركات ---- */
+  if (path === '/api/minutes' && method === 'GET') {
+    const granted = Array.isArray(perms?.modules) ? perms.modules : [];
+    const clerkScope = user.role === 'clerk';
+    /* التركات الميدانية (بما فيها أمين السر) ترى ملفاتها المكلّف بها فقط */
+    const estateDuty = Boolean(dutyForRole(user));
+    const canArb = clerkScope || granted.includes('arbitration');
+    const canEst = clerkScope || granted.includes('estates') || estateDuty;
+    if (!canArb && !canEst) return err('لا تملك صلاحية محاضر الجلسات', 403);
+    await ensureArbAssignmentSchema(env);
+    let arbRows = [];
+    if (canArb) {
+      /* نفس نطاق وحدة التحكيم — يُبنى في arb-engine بلا نسخة ثانية هنا */
+      const scope = arbSessionScope(user);
+      const result = await env.DB.prepare(
+        `SELECT s.id AS session_id, s.case_id, s.seq, s.minute_no, s.session_date, s.session_time, s.status,
+                s.minutes_file_key, s.minutes_file_name, s.minutes_paper_only, s.archived_at,
+                c.case_no, c.subject
+           FROM arb_sessions s JOIN arb_cases c ON c.id = s.case_id
+          WHERE ${scope.sql}
+          ORDER BY s.session_date DESC, s.seq DESC LIMIT 500`
+      )
+        .bind(...scope.args)
+        .all();
+      arbRows = result.results || [];
+    }
+    let estRows = [];
+    if (canEst) {
+      const estScope = estateDuty
+        ? 'WHERE EXISTS (SELECT 1 FROM est_case_assignments a WHERE a.case_id = c.id AND a.user_id = ?)'
+        : '';
+      const result = await env.DB.prepare(
+        `SELECT s.id AS session_id, s.case_id, s.seq, s.minute_no, s.session_date, s.session_time, s.status,
+                s.minutes_file_key, s.minutes_file_name, s.minutes_paper_only, s.archived_at,
+                c.case_no, c.subject
+           FROM est_sessions s JOIN est_cases c ON c.id = s.case_id
+          ${estScope}
+          ORDER BY s.session_date DESC, s.seq DESC LIMIT 500`
+      )
+        .bind(...(estateDuty ? [user.id] : []))
+        .all();
+      estRows = result.results || [];
+    }
+    const items = [
+      ...arbRows.map((row) => ({ ...row, module: 'arb' })),
+      ...estRows.map((row) => ({ ...row, module: 'est' })),
+    ].sort((a, b) => String(b.session_date || '').localeCompare(String(a.session_date || '')));
+    return json({
+      items,
+      counts: {
+        total: items.length,
+        draft: items.filter((row) => row.status !== 'archived_locked').length,
+        archived: items.filter((row) => row.status === 'archived_locked').length,
+      },
+    });
   }
 
   /* ---- الفريق ---- */

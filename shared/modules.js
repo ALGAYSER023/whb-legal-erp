@@ -597,7 +597,9 @@ export const ROLE_PERMS = {
   lawyer: ['clients', 'cases', 'hearings', 'documents', 'archive', 'arbitration', 'estates', 'notary', 'library', 'tasks'],
   trainee: ['clients', 'cases', 'hearings', 'documents', 'library', 'tasks'],
   accountant: ['clients', 'finance'],
-  clerk: ['clients', 'documents', 'notary', 'archive', 'tasks', 'hearings', 'estates'],
+  /* أمين السر: يطبع محاضر التحكيم المكلّف بها ويرفع الموقّع ومستندات الجلسة،
+     ويُدير محاضر التركات؛ وإنشاء المحاضر يبقى للمكتب. */
+  clerk: ['clients', 'documents', 'notary', 'archive', 'tasks', 'hearings', 'estates', 'arbitration'],
   // الميدان: يرى ملفات التركة المكلّف بها فقط (تكليف صريح في est_case_assignments)
   divider: ['estates', 'tasks'],
   adel: ['estates', 'tasks'],
@@ -613,6 +615,7 @@ export const NAV = [
   { path: '/hearings', label: 'الجلسات', icon: 'calendar', perm: 'hearings', personas: ['lawyer', 'arbitrator', 'mixed'] },
   { path: '/arbitration', label: 'قضايا تحكيم', icon: 'scale', perm: 'arbitration', personas: ['lawyer', 'arbitrator', 'mixed'] },
   { path: '/estates', label: 'قضايا تركات', icon: 'tree', perm: 'estates', personas: ['lawyer', 'notary', 'mixed'] },
+  { path: '/minutes', label: 'محاضر الجلسات', icon: 'pen', perm: 'read', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   { path: '/notary', label: 'التوثيق والمحررات', icon: 'stamp', perm: 'notary', personas: ['notary', 'mixed'] },
   { path: '/archive', label: 'الأرشيف', icon: 'archive', perm: 'archive', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   { path: '/library', label: 'المكتبة القانونية', icon: 'book', perm: 'library', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },

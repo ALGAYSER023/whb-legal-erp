@@ -8,7 +8,6 @@ import FilePreview from '../components/FilePreview';
 import MobileHearingBag from '../components/MobileHearingBag';
 import MobileArbitration from '../components/MobileArbitration';
 import MobileEstatesSecretariat from '../components/MobileEstatesSecretariat';
-import MobileClerkSessions from '../components/MobileClerkSessions';
 import MobileArchive from '../components/MobileArchive';
 import MobileSmartUpload from '../components/MobileSmartUpload';
 import MobileFieldWorkspace from '../components/MobileFieldWorkspace';
@@ -303,8 +302,10 @@ export default function MobileApp() {
           {isClerk && (
             <>
               <HearingsToday hearings={data.hearings} onRefresh={load} flash={flash} busy={busy} setBusy={setBusy} />
-              <MobileClerkSessions sessions={data.arb_sessions || []} />
-              <MobileEstatesSecretariat />
+              {/* أمين السر: يطبع محاضر التحكيم المكلّف بها ويرفع الموقّع ومستندات الجلسة،
+                  ويُدير محاضر جلسات التركات. إنشاء المحاضر يبقى لنسخة المكتب. */}
+              {perms?.modules?.includes('arbitration') && <MobileArbitration clerkMode />}
+              {perms?.modules?.includes('estates') && <MobileEstatesSecretariat />}
             </>
           )}
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, fileUrl, printUrl } from '../lib/api';
+import { uploadRequiredDoc } from '../lib/required-doc';
 import MobileSessionTools from './MobileSessionTools';
 
 /**
@@ -27,7 +28,12 @@ async function pickAndUpload(file: File, idempotencyKey?: string) {
   return api.upload(file, idempotencyKey);
 }
 
-export default function MobileArbitration() {
+/**
+ * clerkMode: شاشة أمين السر — يطبع محضر جلسته المكلّف بها، ويرفع النسخة
+ * الموقّعة بعد توقيع الهيئة والأطراف، ويضيف مستندات الأطراف. إنشاء الجلسات
+ * وحذف مسوداتها يبقى لنسخة المكتب (الخادم يمنعه لأمين السر أصلًا).
+ */
+export default function MobileArbitration({ clerkMode = false }: { clerkMode?: boolean }) {
   const [cases, setCases] = useState<any[]>([]);
   const [selected, setSelected] = useState<any>(null);
   const [data, setData] = useState<any>(null);
@@ -103,6 +109,9 @@ export default function MobileArbitration() {
 
   const createSession = async (form: { session_date: string; session_time: string; place: string }) => {
     if (!selected) return { ok: false };
+    /* معرّفات ما قبل الطلب: قد يصل الطلب للخادم وينشئ الجلسة ثم ينقطع الرد،
+       فنكتشف الجلسة الجديدة بإعادة تحميل الملف قبل إعلان الفشل. */
+    const before = new Set<string>((data?.sessions || []).map((s: any) => String(s.id)));
     setBusy(true);
     setError('');
     try {
@@ -121,6 +130,13 @@ export default function MobileArbitration() {
           : undefined,
       };
     } catch (e: any) {
+      const fresh = await loadCase(selected.id);
+      const created = (fresh?.sessions || []).find((s: any) => !before.has(String(s.id)));
+      if (created) return {
+        ok: true,
+        label: `أُنشئت ${created.minute_no || 'الجلسة'} — المحضر جاهز للطباعة`,
+        url: printUrl(`/arb/cases/${selected.id}/print/minutes?session=${created.id}&pages=${pages}`),
+      };
       setError(e?.message || 'تعذر إنشاء الجلسة');
       return { ok: false };
     } finally {
@@ -133,12 +149,7 @@ export default function MobileArbitration() {
     setBusy(true);
     setError('');
     try {
-      const up = await pickAndUpload(file);
-      const res = await api.patch(`/arb/cases/${selected.id}`, {
-        agreement_file_key: up.key,
-        agreement_file_name: file.name,
-      });
-      setData(res);
+      setData(await uploadRequiredDoc('arb-agreement', selected.id, file));
       await loadCases();
       flash('أُرشفت وثيقة اتفاق التحكيم — يمكن الآن إنشاء الجلسة');
       return true;
@@ -267,7 +278,7 @@ export default function MobileArbitration() {
                   create: createSession,
                   canCreate: !createBlockedReason,
                   blockedReason: createBlockedReason,
-                  title: 'إنشاء جلسة تحكيم ومحضرها',
+                  title: clerkMode ? 'إنشاء جلسة تحكيم ومحضرها (أمانة السر)' : 'إنشاء جلسة تحكيم ومحضرها',
                   hint: (
                     <>
                       يُولَّد رقم المحضر تلقائيًا{' '}
@@ -288,14 +299,23 @@ export default function MobileArbitration() {
                         disabled={busy}
                         onArchive={(file, decisions, tags) => archive(s, file, decisions, tags)}
                       />
-                      <button className="btn danger small" disabled={busy} onClick={() => removeDraft(s)}>
-                        🗑 حذف المسودة
-                      </button>
+                      {clerkMode ? null : (
+                        <button className="btn danger small" disabled={busy} onClick={() => removeDraft(s)}>
+                          🗑 حذف المسودة
+                        </button>
+                      )}
                     </div>
                   )
                 }
                 beforeDocuments={
                   <>
+                    {clerkMode && (
+                      <p className="muted small">
+                        تولّد محضر جلستك بترويسة المكتب وورق مسطر وتطبعه، أو تطبع محضر الجلسة المكلّف بها،
+                        وترفع النسخة الموقّعة بعد توقيع الهيئة والأطراف لقفلها بالترتيب، وتضيف مستندات الأطراف
+                        مع بيان من قدّمها.
+                      </p>
+                    )}
                     <h5>حوافظ المستندات ({data.exhibits.length})</h5>
                     <ul className="arb-mobile-exhibits">
                       {data.exhibits.map((x: any) => (

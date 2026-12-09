@@ -16,7 +16,8 @@ import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
 import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
-import { signedMinutesProblem } from './minute-seal.js';
+import { archiveSignedMinute } from './minute-archive.js';
+import { fileStoredProblem } from './upload-files.js';
 import { BRAND } from '../shared/brand.js';
 import { trialGate } from './trial.js';
 
@@ -309,6 +310,8 @@ export async function ensureArbSchema(env) {
     ['arb_cases', 'request_date', 'TEXT'],
     ['arb_cases', 'archived_at', 'TEXT'],
     ['arb_sessions', 'tags', 'TEXT'],
+    /* 1 = النسخة الموقّعة ورقة ممسوحة بلا بصمة QR — يظهر وسمها في ملف الجلسة */
+    ['arb_sessions', 'minutes_paper_only', 'INTEGER NOT NULL DEFAULT 0'],
     ['arb_cases', 'arbitrators_json', "TEXT NOT NULL DEFAULT '[]'"],
   ];
   for (const [table, column, def] of additions) {
@@ -327,32 +330,7 @@ export async function ensureArbSchema(env) {
 /* ------------------------------------------------------------------ */
 /* أدوات التحقق                                                        */
 /* ------------------------------------------------------------------ */
-function fileKeyProblem(key, required = true) {
-  const value = text(key, 500);
-  if (!value) return required ? 'ارفع الملف أولًا (سكانر/PDF/صورة)' : '';
-  if (!value.startsWith('uploads/') || value.includes('..')) return 'مسار الملف غير صالح';
-  return '';
-}
-
-/**
- * التحقق من وجود الملف فعليًا في المخزن (R2 المحلي/السحابي) قبل ربطه بسجل —
- * يمنع المراجع المعلّقة ويضمن أن ما يُؤرشف موجود ومشفّر في مكانه.
- */
-async function fileStoredProblem(env, key, required = true) {
-  const basic = fileKeyProblem(key, required);
-  if (basic) return basic;
-  const value = text(key, 500);
-  if (!value) return '';
-  if (env?.FILES?.head) {
-    try {
-      const obj = await env.FILES.head(value);
-      if (!obj) return 'الملف غير موجود في المخزن — أعد رفعه';
-    } catch {
-      /* تعذّر التحقق (مخزن غير مربوط) — الصيغة صحيحة */
-    }
-  }
-  return '';
-}
+/* فحص مسار الملف ووجوده في المخزن: worker/upload-files.js (مشترك مع التركات) */
 
 const isAdmin = (user) => user?.role === 'admin';
 const canEditArb = (perms) => Boolean(perms?.canEdit);
@@ -534,6 +512,37 @@ async function auditArb(env, user, caseId, action, summary) {
   } catch {
     /* سجل التدقيق مساعد — لا يُفشل الطلب */
   }
+}
+
+/**
+ * نطاق أمين السر بصيغة SQL — مصدر واحد: يُستخدم في القائمة وفي فتح الملف
+ * وفي شاشة المحاضر. يملك الملف من كُلّف بجلسة منه أو كُتب اسمه في «أمين سر الجلسات».
+ * الترتيب: user.id ثم user.name ثم user.username.
+ */
+const CLERK_CASE_SCOPE = `(EXISTS (SELECT 1 FROM arb_session_assignments a WHERE a.case_id = c.id AND a.user_id = ?)
+  OR (TRIM(COALESCE(c.secretary, '')) <> ''
+      AND LOWER(TRIM(c.secretary)) IN (LOWER(TRIM(?)), LOWER(TRIM(?)))))`;
+
+/** قيم `CLERK_CASE_SCOPE` بالترتيب: user.id ثم user.name ثم user.username */
+const clerkScopeArgs = (user) => [user.id, user.name || '', user.username || ''];
+
+/**
+ * نطاق جلسات التحكيم المرئية — مصدر واحد للقائمة وشاشة المحاضر:
+ * أمين السر يرى جلسات ملفه أو تكليفه فقط، وغيره يرى الكل.
+ * { sql } يُلصق بعد WHERE، و { args } قيم ربطه بالترتيب.
+ */
+export function arbSessionScope(user) {
+  return user?.role === 'clerk'
+    ? { sql: `EXISTS (SELECT 1 FROM arb_cases c WHERE c.id = s.case_id AND ${CLERK_CASE_SCOPE})`, args: clerkScopeArgs(user) }
+    : { sql: '1 = 1', args: [] };
+}
+
+/** هل يفتح أمين السر هذا الملف؟ (نفس شرط القائمة، بلا تكرار في جافاسكربت) */
+async function clerkOwnsCase(env, user, caseId) {
+  const row = await env.DB.prepare(`SELECT 1 AS ok FROM arb_cases c WHERE c.id = ? AND ${CLERK_CASE_SCOPE}`)
+    .bind(caseId, ...clerkScopeArgs(user))
+    .first();
+  return Boolean(row);
 }
 
 /** يمنع التعديل بعد الإقفال النهائي (الحكم الموقّع) إلا لمدير المكتب */
@@ -973,10 +982,10 @@ export async function handleArbRoutes(ctx) {
               (SELECT COUNT(*) FROM arb_exhibits x WHERE x.case_id = c.id) AS exhibits_count,
               (SELECT COUNT(*) FROM arb_parties p WHERE p.case_id = c.id) AS parties_count
          FROM arb_cases c
-         ${clerkScoped ? 'WHERE EXISTS (SELECT 1 FROM arb_session_assignments a WHERE a.case_id = c.id AND a.user_id = ?)' : ''}
+         ${clerkScoped ? `WHERE ${CLERK_CASE_SCOPE}` : ''}
          ORDER BY c.created_at DESC`
     )
-      .bind(...(clerkScoped ? [user.id] : []))
+      .bind(...(clerkScoped ? clerkScopeArgs(user) : []))
       .all();
     const cases = (rows.results || []).map((c) => {
       const due = c.deadline_due || addMonths(c.deadline_start, c.deadline_months);
@@ -1083,13 +1092,8 @@ export async function handleArbRoutes(ctx) {
     return fail('هذا الجزء من ملف التحكيم لمكتب التحكيم', 403);
   }
   const assignedIds = clerkScoped ? await assignedArbSessionIds(env, user.id) : null;
-  if (clerkScoped && !resource) {
-    const any = await env.DB.prepare(
-      'SELECT 1 AS ok FROM arb_session_assignments WHERE case_id = ? AND user_id = ? LIMIT 1'
-    )
-      .bind(caseId, user.id)
-      .first();
-    if (!any) return fail('هذا ملف التحكيم غير مكلّف به لحسابك', 403);
+  if (clerkScoped && !resource && !(await clerkOwnsCase(env, user, caseId))) {
+    return fail('هذا ملف التحكيم غير مكلّف به لحسابك', 403);
   }
 
   /* ---------------- الطباعة ---------------- */
@@ -1243,7 +1247,7 @@ export async function handleArbRoutes(ctx) {
     }
 
     if (!sessionId && method === 'POST') {
-      if (clerkScoped) return fail('إنشاء جلسات التحكيم من عمل المكتب', 403);
+      /* أمين السر ينشئ محضر جلسته كما في جلسات الفرز — التكليف يُثبت فور الإنشاء */
       if (!canEditArb(perms)) return fail('صلاحيتك للقراءة فقط', 403);
       if (lockedFor(row, user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
       if (!row.agreement_file_key) {
@@ -1290,6 +1294,15 @@ export async function handleArbRoutes(ctx) {
       if (row.status === 'قيد التداول') {
         await env.DB.prepare("UPDATE arb_cases SET status = 'قيد التداول', updated_at = ? WHERE id = ?").bind(now, caseId).run();
       }
+      /* الجلسة الجديدة تُكلَّف لمن أنشأها من أمناء السر، وإلا مُنع من طباعتها وأرشفتها */
+      if (clerkScoped) {
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO arb_session_assignments (id, case_id, session_id, user_id, assigned_by, created_at)
+           VALUES (?,?,?,?,?,?)`
+        )
+          .bind(uid(), caseId, id, user.id, user.id, now)
+          .run();
+      }
       await auditArb(env, user, caseId, 'إنشاء جلسة تحكيم', `${minuteNo}`);
       return ok(await loadCase(env, caseId), 201);
     }
@@ -1309,35 +1322,22 @@ export async function handleArbRoutes(ctx) {
           return fail('هذا المحضر مؤرشف ومقفل — لا يمكن استبداله إلا بصلاحية مدير المكتب', 423);
         }
         const body = await request.json().catch(() => ({}));
-        const problem = await fileStoredProblem(env, body.file_key, true);
-        if (problem) return fail(`نسخة المحضر الموقّع إلزامية — ${problem}`, 400);
         const expectedSeal = await signatureManifest(arbMinuteSignatureGroups(await loadCase(env, caseId)));
-        const sealProblem = await signedMinutesProblem(env, {
-          key: text(body.file_key, 500),
-          fileName: text(body.file_name, 300),
-          ref: session.minute_no,
+        /* الفحص والقفل والوسم في وحدة مشتركة مع التركات */
+        const sealed = await archiveSignedMinute(env, {
+          table: 'arb_sessions',
+          exhibitsTable: 'arb_exhibits',
+          sessionId,
+          minuteNo: session.minute_no,
+          body,
+          user,
           expected: expectedSeal,
+          now: stamp(),
+          extraSet: "tags = COALESCE(NULLIF(?, ''), tags)",
+          extraValues: [text(body.tags, 1000)],
         });
-        if (sealProblem) return fail(`لم تُؤرشف النسخة: ${sealProblem}`, 400);
-        const now = stamp();
-        await env.DB.prepare(
-          `UPDATE arb_sessions SET status = 'archived_locked', minutes_file_key = ?, minutes_file_name = ?,
-             decisions = COALESCE(NULLIF(?, ''), decisions), tags = COALESCE(NULLIF(?, ''), tags),
-             archived_at = ?, archived_by = ?, updated_at = ? WHERE id = ?`
-        )
-          .bind(
-            text(body.file_key, 500),
-            text(body.file_name, 300),
-            text(body.decisions, 20000),
-            text(body.tags, 1000),
-            now,
-            user.name || user.username,
-            now,
-            sessionId
-          )
-          .run();
-        await env.DB.prepare('UPDATE arb_exhibits SET locked = 1 WHERE session_id = ?').bind(sessionId).run();
-        await auditArb(env, user, caseId, 'أرشفة محضر جلسة', `${session.minute_no} — مقفل للقراءة فقط`);
+        if (!sealed.ok) return fail(sealed.error, sealed.status);
+        await auditArb(env, user, caseId, 'أرشفة محضر جلسة', `${session.minute_no} — مقفل للقراءة فقط${sealed.note}`);
         return ok(await loadCase(env, caseId));
       }
 

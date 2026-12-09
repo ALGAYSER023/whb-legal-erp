@@ -124,13 +124,14 @@ test('أمين السر يرى ويعمل على جلسات تكليفه فقط�
   const patchMine = await call('PATCH', '/api/arb/cases/c1/sessions/s1', { place: 'قاعة 1' });
   assert.equal(patchMine.status, 200);
 
-  /* الأرشفة والحذف والإنشاء خارج نطاق أمين السر */
+  /* الأرشفة والحذف خارج نطاق أمين السر */
   const archiveOther = await call('POST', '/api/arb/cases/c1/sessions/s2/archive', { file_key: 'uploads/m.pdf' });
   assert.equal(archiveOther.status, 403);
   const del = await call('DELETE', '/api/arb/cases/c1/sessions/s1');
   assert.equal(del.status, 403);
+  /* الإنشاء صار من عمل أمين السر، لكن القفل التسلسلي يمنعه ما دامت s2 مسودة */
   const create = await call('POST', '/api/arb/cases/c1/sessions', { session_date: '2026-06-01' });
-  assert.equal(create.status, 403);
+  assert.equal(create.status, 409);
 
   /* الطباعة: لا تُطبع جلسة غير مكلّف بها */
   const printOther = await call('GET', '/api/arb/cases/c1/print/minutes?session=s2');

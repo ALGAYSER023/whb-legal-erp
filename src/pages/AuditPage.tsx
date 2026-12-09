@@ -74,6 +74,7 @@ const FIELD_LABELS: Record<string, string> = {
   next_hearing: 'الجلسة القادمة',
   created_at: 'تاريخ الإنشاء',
   updated_at: 'تاريخ التحديث',
+  summary: 'التفاصيل',
 };
 
 const ACTION_CLASS: Record<string, string> = {
@@ -354,6 +355,9 @@ export default function AuditPage() {
                       <td>
                         <span className="audit-entity">{item.entity_label}</span>
                         <span className="muted small audit-record" dir="ltr">{item.record_id}</span>
+                        {item.after?.summary ? (
+                          <span className="muted small audit-summary">{String(item.after.summary)}</span>
+                        ) : null}
                         {item.link && (
                           <Link
                             className="link small audit-link"

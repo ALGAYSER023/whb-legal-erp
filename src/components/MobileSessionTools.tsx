@@ -18,6 +18,8 @@ export type MobileSessionRow = {
   place?: string | null;
   status?: string | null;
   minutes_file_key?: string | null;
+  /** 1 = النسخة الموقّعة ورقة ممسوحة بلا بصمة QR */
+  minutes_paper_only?: number | null;
 };
 
 type DocumentItem = {
@@ -314,9 +316,16 @@ export default function MobileSessionTools({
               <b dir="ltr">{s.minute_no}</b>
               <div className="muted small">{dateText(s)} — {s.place || '—'}</div>
             </div>
-            <span className={`pill ${s.status === 'archived_locked' ? 'ok' : 'warn'}`}>
-              {s.status === 'archived_locked' ? 'مؤرشف' : 'بانتظار الرفع'}
-            </span>
+            <div className="row-actions">
+              <span className={`pill ${s.status === 'archived_locked' ? 'ok' : 'warn'}`}>
+                {s.status === 'archived_locked' ? 'مؤرشف' : 'بانتظار الرفع'}
+              </span>
+              {s.minutes_paper_only ? (
+                <span className="pill" title="النسخة المرفوعة ورقة مكتوبة بخط اليد ومصوّرة بالسكانر، بلا بصمة QR مقروءة">
+                  نسخة ورقية بلا بصمة
+                </span>
+              ) : null}
+            </div>
           </div>
           <div className="row-actions">
             <a className="btn ghost small" href={printHref(s)} target="_blank" rel="noreferrer">

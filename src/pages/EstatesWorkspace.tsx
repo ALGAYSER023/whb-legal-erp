@@ -1419,6 +1419,15 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
               <span className="pill" style={{ marginInlineStart: 8 }}>
                 {s.status === 'archived_locked' ? 'مؤرشف ومقفل' : 'مسودة'}
               </span>
+              {s.status === 'archived_locked' && s.minutes_paper_only ? (
+                <span
+                  className="pill"
+                  style={{ marginInlineStart: 6 }}
+                  title="النسخة المرفوعة ورقة مكتوبة بخط اليد ومصوّرة بالسكانر — لا تحمل بصمة QR مقروءة"
+                >
+                  نسخة ورقية بلا بصمة
+                </span>
+              ) : null}
               <p className="muted small">
                 {fmtDate(s.session_date)} {s.session_time || ''} — {s.place || 'بلا مكان'}
               </p>
