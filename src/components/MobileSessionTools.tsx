@@ -18,6 +18,7 @@ export type MobileSessionRow = {
   place?: string | null;
   status?: string | null;
   minutes_file_key?: string | null;
+  minutes_file_name?: string | null;
   /** 1 = النسخة الموقّعة ورقة ممسوحة بلا بصمة QR */
   minutes_paper_only?: number | null;
 };
@@ -334,6 +335,7 @@ export default function MobileSessionTools({
             {s.minutes_file_key && (signedVisible?.(s) ?? true) && (
               <a className="btn ghost small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">
                 {signedLabel}
+                {s.minutes_file_name ? <span className="muted small"> — {s.minutes_file_name}</span> : null}
               </a>
             )}
           </div>

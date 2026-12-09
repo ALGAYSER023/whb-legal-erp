@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiCredentials, apiUrl, authHeaders } from '../lib/api';
+import { fetchBackupZip, formatDate, formatSize } from '../lib/backup-common';
 import {
   desktopDriveConnect,
   desktopDriveDownload,
@@ -17,18 +17,6 @@ type Props = {
   /** يستعيد ZIP عبر مسار الاستعادة الموجود في الإعدادات. */
   restoreZip: (file: File) => void | Promise<void>;
 };
-
-function formatSize(bytes: number): string {
-  const value = Number(bytes) || 0;
-  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} م.ب`;
-  return `${Math.max(1, Math.round(value / 1024))} ك.ب`;
-}
-
-function formatDate(value: string): string {
-  if (!value) return '';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ar-LY');
-}
 
 /**
  * طريقة ثانوية داخل بطاقة Drive في نسخة اللابتوب: ربط حساب المكتب مرة واحدة،
@@ -99,21 +87,8 @@ export default function DesktopDriveBackup({ passphrase, restoreZip }: Props) {
       return;
     }
     return run('upload', async () => {
-      const response = await fetch(apiUrl('/admin/backup/zip'), {
-        credentials: apiCredentials(),
-        headers: { ...authHeaders(), 'X-Backup-Passphrase': passphrase },
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data?.error || 'تعذر تجهيز النسخة المشفّرة');
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
-      const uploaded = await desktopDriveUpload({
-        name: `whb-legal-backup-${stamp}.zip`,
-        mimeType: 'application/zip',
-        bytes,
-      });
+      const { bytes, name } = await fetchBackupZip(passphrase);
+      const uploaded = await desktopDriveUpload({ name, mimeType: 'application/zip', bytes });
       setFiles(await desktopDriveList().catch(() => null));
       setMessage(
         `✓ رُفعت النسخة المشفّرة (${formatSize(uploaded.size)}) إلى مجلد WHB Lex في حسابك.`

@@ -4,7 +4,7 @@
  */
 const text = (value, max = 500) => String(value ?? '').trim().slice(0, max);
 
-export function fileKeyProblem(key, required = true) {
+function fileKeyProblem(key, required = true) {
   const value = text(key, 500);
   if (!value) return required ? 'ارفع الملف أولًا (سكانر/PDF/صورة)' : '';
   if (!value.startsWith('uploads/') || value.includes('..')) return 'مسار الملف غير صالح';

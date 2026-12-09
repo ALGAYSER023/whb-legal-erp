@@ -23,6 +23,7 @@ import {
   type DriveAccount,
   type DriveBackupFile,
 } from '../lib/local-engine/drive-native';
+import { formatDate, formatSize } from '../lib/backup-common';
 
 type Prepared = Awaited<ReturnType<typeof prepare>>;
 
@@ -33,18 +34,6 @@ async function prepare(passphrase: string) {
     createDocumentsBackup(engine),
   ]);
   return { engine, database, documents };
-}
-
-function formatSize(bytes: number): string {
-  const value = Number(bytes) || 0;
-  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} م.ب`;
-  return `${Math.max(1, Math.round(value / 1024))} ك.ب`;
-}
-
-function formatDate(value: string): string {
-  if (!value) return '';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ar-LY');
 }
 
 /**

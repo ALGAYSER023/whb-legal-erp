@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { apiCredentials, apiUrl, authHeaders } from '../lib/api';
+import { fetchBackupZip, formatSize } from '../lib/backup-common';
 import {
   driveFolderChoose,
   driveFolderSave,
@@ -13,12 +13,6 @@ type Props = {
   /** الطريقة البديلة (ربط الحساب) داخل قسم ثانوي مطوي. */
   children?: ReactNode;
 };
-
-function formatSize(bytes: number): string {
-  const value = Number(bytes) || 0;
-  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} م.ب`;
-  return `${Math.max(1, Math.round(value / 1024))} ك.ب`;
-}
 
 /**
  * «رفع إلى Drive» بلا ربط حساب: يكتب التطبيق ZIP المشفّر من الخادم في مجلد
@@ -78,17 +72,8 @@ export default function DesktopDriveFolder({ passphrase, children }: Props) {
       return;
     }
     return run('save', async () => {
-      const response = await fetch(apiUrl('/admin/backup/zip'), {
-        credentials: apiCredentials(),
-        headers: { ...authHeaders(), 'X-Backup-Passphrase': passphrase },
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data?.error || 'تعذر تجهيز النسخة المشفّرة');
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
-      const saved = await driveFolderSave({ name: `whb-legal-backup-${stamp}.zip`, bytes });
+      const { bytes, name } = await fetchBackupZip(passphrase);
+      const saved = await driveFolderSave({ name, bytes });
       setMessage(
         `✓ حُفظت النسخة المشفّرة (${formatSize(saved.size)}) في ${saved.path}. يرفعها Google Drive تلقائيًا إلى حساب المكتب.`
       );

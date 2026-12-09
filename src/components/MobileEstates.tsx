@@ -367,6 +367,7 @@ export default function MobileEstates() {
               {s.minutes_file_key && (
                 <a className="btn ghost small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">
                   عرض الموقّع
+                  {s.minutes_file_name ? <span className="muted small"> — {s.minutes_file_name}</span> : null}
                 </a>
               )}
               {s.status !== 'archived_locked' && (
