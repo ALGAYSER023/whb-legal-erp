@@ -713,8 +713,8 @@ export default function Settings() {
                   value={settings.mark || 'scales'}
                   onChange={(e) => setSettings({ ...settings, mark: e.target.value })}
                 >
-                  <option value="both">ميزان العدالة + شعار المكتب</option>
-                  <option value="scales">ميزان العدالة الذهبي فقط</option>
+                  <option value="both">شعار العدالة + شعار المكتب</option>
+                  <option value="scales">شعار العدالة الافتراضي (الميزان والسيف)</option>
                   <option value="logo">شعار المكتب فقط</option>
                 </select>
               </label>

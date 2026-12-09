@@ -34,32 +34,42 @@ export function paletteOf(template) {
   return PALETTES[TEMPLATE_IDS.includes(template) ? template : 'royal'];
 }
 
-/** ميزان العدالة الذهبي — SVG خطي أنيق بلا صور خارجية */
-export function scalesOfJusticeSvg({ ink = '#0d1f42', gold = '#c1a24e', size = 66 } = {}) {
-  return `<svg class="lh-scales" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="ميزان العدالة" xmlns="http://www.w3.org/2000/svg">
+/**
+ * شعار العدالة الافتراضي: قرص أسود وأحمر، سيف أبيض قائم، وكفّتا ميزان.
+ * SVG داخلي بلا صورة خارجية، فيظهر نفسه في المعاينة والطباعة وتصدير Word.
+ * يظهر لكل مكتب لم يرفع شعارًا خاصًا به، ويُستبدل من الإعدادات.
+ */
+export function scalesOfJusticeSvg({ size = 62 } = {}) {
+  return `<svg class="lh-scales" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="شعار العدالة — الميزان والسيف" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="lhGold" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#f3e2b3"/><stop offset=".45" stop-color="${gold}"/><stop offset="1" stop-color="#9b7b31"/>
+    <clipPath id="lhEmblemClip"><circle cx="60" cy="60" r="56"/></clipPath>
+    <linearGradient id="lhSteel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d6dae0"/>
     </linearGradient>
   </defs>
-  <circle cx="60" cy="60" r="54" fill="none" stroke="url(#lhGold)" stroke-width="1.4" opacity=".55"/>
-  <circle cx="60" cy="60" r="49" fill="none" stroke="${ink}" stroke-width=".6" opacity=".25"/>
-  <g stroke="url(#lhGold)" stroke-width="3" stroke-linecap="round" fill="none">
-    <path d="M60 30v52"/>
-    <path d="M36 38h48"/>
-    <path d="M60 82h16M60 82h-16"/>
+  <g clip-path="url(#lhEmblemClip)">
+    <rect x="0" y="0" width="60" height="120" fill="#121212"/>
+    <rect x="60" y="0" width="60" height="120" fill="#c4161c"/>
   </g>
-  <g stroke="url(#lhGold)" stroke-width="1.6" fill="none">
-    <path d="M36 38l-8 20M36 38l8 20M28 58h16"/>
-    <path d="M84 38l-8 20M84 38l8 20M76 58h16"/>
+  <circle cx="60" cy="60" r="56" fill="none" stroke="#000" stroke-opacity=".28" stroke-width="1.6"/>
+  <g fill="url(#lhSteel)" stroke="#aeb4bd" stroke-width=".6">
+    <rect x="18" y="39.4" width="84" height="4.8" rx="2.4"/>
+    <circle cx="18" cy="41.8" r="4.2"/>
+    <circle cx="102" cy="41.8" r="4.2"/>
+    <path d="M6 62 Q18 78 30 62 Z"/>
+    <path d="M90 62 Q102 78 114 62 Z"/>
   </g>
-  <g fill="url(#lhGold)">
-    <circle cx="60" cy="28" r="3.2"/>
-    <path d="M28 58q8 9 16 0z"/>
-    <path d="M76 58q8 9 16 0z"/>
-    <rect x="46" y="84" width="28" height="4.6" rx="2.3"/>
-    <rect x="50" y="90" width="20" height="3.4" rx="1.7"/>
+  <g stroke="url(#lhSteel)" stroke-width="2.6" fill="none" stroke-linecap="round">
+    <path d="M18 44 L8 62 M18 44 L28 62"/>
+    <path d="M102 44 L92 62 M102 44 L112 62"/>
   </g>
+  <g fill="url(#lhSteel)" stroke="#aeb4bd" stroke-width=".6">
+    <circle cx="60" cy="17.5" r="4.4"/>
+    <rect x="56.4" y="21" width="7.2" height="12" rx="2"/>
+    <rect x="45" y="32.4" width="30" height="5.2" rx="2.6"/>
+    <path d="M60 38 L64.6 45 L64.6 76 L60 90 L55.4 76 L55.4 45 Z"/>
+  </g>
+  <path d="M60 42 L61.8 47 L61.8 74 L60 83 Z" fill="#ffffff" opacity=".7"/>
 </svg>`;
 }
 
@@ -135,7 +145,8 @@ export function letterheadHeaderModel(officeInput, { reference = '', date = '', 
   const o = normalizeOffice(officeInput);
   const p = paletteOf(o.template);
   const showLogo = Boolean(o.logoSrc) && o.mark !== 'scales';
-  const showScales = o.mark !== 'logo';
+  /* المنتصف لا يبقى فارغًا: «شعار المكتب فقط» بلا شعار مرفوع يعود للشعار الافتراضي */
+  const showScales = o.mark !== 'logo' || !o.logoSrc;
   const lawyer =
     o.profession === 'lawyer'
       ? [o.manager, o.managerTitle].filter(Boolean).join(' — ')

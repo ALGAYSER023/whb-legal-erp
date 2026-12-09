@@ -40,6 +40,19 @@ test('الأكليشة: الترويسة تحمل الاسمين والتخصص�
   assert.doesNotMatch(html, /وَهْب|WHB\s*Lex/i);
 });
 
+test('الشعار الافتراضي: قرص أسود وأحمر وسيف، ويُستبدل بشعار المكتب', () => {
+  const emblem = scalesOfJusticeSvg();
+  assert.match(emblem, /aria-label="شعار العدالة/);
+  assert.match(emblem, /#c4161c/, 'القرص الأحمر');
+  assert.match(emblem, /#121212/, 'القرص الأسود');
+  /* بلا شعار مرفوع: الافتراضي، ومع شعار «الشعار فقط» بلا ملف يعود للافتراضي أيضًا */
+  assert.ok(letterheadHeaderModel(office).showScales);
+  assert.ok(letterheadHeaderModel({ ...office, mark: 'logo' }).showScales);
+  const custom = letterheadHeaderModel({ ...office, mark: 'logo', logo: 'data:image/png;base64,AA' });
+  assert.equal(custom.showScales, false);
+  assert.equal(custom.showLogo, true);
+});
+
 test('نموذج الترويسة الوحيد: حقول المكوّن والمطبوع متطابقة', () => {
   const model = letterheadHeaderModel(office, { reference: 'R-1', date: '2026/12/06' });
   assert.equal(model.printed, false);
