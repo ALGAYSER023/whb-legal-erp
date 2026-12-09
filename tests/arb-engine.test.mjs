@@ -401,10 +401,10 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.match(minutePrint.data, /مكتب النور للمحاماة/);
   assert.match(minutePrint.data, /ARB-2026-001-MIN-1/);
   assert.match(minutePrint.data, /محضر جلسة رقم 1/);
-  assert.match(minutePrint.data, /يوم وتاريخ الجلسة/);
+  assert.match(minutePrint.data, /بالجلسة المنعقدة علناً لدى المحكم/);
   assert.match(minutePrint.data, /window\.print\(\)/);
-  assert.match(minutePrint.data, /الأطراف الحاضرون/);
-  assert.match(minutePrint.data, /أمين سر الجلسة/);
+  assert.match(minutePrint.data, /توقيعات الأطراف المحتكمة/);
+  assert.match(minutePrint.data, /توقيع أمين السر/);
   assert.match(minutePrint.data, /الصفحة/);
   assert.equal((minutePrint.data.match(/class="min-qr"/g) || []).length, 2);
 
@@ -424,7 +424,7 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   /* بعد ملء عمودي صفحة التوقيع صار 12 اسمًا في صفحة واحدة بدل صفحتين شبه فارغتين */
   assert.equal((crowded.match(/class="sheet minute-sheet/g) || []).length, 2);
   assert.equal((crowded.match(/class="sheet minute-sheet min-signature-sheet/g) || []).length, 1);
-  assert.match(crowded, /class="min-sign min-sign-cols"/);
+  assert.match(crowded, /class="min-sign"/);
   assert.match(crowded, /محكم 2/);
   assert.match(crowded, /طرف 10/);
   assert.match(crowded, /خانات التوقيع/);

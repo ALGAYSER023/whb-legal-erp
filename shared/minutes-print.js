@@ -87,26 +87,42 @@ function cleanGroups(groups) {
     .filter((g) => g.label && g.names.length);
 }
 
+/** سطر توقيع لكل اسم: الاسم فوق سطر منقّط، ويُخفى الاسم على النموذج الجاهز */
+function signatureRowsHtml(names, hideNames = false) {
+  return names
+    .map(
+      (name) =>
+        `<div class="sig-row"><span class="sig-name">${hideNames ? '' : esc(name)}</span><span class="sig-space"></span></div>`
+    )
+    .join('');
+}
+
 /**
- * خانات التوقيع: كل مجموعة صفة + أسماء موقّعيها، ولكل اسم سطر توقيع مستقل.
+ * خانة توقيع: عنوان المجموعة (صفة الموقّعين) ثم أسطر أسمائها.
  * groups = [{ label, names: [] }]
  */
 function signatureGroupHtml(group, hideNames = false) {
   return `<div class="sig-group">
         <div class="sig-label">${esc(group.label)}</div>
-        ${group.names
-          .map(
-            (name) =>
-              `<div class="sig-row"><span class="sig-name">${hideNames ? '' : esc(name)}</span><span class="sig-space"></span></div>`
-          )
-          .join('')}
+        ${signatureRowsHtml(group.names, hideNames)}
       </div>`;
 }
 
-function signatureGrid(groups, hideNames = false) {
+/**
+ * خانات التوقيع أسفل آخر صفحة كتابة كما في نموذج المحكمة: ثلاثة أعمدة
+ * (الأطراف، الهيئة/القسمة، أمين السر) بلا إطار، اسم الموقّع فوق سطر منقّط.
+ */
+function signatureForm(groups, hideNames = false) {
   const clean = cleanGroups(groups);
   if (!clean.length) return '';
-  return `<div class="min-sign">${clean.map((group) => signatureGroupHtml(group, hideNames)).join('')}</div>`;
+  return `<div class="min-sign-form">${clean
+    .map(
+      (group) => `<div class="sig-box">
+        <div class="sig-label">${esc(group.label)}:</div>
+        ${signatureRowsHtml(group.names, hideNames)}
+      </div>`
+    )
+    .join('')}</div>`;
 }
 
 /**
@@ -301,7 +317,7 @@ function signatureColumnsHtml(columns, hideNames = false) {
   const column = (groups) => `<div class="sig-col">${groups
     .map((group) => signatureGroupHtml(group, hideNames))
     .join('')}</div>`;
-  return `<div class="min-sign min-sign-cols">${column(columns[0])}${column(columns[1])}</div>`;
+  return `<div class="min-sign">${column(columns[0])}${column(columns[1])}</div>`;
 }
 
 /**
@@ -451,6 +467,9 @@ export async function minutesPrintHtml({
   pages = 3,
   hideReference = false,
   hideSignatureNames = false,
+  leadHtml = '',
+  caseHtml = '',
+  presented = false,
 }) {
   const office = normalizeOffice(officeInput);
   /* الورق المطبوع مسبقًا: لا تُطبع الترويسة، وتُترك المسافة العلوية بالملم فقط */
@@ -489,6 +508,15 @@ export async function minutesPrintHtml({
   const infoSheets = Math.max(0, partyPages.length - 1);
   const totalPages = writingPages + infoSheets + signatureSheetList.length;
   const htmlPages = [];
+  const metaParts = [];
+  if (!hideReference) metaParts.push(`المرجع: <b dir="ltr">${esc(ref)}</b>`);
+  if (dateText) metaParts.push(`التاريخ: ${esc(dateText)}`);
+  /* صفحات المتابعة تحمل هوية النموذج نفسها: وسم «تابع» يسارًا ونوع المحضر يمينًا */
+  const continuationTop = (heading = '') => `
+      <div class="min-form-head">
+        <span class="min-form-tag">(نموذج: تابع محضر جلسة)</span>
+        <span class="min-form-kind">${esc(kind)}</span>
+      </div>${heading ? `<div class="min-cont">${heading}</div>` : ''}`;
 
   /* بصمة كل صفحة: المرجع + رقمها + مجموع الصفحات، في رمز QR داخل الورقة */
   const sealFor = async (pageNumber) => {
@@ -502,7 +530,6 @@ export async function minutesPrintHtml({
     const first = index === 0;
     const lastWriting = index === writingPages - 1;
     const pageNumber = first ? 1 : 1 + infoSheets + index;
-    const pageLabel = totalPages > 1 ? `${esc(title)} — صفحة ${pageNumber} من ${totalPages}` : esc(title);
     const showInlineSignatures = inlineSignatures && lastWriting;
     const firstPartyRows = hasPartyPages
       ? partyPages[0].blocks.reduce((sum, block) => sum + (block.rows?.length || 0), 0)
@@ -532,22 +559,16 @@ export async function minutesPrintHtml({
                <span class="min-form-tag">(نموذج: محضر جلسة)</span>
              </div>
              <h1 class="min-form-title">${esc(title)}</h1>
-             <div class="min-form-meta">
-               ${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}${
-                 dateText ? `${hideReference ? '' : ' · '}التاريخ: ${esc(dateText)}` : ''
-               }
-             </div>
+             <div class="min-form-meta">${metaParts.join(' · ')}</div>
+             ${leadHtml ? `<div class="min-lead">${leadHtml}</div>` : ''}
+             ${presented ? `<div class="min-petition">قدمت</div>` : ''}
+             ${caseHtml ? `<div class="min-lead">${caseHtml}</div>` : ''}
              ${infoTable(infoRows)}
              ${partiesContent ? `<div class="min-parties">${partiesContent}</div>` : ''}`
-          : `<div class="min-band">
-               <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
-               <span>${pageLabel}</span>
-             </div>
-             <div class="min-cont">${esc(kind)} — تابع</div>
-             <div class="min-ref">${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>`
+          : continuationTop()
       }
       ${ruled(lines)}
-      ${showInlineSignatures ? `${signatureGrid(groups, hideSignatureNames)}${note ? `<div class="min-note">${esc(note)}</div>` : ''}` : ''}
+      ${showInlineSignatures ? `${signatureForm(groups, hideSignatureNames)}${note ? `<div class="min-note">${esc(note)}</div>` : ''}` : ''}
       ${seal}
       ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
     </div>`);
@@ -555,16 +576,10 @@ export async function minutesPrintHtml({
 
   const renderPartyPage = async (pageIndex) => {
     const pageNumber = 1 + pageIndex;
-    const pageLabel = `${esc(title)} — صفحة ${pageNumber} من ${totalPages}`;
     const seal = await sealFor(pageNumber);
     htmlPages.push(`<div class="sheet minute-sheet min-info-sheet">
       ${headerHtml}
-      <div class="min-band">
-        <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
-        <span>${pageLabel}</span>
-      </div>
-      <div class="min-cont">بيانات الأطراف — تابع ${arabicNumber(pageIndex + 1)}</div>
-      <div class="min-ref">${esc(kind)}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>
+      ${continuationTop(`بيانات الأطراف — تابع ${arabicNumber(pageIndex + 1)}`)}
       <div class="min-parties">${partyBlocksHtml(partyPages[pageIndex].blocks)}</div>
       ${seal}
       ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
@@ -583,16 +598,10 @@ export async function minutesPrintHtml({
     const sheet = signatureSheetList[index];
     const pageNumber = writingPages + infoSheets + index + 1;
     const lastSignatureSheet = index === signatureSheetList.length - 1;
-    const pageLabel = `${esc(title)} — صفحة ${pageNumber} من ${totalPages}`;
     const seal = await sealFor(pageNumber);
     htmlPages.push(`<div class="sheet minute-sheet min-signature-sheet">
       ${headerHtml}
-      <div class="min-band">
-        <span>${hideReference ? '' : `المرجع: <b dir="ltr">${esc(ref)}</b>`}</span>
-        <span>${pageLabel}</span>
-      </div>
-      <div class="min-cont">${index === 0 ? 'خانات التوقيع' : `خانات التوقيع (تابع ${arabicNumber(index + 1)})`}</div>
-      <div class="min-ref">${esc(kind)}${dateText ? ` — جلسة ${esc(dateText)}` : ''}</div>
+      ${continuationTop(index === 0 ? 'خانات التوقيع' : `خانات التوقيع (تابع ${arabicNumber(index + 1)})`)}
       ${signatureColumnsHtml(sheet.columns, hideSignatureNames)}
       ${lastSignatureSheet && note ? `<div class="min-note">${esc(note)}</div>` : ''}
       ${seal}
@@ -613,9 +622,13 @@ export async function minutesPrintHtml({
   })}
   .minute-sheet { height: 297mm; min-height: 297mm; padding-bottom: 20mm; overflow: hidden; page-break-after: always; break-after: page; }
   .minute-sheet:last-of-type { page-break-after: auto; break-after: auto; }
-  .min-band { display: flex; justify-content: space-between; gap: 10px; font-size: 8.8pt; color: #5b6577; margin: 2mm 0 0; }
   .min-cont { margin-top: 3mm; font-size: 10pt; font-weight: 700; color: var(--lh-gold); text-align: center; letter-spacing: .4px; }
-  .min-ref { margin-top: 1.6mm; font-size: 8.8pt; color: #5b6577; text-align: center; }
+  /* صدر المحضر كنموذج المحكمة: جمل الجلسة والرئاسة على سطور منقّطة، ثم «قدمت» وسطًا */
+  .min-lead { margin-top: 2.6mm; font-size: 10.4pt; line-height: 1.9; }
+  .min-lead > div { padding: 1mm 0; border-bottom: .5pt dotted #9aa8c2; }
+  .min-lead b { color: var(--lh-ink); font-weight: 700; }
+  .min-lead .min-against { text-align: center; font-size: 14pt; font-weight: 700; }
+  .min-petition { margin: 2.6mm 0 1.4mm; text-align: center; font-size: 13pt; font-weight: 700; color: var(--lh-ink); }
   /* هوية المحضر الرسمية: نموذج المحكمة — تسمية النموذج يسارًا، نوع المحضر يمينًا،
      ثم «محضر جلسة» وسطًا بخط مزدوج، ثم بيانات الجلسة على سطور منقّطة. */
   .min-form-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-top: 1mm; font-size: 8.4pt; color: #5b6577; }
@@ -638,18 +651,21 @@ export async function minutesPrintHtml({
   .min-parties p { margin: 0 0 1.2mm; font-size: 10pt; line-height: 1.7; }
   .minute-sheet .ruled { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-between; margin-top: 4mm; }
   .minute-sheet .ruled .line { flex: 1 1 0; min-height: 6mm; border-bottom: .5pt dotted #9aa8c2; }
-  .min-sign { margin-top: 5mm; display: grid; grid-template-columns: repeat(2, 1fr); gap: 3mm 8mm; }
+  /* خانات التوقيع في آخر صفحة كتابة: ثلاثة أعمدة بلا إطار كما في النموذج */
+  .min-sign-form { margin-top: 4.5mm; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm 6mm; align-items: start; }
+  .min-sign-form .sig-label { font-size: 9.4pt; font-weight: 700; color: var(--lh-ink); }
+  .min-sign-form .sig-row { padding: 1mm 0 1.6mm; }
+  .min-sign-form .sig-name { min-height: 3.6mm; font-size: 8.8pt; }
+  .min-sign-form .sig-space { height: 8mm; }
   .sig-group { border: .5pt solid #dbe2ef; border-radius: 2mm; padding: 2mm 3mm 3mm; page-break-inside: avoid; break-inside: avoid; }
   .sig-label { font-size: 9.6pt; font-weight: 700; color: var(--lh-ink); margin-bottom: 1.4mm; }
   .sig-row { display: flex; flex-direction: column; gap: 1mm; padding: 1mm 0 2mm; }
   .sig-name { font-size: 9.2pt; color: #35435f; overflow-wrap: anywhere; }
   .sig-space { display: block; border-bottom: .5pt dashed #a9b6cf; height: 10mm; }
-  .min-signature-sheet .min-sign { flex: 1 1 auto; margin-top: 4mm; align-content: start; gap: 2mm 6mm; }
-  /* عمودان صريحان: كل مجموعة كاملة داخل عمودها، وتُعبّأ الصفحة قبل التالية */
-  .min-signature-sheet .min-sign-cols { display: flex; align-items: flex-start; gap: 6mm; }
-  .min-sign-cols .sig-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2mm; }
-  .min-sign-cols .sig-group { width: 100%; }
-  .min-signature-sheet .sig-group { padding: 1.4mm 2.4mm 2mm; }
+  /* صفحة التوقيعات: عمودان صريحان، كل مجموعة كاملة داخل عمودها، وتُعبّأ الصفحة قبل التالية */
+  .min-signature-sheet .min-sign { flex: 1 1 auto; display: flex; align-items: flex-start; gap: 6mm; margin-top: 4mm; }
+  .min-signature-sheet .sig-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2mm; }
+  .min-signature-sheet .sig-group { width: 100%; padding: 1.4mm 2.4mm 2mm; }
   .min-signature-sheet .sig-space { height: 9mm; }
   /* مساحة أسفل الملاحظة تفصلها عن قاعدة التذييل المطلقة، فلا يمر السطر تحتها */
   .min-note { margin-top: 3mm; margin-bottom: 6mm; font-size: 8.6pt; color: #5b6577; text-align: center; }

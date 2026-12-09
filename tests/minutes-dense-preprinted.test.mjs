@@ -90,7 +90,7 @@ test('محضر كثيف على 80 ملم: لا صف ولا سطر ولا خان�
         const contentTop = rect.top + parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth);
         const contentBottom = rect.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth);
         sheet
-          .querySelectorAll('table, tr, h1, .min-kv, .min-band, .line, .sig-group, .sig-row, .sig-space, .min-note')
+          .querySelectorAll('table, tr, h1, .min-kv, .line, .sig-group, .sig-row, .sig-space, .min-note')
           .forEach((el) => {
             const box = el.getBoundingClientRect();
             if (box.height < 1) return;

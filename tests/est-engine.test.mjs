@@ -569,13 +569,13 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.match(minutesPrint.data, /محضر جلسة فرز وقسمة/);
   assert.match(minutesPrint.data, /المرجع:/);
   assert.match(minutesPrint.data, /رقم المحضر المتسلسل/);
-  assert.match(minutesPrint.data, /يوم وتاريخ الجلسة/);
+  assert.match(minutesPrint.data, /بالجلسة المنعقدة علناً لدى القسام/);
   assert.match(minutesPrint.data, /مكان انعقاد الجلسة/);
   assert.match(minutesPrint.data, /محضر جلسة رقم 1/);
   assert.match(minutesPrint.data, /window.print\(\)/);
   assert.equal((minutesPrint.data.match(/class="sheet minute-sheet/g) || []).length, 3);
   assert.match(minutesPrint.data, /عدول القسمة والخبراء/);
-  assert.match(minutesPrint.data, /أمين سر الجلسة/);
+  assert.match(minutesPrint.data, /توقيع أمين السر/);
   assert.match(minutesPrint.data, /مكتب البركة للمحاماة/);
   /* أسماء الموقّعين لا تُطبع: خانات مسطّرة يكتب فيها أمين السر */
   assert.doesNotMatch(minutesPrint.data, /<span class="sig-name">[^<]+<\/span>/);

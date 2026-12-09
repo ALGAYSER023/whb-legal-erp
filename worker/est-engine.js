@@ -1187,9 +1187,9 @@ export function estMinuteSignatureGroups(data) {
   const heirs = (data?.heirs || []).filter((h) => h?.name);
   const secretary = experts.find((e) => /أمين سر/.test(String(e.role || '')))?.name || '';
   return [
-    { label: 'الأطراف الحاضرون (الورثة)', names: heirs.length ? heirs.map((h) => `${h.name}${h.relation ? ` — ${h.relation}` : ''}`) : ['—'] },
-    { label: 'عدول القسمة والخبراء', names: experts.length ? experts.map((e) => `${e.name}${e.role ? ` — ${e.role}` : ''}`) : ['—'] },
-    { label: 'أمين سر الجلسة', names: [secretary || '—'] },
+    { label: 'توقيعات الأطراف المقاسمة', names: heirs.length ? heirs.map((h) => `${h.name}${h.relation ? ` — ${h.relation}` : ''}`) : ['—'] },
+    { label: 'توقيعات هيئة القسمة', names: experts.length ? experts.map((e) => `${e.name}${e.role ? ` — ${e.role}` : ''}`) : ['—'] },
+    { label: 'توقيع أمين السر', names: [secretary || '—'] },
   ];
 }
 
@@ -1220,15 +1220,25 @@ async function printMinutes(env, data, session, { pages = 3 } = {}) {
 
   const signatureGroups = estMinuteSignatureGroups(data);
   const sessionDate = session.session_date || today();
-  /* «برئاسة» و«الحضور» كما في نموذج محضر الجلسة: رئيس الهيئة ثم بقية الأعضاء */
-  const president = experts.find((e) => /رئيس/.test(String(e.role || ''))) || experts[0];
-  const presidentText = president
-    ? [president.name, president.role].filter(Boolean).join(' — ')
-    : '';
-  const attendanceText = experts
-    .filter((e) => e !== president)
-    .map((e) => [e.name, e.role].filter(Boolean).join(' — '))
-    .join('، ');
+  const president =
+    experts.find((e) => /رئيس/.test(String(e.role || ''))) ||
+    experts.find((e) => !/أمين سر/.test(String(e.role || '')));
+  const others = experts.filter((e) => e !== president);
+  /* صدر المحضر بنص نموذج المحكمة: جلسة علنية لدى القسام، ثم الرئاسة والحضور */
+  const leadHtml = [
+    `بالجلسة المنعقدة علناً لدى القسام في يوم ${esc(minuteDateText(sessionDate))}${
+      session.session_time ? ` الساعة ${esc(session.session_time)}` : ''
+    }`,
+    president ? `برئاسة القسام ${esc(president.name)}` : '',
+    ...others.map((e) => `وحضور ${esc(e.name)}${e.role ? ` — ${esc(e.role)}` : ''}`),
+    secretary ? `وحضور أمين سر الجلسة ${esc(secretary)}` : '',
+  ]
+    .filter(Boolean)
+    .map((line) => `<div>${line}</div>`)
+    .join('');
+  const caseHtml = `<div>قسمة تركة المورث/ة <b>${esc(c.deceased_name || '—')}</b> رقم <b dir="ltr">${esc(
+    c.case_no
+  )}</b></div><div>تبين حضور كلا من:</div>`;
 
   return minutesPrintHtml({
     office,
@@ -1237,14 +1247,10 @@ async function printMinutes(env, data, session, { pages = 3 } = {}) {
     ref: session.minute_no,
     hideSignatureNames: true,
     dateText: minuteDateText(sessionDate),
+    leadHtml,
+    caseHtml,
+    presented: true,
     infoRows: [
-      ['القضية رقم', c.case_no],
-      ['المورث/ة', c.deceased_name],
-      ['يوم وتاريخ الجلسة', minuteDateText(sessionDate)],
-      ['برئاسة', presidentText],
-      ['الحضور', attendanceText],
-      ['أمين السر', secretary],
-      ['وقت الجلسة', session.session_time || ''],
       ['مكان انعقاد الجلسة', session.place || ''],
       ['رقم المحضر المتسلسل', session.minute_no],
     ],
