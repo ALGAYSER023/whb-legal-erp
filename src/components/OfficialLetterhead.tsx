@@ -62,8 +62,8 @@ export default function OfficialLetterhead({
         </div>
         <div className="lh-center">
           {model.showLogo && <img className="lh-logo" src={model.logoSrc} alt="شعار المكتب" />}
-          {model.showScales && (
-            <span dangerouslySetInnerHTML={{ __html: model.svg }} />
+          {model.showEmblem && (
+            <span dangerouslySetInnerHTML={{ __html: model.emblemSvg }} />
           )}
         </div>
         <div className="lh-side lh-left">{(model.leftLines as any[]).map(renderLine)}</div>

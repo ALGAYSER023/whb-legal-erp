@@ -73,6 +73,7 @@ import {
 import { handleCloudRoutes, handleBackupPreview } from './cloud-extra.js';
 import { BRAND } from '../shared/brand.js';
 import { OFFICE_LINK_FIELDS, normalizeOfficeUrl, normalizeWhatsAppNumber } from '../shared/office-links.js';
+import { normalizeMark } from '../shared/letterhead-theme.js';
 
 /** عملات المكتب الموحّدة — القائمة نفسها المستخدمة في الواجهة */
 /** نافذة معدّل محاولات استيراد حزم الجلسات — لكل مستخدم */
@@ -1358,7 +1359,7 @@ async function readOfficeSettings(env) {
     manager_title: letter.managerTitle || '',
     license_no: letter.licenseNo || '',
     template: ['royal', 'classic', 'modern'].includes(letter.template) ? letter.template : 'royal',
-    mark: letter.mark === 'logo' || letter.mark === 'both' ? letter.mark : 'scales',
+    mark: normalizeMark(letter.mark),
     paper_mode: letter.paperMode === 'preprinted' ? 'preprinted' : 'letterhead',
     paper_margin_mm:
       Math.min(80, Math.max(0, Number(letter.paperMarginMm ?? 40) || 0)),

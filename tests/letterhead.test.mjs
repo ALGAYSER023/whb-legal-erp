@@ -7,11 +7,12 @@ import {
   letterheadSheetCss,
   letterheadDocumentHtml,
   letterheadHeaderModel,
-  scalesOfJusticeSvg,
+  justiceEmblemSvg,
   sanitizeDocumentHtml,
   normalizeOffice,
 } from '../shared/letterhead-theme.js';
 import { htmlToWordBody, docxResponse } from '../worker/draft-docx.js';
+import { PdfDoc } from '../worker/pdf-draft.js';
 import { draftBodyValue, MAX_DRAFT_BODY } from '../worker/drafts-extra.js';
 
 const office = {
@@ -35,21 +36,30 @@ test('الأكليشة: الترويسة تحمل الاسمين والتخصص�
   assert.match(html, /للمحاماة والاستشارات القانونية والتحكيم/);
   assert.match(html, /ترخيص: <span[^>]*>12345<\/span>/);
   assert.match(html, /أحمد النور/);
-  assert.match(html, /lh-scales/);
+  assert.match(html, /lh-emblem/);
   assert.match(html, /lh-royal/);
   assert.doesNotMatch(html, /وَهْب|WHB\s*Lex/i);
 });
 
+test('مولّد PDF يرسم شعار العدالة نفسه في ترويسة العرائض والمذكرات', () => {
+  const doc = new PdfDoc({ unitsPerEm: 1000, widths: [], space: 250, lookup: () => 1 });
+  doc.emblem(300, 780, 34);
+  const ops = doc.content.join('\n');
+  assert.match(ops, /0\.07 0\.07 0\.07 rg/, 'القرص الأسود');
+  assert.match(ops, /0\.769 0\.086 0\.11 rg/, 'النصف الأحمر');
+  assert.match(ops, /re W n/, 'قصّ النصف الأيمن');
+});
+
 test('الشعار الافتراضي: قرص أسود وأحمر وسيف، ويُستبدل بشعار المكتب', () => {
-  const emblem = scalesOfJusticeSvg();
+  const emblem = justiceEmblemSvg();
   assert.match(emblem, /aria-label="شعار العدالة/);
   assert.match(emblem, /#c4161c/, 'القرص الأحمر');
   assert.match(emblem, /#121212/, 'القرص الأسود');
   /* بلا شعار مرفوع: الافتراضي، ومع شعار «الشعار فقط» بلا ملف يعود للافتراضي أيضًا */
-  assert.ok(letterheadHeaderModel(office).showScales);
-  assert.ok(letterheadHeaderModel({ ...office, mark: 'logo' }).showScales);
+  assert.ok(letterheadHeaderModel(office).showEmblem);
+  assert.ok(letterheadHeaderModel({ ...office, mark: 'logo' }).showEmblem);
   const custom = letterheadHeaderModel({ ...office, mark: 'logo', logo: 'data:image/png;base64,AA' });
-  assert.equal(custom.showScales, false);
+  assert.equal(custom.showEmblem, false);
   assert.equal(custom.showLogo, true);
 });
 
@@ -57,8 +67,8 @@ test('نموذج الترويسة الوحيد: حقول المكوّن والم
   const model = letterheadHeaderModel(office, { reference: 'R-1', date: '2026/12/06' });
   assert.equal(model.printed, false);
   assert.equal(model.name, 'مكتب النور للمحاماة');
-  assert.equal(model.showScales, true);
-  assert.match(model.svg, /lh-scales/);
+  assert.equal(model.showEmblem, true);
+  assert.match(model.emblemSvg, /lh-emblem/);
   assert.deepEqual(
     model.rightLines.map((line) => line.className),
     ['lh-lawyer', 'lh-spec', 'lh-addr', 'lh-lic']
@@ -145,7 +155,7 @@ test('الأكليشة: خيار الشعار يستبعد الميزان ويس
   assert.ok(!scalesOnly.includes('<img'));
   const logoOnly = letterheadHeaderHtml({ ...office, mark: 'logo', logoSrc: 'data:image/png;base64,AA' });
   assert.ok(logoOnly.includes('<img'));
-  assert.ok(!logoOnly.includes('lh-scales'));
+  assert.ok(!logoOnly.includes('lh-emblem'));
 });
 
 test('الأكليشة: التذييل سطران + ترقيم عربي', () => {
@@ -166,7 +176,7 @@ test('الأكليشة: إطار مزدوج وA4 وثلاثة قوالب وخط�
   }
   assert.match(letterheadCss({ template: 'royal' }), /double var\(--lh-gold\)/);
   assert.match(letterheadCss({ template: 'royal' }), /Amiri/);
-  assert.match(scalesOfJusticeSvg(), /svg/);
+  assert.match(justiceEmblemSvg(), /svg/);
 });
 
 test('الأكليشة: مستند الطباعة كامل مع ترحيل الصفحات وحماية من الحقن', () => {

@@ -15,6 +15,7 @@ import {
   paginateScript,
   sanitizeDocumentHtml,
   TEMPLATE_IDS,
+  normalizeMark,
 } from '../shared/letterhead-theme.js';
 
 export { letterheadDocumentHtml, paginateScript, sanitizeDocumentHtml };
@@ -87,13 +88,11 @@ export async function readOffice(env) {
     manager: String(letter.managerName || '').trim(),
     managerTitle: String(letter.managerTitle || '').trim(),
     license: String(letter.licenseNo || '').trim(),
-    profession: ['lawyer', 'notary', 'arbitrator', 'mixed'].includes(letter.profession)
-      ? letter.profession
-      : 'lawyer',
+    profession,
     notaryRegister: String(letter.notaryRegister || '').trim(),
     notaryArea: String(letter.notaryArea || '').trim(),
     template: TEMPLATE_IDS.includes(letter.template) ? letter.template : 'royal',
-    mark: letter.mark === 'logo' || letter.mark === 'both' ? letter.mark : 'scales',
+    mark: normalizeMark(letter.mark),
     paperMode: letter.paperMode === 'preprinted' ? 'preprinted' : 'letterhead',
     paperMarginMm: Math.min(80, Math.max(0, Number(letter.paperMarginMm ?? 40) || 0)),
     logoKey: String(letter.logoKey || '').trim(),

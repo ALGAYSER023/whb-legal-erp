@@ -39,8 +39,8 @@ export function paletteOf(template) {
  * SVG داخلي بلا صورة خارجية، فيظهر نفسه في المعاينة والطباعة وتصدير Word.
  * يظهر لكل مكتب لم يرفع شعارًا خاصًا به، ويُستبدل من الإعدادات.
  */
-export function scalesOfJusticeSvg({ size = 62 } = {}) {
-  return `<svg class="lh-scales" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="شعار العدالة — الميزان والسيف" xmlns="http://www.w3.org/2000/svg">
+export function justiceEmblemSvg({ size = 62 } = {}) {
+  return `<svg class="lh-emblem" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="شعار العدالة — الميزان والسيف" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <clipPath id="lhEmblemClip"><circle cx="60" cy="60" r="56"/></clipPath>
     <linearGradient id="lhSteel" x1="0" y1="0" x2="0" y2="1">
@@ -83,6 +83,9 @@ const esc = (v) =>
 
 const ltr = (v) => `<span dir="ltr" style="unicode-bidi:isolate">${esc(v)}</span>`;
 
+/** اختيار الشعار في وسط الترويسة: شعار العدالة الافتراضي أو شعار المكتب أو الاثنان */
+export const normalizeMark = (value) => (value === 'logo' || value === 'both' ? value : 'scales');
+
 /** يوحّد بيانات المكتب القادمة من الإعدادات (أو من الواجهة) */
 export function normalizeOffice(office = {}) {
   const template = TEMPLATE_IDS.includes(office.template) ? office.template : 'royal';
@@ -104,7 +107,7 @@ export function normalizeOffice(office = {}) {
     notaryRegister: String(office.notaryRegister || office.notary_register || '').trim(),
     notaryArea: String(office.notaryArea || office.notary_area || '').trim(),
     logoSrc: String(office.logo || office.logoSrc || '').trim(),
-    mark: office.mark === 'logo' || office.mark === 'both' ? office.mark : 'scales',
+    mark: normalizeMark(office.mark),
     /* ورق مروس مطبوع مسبقًا: تُخفى الترويسة وتُترك مسافة علوية بالملليمتر */
     paperMode:
       office.paperMode === 'preprinted' || office.paper_mode === 'preprinted' ? 'preprinted' : 'letterhead',
@@ -143,10 +146,9 @@ export function templateFont(template, font) {
  */
 export function letterheadHeaderModel(officeInput, { reference = '', date = '', font = '' } = {}) {
   const o = normalizeOffice(officeInput);
-  const p = paletteOf(o.template);
   const showLogo = Boolean(o.logoSrc) && o.mark !== 'scales';
   /* المنتصف لا يبقى فارغًا: «شعار المكتب فقط» بلا شعار مرفوع يعود للشعار الافتراضي */
-  const showScales = o.mark !== 'logo' || !o.logoSrc;
+  const showEmblem = o.mark !== 'logo' || !o.logoSrc;
   const lawyer =
     o.profession === 'lawyer'
       ? [o.manager, o.managerTitle].filter(Boolean).join(' — ')
@@ -199,8 +201,8 @@ export function letterheadHeaderModel(officeInput, { reference = '', date = '', 
     leftLines,
     showLogo,
     logoSrc: o.logoSrc,
-    showScales,
-    svg: showScales ? scalesOfJusticeSvg({ ink: p.ink, gold: p.gold }) : '',
+    showEmblem,
+    emblemSvg: showEmblem ? justiceEmblemSvg() : '',
     office: o,
   };
 }
@@ -231,7 +233,7 @@ export function letterheadHeaderHtml(officeInput, { font, reference = '', date =
       </div>
       <div class="lh-center">
         ${model.showLogo ? `<img class="lh-logo" src="${esc(model.logoSrc)}" alt="شعار المكتب">` : ''}
-        ${model.svg}
+        ${model.emblemSvg}
       </div>
       <div class="lh-side lh-left">${model.leftLines.map(letterheadLineHtml).join('')}</div>
     </div>
@@ -324,7 +326,7 @@ export function letterheadSheetCss({ template = 'royal', font = '', scope = '' }
   ${sel('.lh-ref')} { font-size:8.2pt; color:var(--lh-ink2); font-weight:600; line-height:1.6; }
   ${sel('.lh-center')} { display:flex; align-items:center; gap:3mm; }
   ${sel('.lh-logo')} { max-width:20mm; max-height:20mm; object-fit:contain; }
-  ${sel('.lh-scales')} { display:block; }
+  ${sel('.lh-emblem')} { display:block; }
   ${sel('.lh-rule')} { margin:3.4mm 0 3mm; display:flex; flex-direction:column; gap:.9mm; }
   ${sel('.lh-rule')}::before, ${sel('.lh-rule')}::after { content:''; display:block; }
   ${sel('.lh-rule')}::before { height:1.6pt; background:${ruleBefore}; }

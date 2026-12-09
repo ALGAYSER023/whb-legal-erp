@@ -300,26 +300,57 @@ export class PdfDoc {
     );
   }
 
-  /** ميزان العدالة الذهبي وسط أعلى الصفحة (مطبوعات PDF النصية) */
-  scales(centerX, topY, size = 34) {
-    const gold = '0.76 0.64 0.31 RG';
-    const fill = '0.76 0.64 0.31 rg';
-    const h = size;
-    const w = size * 0.9;
-    const beamY = topY - h * 0.28;
-    const baseY = topY - h;
+  /**
+   * شعار العدالة الافتراضي وسط أعلى الصفحة: قرص أسود وأحمر، سيف أبيض،
+   * وكفّتا ميزان — نفس الشعار الذي ترسمه الترويسة HTML (شكل متجهي، بلا صورة).
+   */
+  emblem(centerX, topY, size = 34) {
+    const r = size / 2;
+    const cx = centerX;
+    const cy = topY - r;
+    const k = 0.5523 * r;
+    const circle = (color, x = cx, y = cy, radius = r) => {
+      const kk = 0.5523 * radius;
+      return [
+        `${color} ${x + radius} ${y} m`,
+        `${x + radius} ${y + kk} ${x + kk} ${y + radius} ${x} ${y + radius} c`,
+        `${x - kk} ${y + radius} ${x - radius} ${y + kk} ${x - radius} ${y} c`,
+        `${x - radius} ${y - kk} ${x - kk} ${y - radius} ${x} ${y - radius} c`,
+        `${x + kk} ${y - radius} ${x + radius} ${y - kk} ${x + radius} ${y} c f`,
+      ].join(' ');
+    };
     const c = this.content;
-    c.push(`${gold} 1.2 w ${centerX} ${topY} m ${centerX} ${baseY} l S`);
-    c.push(`${gold} 1.2 w ${(centerX - w / 2).toFixed(2)} ${beamY} m ${(centerX + w / 2).toFixed(2)} ${beamY} l S`);
+    const white = '0.92 0.94 0.96 rg';
+    const steel = '0.84 0.86 0.89 RG';
+    const black = '0.07 0.07 0.07 rg';
+    const red = '0.769 0.086 0.11 rg';
+    c.push(circle(black));
+    /* النصف الأحمر: قصّ مستطيل على يمين المركز ثم دائرة حمراء */
+    c.push(`q ${(cx).toFixed(2)} ${(cy - r).toFixed(2)} ${r.toFixed(2)} ${(2 * r).toFixed(2)} re W n ${circle(red)} Q`);
+    const beamY = cy + r * 0.42;
+    c.push(`${white} ${(cx - r * 0.82).toFixed(2)} ${beamY.toFixed(2)} ${(r * 1.64).toFixed(2)} ${(r * 0.11).toFixed(2)} re f`);
     for (const dir of [-1, 1]) {
-      const x = centerX + dir * (w / 2);
-      const bowlY = beamY - h * 0.26;
-      c.push(`${gold} 0.9 w ${x} ${beamY} m ${x} ${bowlY} l S`);
-      c.push(`${gold} 0.9 w ${x - w * 0.14} ${bowlY} m ${x + w * 0.14} ${bowlY} l S`);
-      c.push(`${gold} 0.9 w ${x - w * 0.14} ${bowlY} m ${x} ${bowlY - h * 0.14} l ${x + w * 0.14} ${bowlY} l S`);
+      const x = cx + dir * r * 0.78;
+      const bowlY = cy - r * 0.02;
+      c.push(`${steel} 1.1 w ${x.toFixed(2)} ${beamY.toFixed(2)} m ${(x - dir * r * 0.16).toFixed(2)} ${bowlY.toFixed(2)} l S`);
+      c.push(`${steel} 1.1 w ${x.toFixed(2)} ${beamY.toFixed(2)} m ${(x + dir * r * 0.16).toFixed(2)} ${bowlY.toFixed(2)} l S`);
+      c.push(
+        `${white} ${(x - r * 0.2).toFixed(2)} ${bowlY.toFixed(2)} m ${x.toFixed(2)} ${(bowlY - r * 0.16).toFixed(2)} l ${(x + r * 0.2).toFixed(2)} ${bowlY.toFixed(2)} l h f`
+      );
     }
-    c.push(`${fill} ${centerX - w * 0.22} ${(baseY + 2).toFixed(2)} ${w * 0.44} 2.4 re f`);
-    c.push(`${fill} ${centerX - 1.4} ${(topY - 1).toFixed(2)} 2.8 2.8 re f`);
+    const sy = cy + r * 0.62;
+    const ty = cy - r * 0.8;
+    c.push(
+      `${white} ${cx.toFixed(2)} ${sy.toFixed(2)} m ${(cx + r * 0.11).toFixed(2)} ${(sy - r * 0.16).toFixed(2)} l ` +
+        `${(cx + r * 0.11).toFixed(2)} ${(ty + r * 0.2).toFixed(2)} l ${cx.toFixed(2)} ${ty.toFixed(2)} l ` +
+        `${(cx - r * 0.11).toFixed(2)} ${(ty + r * 0.2).toFixed(2)} l ${(cx - r * 0.11).toFixed(2)} ${(sy - r * 0.16).toFixed(2)} l h f`
+    );
+    c.push(
+      `${white} ${(cx - r * 0.3).toFixed(2)} ${(sy - r * 0.26).toFixed(2)} ${(r * 0.6).toFixed(2)} ${(r * 0.12).toFixed(2)} re f`
+    );
+    c.push(circle(white, cx, sy + r * 0.06, r * 0.1));
+    /* إحاطة خطية رقيقة تحدد حد القرص على الورق */
+    c.push(`${black.replace(' rg', ' RG')} 0.8 w ${(cx + r).toFixed(2)} ${cy.toFixed(2)} m ${(cx + r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx + k).toFixed(2)} ${(cy + r).toFixed(2)} ${cx.toFixed(2)} ${(cy + r).toFixed(2)} c ${(cx - k).toFixed(2)} ${(cy + r).toFixed(2)} ${(cx - r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx - r).toFixed(2)} ${cy.toFixed(2)} c ${(cx - r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx - k).toFixed(2)} ${(cy - r).toFixed(2)} ${cx.toFixed(2)} ${(cy - r).toFixed(2)} c ${(cx + k).toFixed(2)} ${(cy - r).toFixed(2)} ${(cx + r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx + r).toFixed(2)} ${cy.toFixed(2)} c S`);
   }
 
   /** كلمة/سطر عربي يمين الصفحة */
@@ -510,7 +541,7 @@ async function sha256Text(value) {
 }
 
 function draftHeader(doc, office, draft, stamp) {
-  doc.scales(PAGE_W / 2, PAGE_H - MARGIN - 4, 34);
+  doc.emblem(PAGE_W / 2, PAGE_H - MARGIN - 4, 34);
   doc.y -= 42;
   if (office.name) doc.rightLine(office.name, 16, NAVY);
   const lawyer = [office.manager, office.managerTitle].filter(Boolean).join(' — ');

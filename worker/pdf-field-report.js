@@ -13,7 +13,7 @@ const TITLES = {
 const money = (v) => (Number(v) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
 function header(doc, office, { title, ref, version }) {
-  doc.scales(PAGE_W / 2, PAGE_H - MARGIN - 4, 32);
+  doc.emblem(PAGE_W / 2, PAGE_H - MARGIN - 4, 32);
   doc.y -= 44;
   doc.centerLine(office.name || 'مكتب المحاماة', 14, NAVY);
   if (office.footer) doc.centerLine(office.footer, 8.5, MUTED);

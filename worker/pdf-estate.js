@@ -56,7 +56,7 @@ function heirAreaText(asset, pct) {
 }
 
 function header(doc, office, { kind, stamp }) {
-  doc.scales(PAGE_W / 2, PAGE_H - MARGIN - 4, 34);
+  doc.emblem(PAGE_W / 2, PAGE_H - MARGIN - 4, 34);
   doc.y -= 42;
   doc.rightLine(office.name, 16, NAVY);
   const lawyer = [office.manager, office.managerTitle].filter(Boolean).join(' — ');
