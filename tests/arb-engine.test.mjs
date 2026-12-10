@@ -161,6 +161,14 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.equal(session1.minute_no, 'ARB-2026-001-MIN-1');
   assert.equal(session1.status, 'draft');
 
+  /* تغيير ترويسة المسودة من شاشة الجلسات يُحفظ ويُطبع به */
+  const changed = await call('PATCH', `/api/arb/cases/${caseId}/sessions/${session1.id}`, { letterhead: 'ministry' });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.data.sessions[0].minute_letterhead, 'ministry');
+  const changedPrint = await call('GET', `/api/arb/cases/${caseId}/print/minutes?session=${session1.id}&pages=1`);
+  assert.match(changedPrint.data, /الجمهورية اليمنية/);
+  await call('PATCH', `/api/arb/cases/${caseId}/sessions/${session1.id}`, { letterhead: 'office' });
+
   /* --- مستند في الجلسة الأولى بكود مرجعي --- */
   const exhibit = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
     session_id: session1.id,

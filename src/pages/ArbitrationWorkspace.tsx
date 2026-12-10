@@ -1061,6 +1061,21 @@ function SessionsTab({
               </div>
             </header>
 
+            {!archived && canEdit && !locked && (
+              <div className="row-actions" style={{ marginBottom: 8 }}>
+                <MinuteLetterheadSelect
+                  value={s.minute_letterhead || 'office'}
+                  onChange={(value) =>
+                    run(
+                      () => api.patch(`/arb/cases/${id}/sessions/${s.id}`, { letterhead: value }),
+                      'حُفظت ترويسة المحضر'
+                    )
+                  }
+                  label="ترويسة طباعة المسودة"
+                />
+              </div>
+            )}
+
             {s.decisions && <p className="small"><b>ملخص القرارات:</b> {s.decisions}</p>}
             {s.tags && <p className="small muted">الوسوم: {s.tags}</p>}
             {archived && s.minutes_file_key && (

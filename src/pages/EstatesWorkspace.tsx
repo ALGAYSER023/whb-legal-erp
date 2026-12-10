@@ -1464,6 +1464,20 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
               )}
             </div>
           </div>
+          {s.status !== 'archived_locked' && canEdit && (
+            <div className="row-actions" style={{ marginBottom: 8 }}>
+              <MinuteLetterheadSelect
+                value={s.minute_letterhead || 'office'}
+                onChange={(value) =>
+                  run(
+                    () => api.patch(`/est/cases/${id}/sessions/${s.id}`, { letterhead: value }),
+                    'حُفظت ترويسة المحضر'
+                  )
+                }
+                label="ترويسة طباعة المسودة"
+              />
+            </div>
+          )}
           {s.attendees && <p className="small">الحاضرون: {s.attendees}</p>}
           {s.decisions && <p className="small">قرارات: {s.decisions}</p>}
           {s.status !== 'archived_locked' && canEdit && (

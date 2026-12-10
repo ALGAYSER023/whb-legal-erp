@@ -2980,9 +2980,14 @@ export async function handleEstRoutes(ctx) {
         if (lockedFor(user)) return fail('الملف مقفل — التعديل لمدير المكتب فقط', 423);
         if (session.status === 'archived_locked') return fail('المحضر مؤرشف ومقفل — لا تعديل', 423);
         const body = await request.json().catch(() => ({}));
+        /* ترويسة المحضر تُعدّل للمسودة فقط؛ المحضر المؤرشف مقفول قبل هذا السطر */
+        const letterheadSaved =
+          'minute_letterhead' in body || 'letterhead' in body
+            ? normalizeMinuteLetterhead(body.minute_letterhead ?? body.letterhead)
+            : normalizeMinuteLetterhead(session.minute_letterhead);
         await env.DB.prepare(
           `UPDATE est_sessions SET session_date = ?, session_time = ?, place = ?, attendees = ?, decisions = ?,
-             next_date = ?, updated_at = ? WHERE id = ?`
+             next_date = ?, minute_letterhead = ?, updated_at = ? WHERE id = ?`
         )
           .bind(
             text(body.session_date ?? session.session_date, 10),
@@ -2991,6 +2996,7 @@ export async function handleEstRoutes(ctx) {
             text(body.attendees ?? session.attendees, 2000),
             text(body.decisions ?? session.decisions, 20000),
             text(body.next_date ?? session.next_date, 10),
+            letterheadSaved,
             stamp(),
             sessionId
           )

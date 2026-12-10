@@ -336,6 +336,19 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.equal(first.data.sessions[0].minute_no, 'EST-2026-001-MIN-1');
   assert.equal(first.data.sessions[0].minute_letterhead, 'office', 'الافتراضي ترويسة المكتب');
 
+  /* تغيير ترويسة المسودة من شاشة الجلسات يُحفظ ويُطبع به */
+  const changed = await call('PATCH', `/api/est/cases/${caseId}/sessions/${first.data.sessions[0].id}`, {
+    letterhead: 'ministry',
+  });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.data.sessions[0].minute_letterhead, 'ministry');
+  const changedPrint = await call(
+    'GET',
+    `/api/est/cases/${caseId}/print/minutes?session=${first.data.sessions[0].id}&pages=1`
+  );
+  assert.match(changedPrint.data, /وزارة العدل/);
+  await call('PATCH', `/api/est/cases/${caseId}/sessions/${first.data.sessions[0].id}`, { letterhead: 'office' });
+
   /* لا محضر ثانٍ قبل أرشفة الأول */
   const secondBlocked = await call('POST', `/api/est/cases/${caseId}/sessions`, { session_date: '2026-02-12' });
   assert.equal(secondBlocked.status, 409);

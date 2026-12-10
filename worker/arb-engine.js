@@ -1391,6 +1391,11 @@ export async function handleArbRoutes(ctx) {
             params.push(text(body[key], max));
           }
         }
+        /* ترويسة المحضر تُعدّل للمسودة فقط؛ المحضر المؤرشف مقفول قبل هذا السطر */
+        if ('minute_letterhead' in body || 'letterhead' in body) {
+          patch.push('minute_letterhead = ?');
+          params.push(normalizeMinuteLetterhead(body.minute_letterhead ?? body.letterhead));
+        }
         if (!patch.length) return fail('لا تغييرات في الطلب', 400);
         patch.push('updated_at = ?');
         params.push(stamp(), sessionId);
