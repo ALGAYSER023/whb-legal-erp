@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
-import { isNativeApp } from '../lib/connection';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import LegalAssistantPanel from '../components/LegalAssistantPanel';
 import MultiFilePicker, { type PickedDoc } from '../components/MultiFilePicker';
 import MinuteGeneratorDialog from '../components/MinuteGeneratorDialog';
+import MinutePrintPreview from '../components/MinutePrintPreview';
 import MinuteLetterheadSelect from '../components/MinuteLetterheadSelect';
 import { MINUTE_PAGE_OPTIONS, minutePagesLabel } from '../../shared/minute-pages.js';
 
@@ -181,6 +181,7 @@ export default function ArbitrationWorkspace() {
   const [notice, setNotice] = useState('');
   const [wizard, setWizard] = useState(false);
   const [minuteOpen, setMinuteOpen] = useState(false);
+  const [minutePreview, setMinutePreview] = useState<{ path: string; title: string } | null>(null);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -408,37 +409,29 @@ export default function ArbitrationWorkspace() {
                   defaultPlace={data.sessions[data.sessions.length - 1]?.place || ''}
                   onClose={() => setMinuteOpen(false)}
                   onSubmit={async ({ session_date, place, pages, letterhead }) => {
-                    /* فتح النافذة قبل الطلب حتى لا يحجبها مانع النوافذ المنبثقة.
-                       في تطبيق الجوال لا نفتح نافذة فارغة: أندرويد يحوّلها إلى المتصفح
-                       على صفحة بيضاء (صفحة بحث Google)، فنفتح رابط الطباعة نفسه بعد الإنشاء. */
-                    const win = isNativeApp() ? null : window.open('', '_blank');
-                    if (win) {
-                      try {
-                        win.document.title = 'جارٍ تجهيز المحضر…';
-                        win.document.body.innerHTML =
-                          '<p style="font-family:sans-serif;padding:2rem;text-align:center">جارٍ تجهيز المحضر…</p>';
-                      } catch {
-                        /* نافذة لا تقبل الكتابة — تُترك حتى التنقل */
-                      }
-                    }
                     const res = await run(
                       () => api.post(`/arb/cases/${selected.id}/sessions`, { session_date, place, letterhead }),
                       'أُنشئ المحضر — وقّعه حيًّا ثم ارفع النسخة الموقّعة لقفله.'
                     );
-                    if (!res) {
-                      if (win) win.close();
-                      return false;
-                    }
+                    if (!res) return false;
                     const created = (res.sessions || [])[(res.sessions || []).length - 1];
-                    const url = printUrl(
-                      `/arb/cases/${selected.id}/print/minutes?session=${created?.id || ''}&pages=${pages}&letterhead=${letterhead}`
-                    );
-                    if (win) win.location.href = url;
-                    else window.open(url, '_blank', 'noopener');
+                    /* المعاينة داخل النظام: صفحة الطباعة على خادم المكتب تحتاج
+                       جلسة الجهاز، والمتصفح الخارجي لا يملكها. */
+                    setMinutePreview({
+                      path: `/arb/cases/${selected.id}/print/minutes?session=${created?.id || ''}&pages=${pages}&letterhead=${letterhead}`,
+                      title: `محضر الجلسة ${created?.minute_no || ''}`,
+                    });
                     setMinuteOpen(false);
                     setTab('sessions');
                     return true;
                   }}
+                />
+              )}
+              {minutePreview && (
+                <MinutePrintPreview
+                  path={minutePreview.path}
+                  title={minutePreview.title}
+                  onClose={() => setMinutePreview(null)}
                 />
               )}
 

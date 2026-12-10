@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { api, fileUrl } from '../lib/api';
 import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
 import MinuteLetterheadSelect from './MinuteLetterheadSelect';
+import MinutePrintPreview from './MinutePrintPreview';
 import { uploadBatchId, uploadFileKey } from '../../shared/upload-resume.js';
 
 /**
@@ -97,6 +98,7 @@ export default function MobileSessionTools({
   letterhead,
   onLetterheadChange,
   printHref,
+  updateLetterhead,
   dateText,
   emptyText,
   signedLabel = 'عرض المحضر الموقّع',
@@ -113,6 +115,8 @@ export default function MobileSessionTools({
   letterhead: string;
   onLetterheadChange: (letterhead: string) => void;
   printHref: (session: MobileSessionRow) => string;
+  /** يحفظ ترويسة المحضر لمسودة الجلسة فور اختيارها */
+  updateLetterhead?: (session: MobileSessionRow, letterhead: string) => void | Promise<void>;
   dateText: (session: MobileSessionRow) => string;
   emptyText: string;
   signedLabel?: string;
@@ -136,11 +140,22 @@ export default function MobileSessionTools({
   const [open, setOpen] = useState(!documents?.collapsibleLabel);
   /** آخر جلسة أُنشئت — يبقى زر فتح محضرها ظاهرًا في الصفحة */
   const [created, setCreated] = useState<{ url?: string; label: string } | null>(null);
+  const [preview, setPreview] = useState<{ path: string; title: string } | null>(null);
   const [docFile, setDocFile] = useState<File | undefined>();
   const [docBusy, setDocBusy] = useState(false);
   const docInput = useRef<HTMLInputElement>(null);
 
   const createBlocked = !newSession?.canCreate || Boolean(newSession?.blockedReason);
+
+  /** رابط الطباعة قد يكون مطلقًا (خادم المكتب) — نستخرج مسار API لجلب HTML بالرمز */
+  const apiPath = (url: string) => {
+    try {
+      const parsed = new URL(url, window.location.href);
+      return `${parsed.pathname.replace(/^\/api/, '')}${parsed.search}`;
+    } catch {
+      return url;
+    }
+  };
 
   const createSession = async () => {
     if (!newSession || creating || createBlocked) return;
@@ -298,9 +313,12 @@ export default function MobileSessionTools({
         <div className="ok small arb-minute-link">
           <span>{created.label}</span>
           {created.url && (
-            <a className="btn ghost small" href={created.url} target="_blank" rel="noreferrer">
+            <button
+              className="btn ghost small"
+              onClick={() => setPreview({ path: apiPath(created.url!), title: created.label })}
+            >
               🖨 فتح المحضر
-            </a>
+            </button>
           )}
           <button className="btn ghost small" onClick={() => setCreated(null)}>إخفاء</button>
         </div>
@@ -336,10 +354,20 @@ export default function MobileSessionTools({
               ) : null}
             </div>
           </div>
+          {updateLetterhead && s.status !== 'archived_locked' && (
+            <MinuteLetterheadSelect
+              value={s.minute_letterhead || 'office'}
+              onChange={(value) => updateLetterhead(s, value)}
+              label="ترويسة طباعة المسودة"
+            />
+          )}
           <div className="row-actions">
-            <a className="btn ghost small" href={printHref(s)} target="_blank" rel="noreferrer">
+            <button
+              className="btn ghost small"
+              onClick={() => setPreview({ path: apiPath(printHref(s)), title: `محضر الجلسة ${s.minute_no}` })}
+            >
               🖨 طباعة المحضر ({pages} صفحات)
-            </a>
+            </button>
             {s.minutes_file_key && (signedVisible?.(s) ?? true) && (
               <a className="btn ghost small" href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">
                 {signedLabel}
@@ -350,6 +378,14 @@ export default function MobileSessionTools({
           {renderSessionFooter?.(s)}
         </div>
       ))}
+
+      {preview && (
+        <MinutePrintPreview
+          path={preview.path}
+          title={preview.title}
+          onClose={() => setPreview(null)}
+        />
+      )}
 
       {beforeDocuments}
       {documents &&

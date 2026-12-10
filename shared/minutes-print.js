@@ -690,12 +690,18 @@ export async function minutesPrintHtml({
     <div class="hint">اختر عدد صفحات المحضر من الشاشة قبل الطباعة. كل صفحة تحمل ترويسة المكتب وتذييله.</div>
   </div>
   <script>
-    /* الطباعة الفورية: تُفتح المعاينة وتظهر نافذة الطابعة مباشرة بعد التوليد */
-    window.addEventListener('load', function () {
-      setTimeout(function () {
-        try { window.print(); } catch (e) { /* بعض المتصفحات تمنع الطباعة التلقائية */ }
-      }, 400);
-    });
+    /* الطباعة الفورية لصفحة مستقلة فقط. داخل معاينة النظام (إطار) لا نطبع
+       تلقائيًا؛ للمعاينة زر طباعة خاص بها فلا تظهر نافذة طابعة مزدوجة. */
+    if (window.top === window) {
+      window.addEventListener('load', function () {
+        setTimeout(function () {
+          try { window.print(); } catch (e) { /* بعض المتصفحات تمنع الطباعة التلقائية */ }
+        }, 400);
+      });
+    } else {
+      var actions = document.querySelector('.actions');
+      if (actions) actions.remove();
+    }
   </script>
 </body></html>`;
 }

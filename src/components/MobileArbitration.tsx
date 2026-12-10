@@ -108,6 +108,19 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
     }
   };
 
+  /** تغيير ترويسة مسودة من شاشة الجلسات — يُحفظ فورًا مع الجلسة */
+  const saveSessionLetterhead = async (session: any, value: string) => {
+    if (!selected) return;
+    setError('');
+    try {
+      await api.patch(`/arb/cases/${selected.id}/sessions/${session.id}`, { letterhead: value });
+      await loadCase(selected.id);
+      flash('حُفظت ترويسة المحضر');
+    } catch (e: any) {
+      setError(e?.message || 'تعذر حفظ ترويسة المحضر');
+    }
+  };
+
   const createSession = async (form: { session_date: string; session_time: string; place: string }) => {
     if (!selected) return { ok: false };
     /* معرّفات ما قبل الطلب: قد يصل الطلب للخادم وينشئ الجلسة ثم ينقطع الرد،
@@ -268,6 +281,7 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
                 printHref={(s) =>
                   printUrl(`/arb/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}&letterhead=${s.minute_letterhead || letterhead}`)
                 }
+                updateLetterhead={saveSessionLetterhead}
                 dateText={(s) => String(s.session_date || '')}
                 emptyText="لا جلسات بعد — أنشئ أول جلسة من الأعلى ويُفتح محضرها للطباعة."
                 requiredDoc={{
