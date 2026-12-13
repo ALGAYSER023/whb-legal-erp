@@ -78,16 +78,10 @@ jobs:
           else
             VERSION_NAME="$(node -p "require('./package.json').version")"
           fi
-          # versionCode = العدّاد المشترك android/version-code.txt + رقم التشغيل.
-          # العدّاد يرفعه البناء المحلي (scripts/build-android-release.mjs) فيُضمن أن بناء
-          # CI يتجاوز أي نسخة محلية مثبّتة، ورقم التشغيل يضمن تزايده مع كل بناء CI.
-          # بدون الملف (مستودع قديم) يبقى السلوك السابق: رقم التشغيل وحده.
-          BASELINE="$(tr -dc '0-9' < android/version-code.txt 2>/dev/null || true)"
-          BASELINE="${BASELINE:-0}"
-          VERSION_CODE=$(( BASELINE + GITHUB_RUN_NUMBER ))
-          echo "VERSION_CODE=${VERSION_CODE}" >> "${GITHUB_ENV}"
+          # versionCode يتزايد تلقائيًا من رقم التشغيل (ثابت عند إعادة التشغيل)
+          echo "VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "${GITHUB_ENV}"
           echo "VERSION_NAME=${VERSION_NAME}" >> "${GITHUB_ENV}"
-          echo "الإصدار: ${VERSION_NAME} (versionCode=${VERSION_CODE} = ${BASELINE} + تشغيل ${GITHUB_RUN_NUMBER})"
+          echo "الإصدار: ${VERSION_NAME} (versionCode=${GITHUB_RUN_NUMBER})"
 
       - name: تهيئة JDK 21
         uses: actions/setup-java@v4
