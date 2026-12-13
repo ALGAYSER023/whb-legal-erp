@@ -293,10 +293,18 @@ test('النسخة المعتمدة: تُنزَّل من التخزين ببصم
       title: 'مذكرة اختبار تنزيل المعتمد',
       kind: 'مذكرة دفاع',
       body: '<p>متن المذكرة المعتمدة — فقرة للاختبار.</p>',
+      letterhead_mode: 'official',
     },
   });
   assert.equal(created.status, 201, created.text);
   const draftId = created.data.item.id;
+  assert.equal(created.data.item.letterhead_mode, 'official');
+  const blanked = await api(env, 'PUT', `/api/drafts/${draftId}`, {
+    token: state.adminToken,
+    body: { letterhead_mode: 'blank' },
+  });
+  assert.equal(blanked.status, 200, blanked.text);
+  assert.equal(blanked.data.item.letterhead_mode, 'blank');
 
   // قبل الاعتماد لا توجد نسخة معتمدة
   const premature = await api(env, 'GET', `/api/drafts/${draftId}/approved`, { token: state.adminToken });

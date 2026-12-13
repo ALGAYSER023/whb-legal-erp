@@ -158,7 +158,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
       setValues((s) => ({
         ...s,
         poa_file_key: res.key,
-        poa_file_name: file.name,
+        poa_file_name: res.name,
         poa_file_mime: res.mime,
         poa_file_size: res.size,
       }));
@@ -369,7 +369,7 @@ export default function CaseForm({ initial, def, fields, showFinance, busy, onCa
                     setPriors((rows) =>
                       rows.map((r, j) =>
                         j === i
-                          ? { ...r, file_key: res.key, file_name: file.name, file_mime: res.mime, file_size: res.size }
+                          ? { ...r, file_key: res.key, file_name: res.name, file_mime: res.mime, file_size: res.size }
                           : r
                       )
                     );

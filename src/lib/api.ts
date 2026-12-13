@@ -1,11 +1,17 @@
 import { getDeviceToken, getOfficeTunnelUrl, getServerUrl, isNativeApp, saveServerUrl } from './connection';
 import { getLanguage } from './language';
 import { localEngineEnabled } from './local-engine/boot';
+import { compressImage } from './image-compress';
 
 export type Json = Record<string, any>;
 
+/** تطبيق سطح المكتب: كل الطلبات إلى الخادم المحلي المدمج على نفس الأصل فقط */
+const isDesktopShell = () =>
+  typeof window !== 'undefined' && Boolean((window as any).whbDesktop?.windowControls);
+
 /** في تطبيق أندرويد تُبنى الطلبات على خادم المكتب المحفوظ؛ على الويب تبقى نسبية */
 const apiBase = () => {
+  if (isDesktopShell()) return '/api';
   const server = getServerUrl();
   return server ? `${server}/api` : '/api';
 };
@@ -214,6 +220,24 @@ async function prefetchAccessPaths(paths: Set<string>): Promise<void> {
   applyAccessTokensToDom();
 }
 
+/**
+ * نافذة انتظار تُفتح قبل الطلب حتى لا يحجب مانع النوافذ المنبثقة النافذة النهائية.
+ * في تطبيق الجوال لا نفتح about:blank، لأن أندرويد يفتحه في المتصفح على صفحة بيضاء.
+ */
+export function openWaitingWindow(message: string): Window | null {
+  if (isNativeApp()) return null;
+  const win = window.open('', '_blank');
+  if (win) {
+    try {
+      win.document.title = message;
+      win.document.body.innerHTML = `<p style="font-family:sans-serif;padding:2rem;text-align:center">${message}</p>`;
+    } catch {
+      /* نافذة لا تقبل الكتابة — تُترك حتى التنقل */
+    }
+  }
+  return win;
+}
+
 function openPlaceholder(target: string, features?: string): Window | null {
   if (!nativeWindowOpen) return null;
   const cleanFeatures = String(features || '')
@@ -242,12 +266,7 @@ async function resolveAndOpen(
       placeholder.location.replace(destination);
       return;
     }
-    if (isNativeApp()) {
-      /* في التطبيق نطلب التنقل العلوي: WebViewClient في Capacitor يفتح عنوان
-         خادم المكتب في متصفح الجهاز ويمنع التنقل داخل التطبيق. لا نافذة فارغة. */
-      window.location.assign(destination);
-      return;
-    }
+    /* التنقل العلوي: في التطبيق يفتح WebViewClient عنوان خادم المكتب في متصفح الجهاز. */
     window.location.assign(destination);
   } catch {
     if (placeholder && !placeholder.closed) placeholder.close();
@@ -344,7 +363,8 @@ export const apiCredentials = (): RequestCredentials =>
   getServerUrl() && getDeviceToken() ? 'omit' : 'same-origin';
 
 /** مهلة الطلب — يمنع بقاء زر الدخول «جارٍ الدخول…» بلا نهاية عند تعذّر الوصول للخادم */
-const REQUEST_TIMEOUT_MS = 20000;
+/* كان 20 ثانية: انتظار طويل يوهم بتعطل التطبيق عند العمل دون إنترنت. */
+const REQUEST_TIMEOUT_MS = 8000;
 
 async function request(path: string, init: RequestInit = {}): Promise<any> {
   const token = getDeviceToken();
@@ -359,20 +379,39 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const timeoutError = () =>
-    new Error('انتهت مهلة الاتصال بخادم المكتب — تحقق من عنوان الخادم وأن الهاتف على الشبكة');
+    new Error(
+      isDesktopShell()
+        ? 'تعذّر الوصول إلى الخادم المحلي — يجري إعادة تشغيله تلقائيًا، أعد المحاولة بعد لحظة'
+        : 'تعذّر الوصول إلى الخادم — تحقّق من الاتصال بالإنترنت'
+    );
+  /* سطح المكتب: الخادم المحلي قد يكون في لحظة إعادة تشغيل صامتة — نعيد المحاولة */
+  const fetchWithRetry = async (target: string): Promise<Response> => {
+    const attempts = isDesktopShell() ? 6 : 1;
+    let lastError: any = null;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        return await fetch(target, {
+          credentials: token ? 'omit' : 'same-origin',
+          ...init,
+          signal: controller.signal,
+          headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
+        });
+      } catch (e: any) {
+        lastError = e;
+        if (e?.name === 'AbortError' || attempt === attempts - 1) throw e;
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+    }
+    throw lastError;
+  };
   /* المهلة تشمل جسم الاستجابة أيضًا: انتظار بلا نهاية يُبقي شاشة التحميل معلقة */
   try {
     let res: Response;
     try {
-      res = await fetch(apiBase() + path, {
-        credentials: token ? 'omit' : 'same-origin',
-        ...init,
-        signal: controller.signal,
-        headers: { ...headers, ...((init.headers as Record<string, string>) || {}) },
-      });
+      res = await fetchWithRetry(apiBase() + path);
     } catch (e: any) {
       // خارج شبكة المكتب: نجرب نفق الاتصال المحفوظ من الدعوة ثم نثبته عنوانًا
-      const tunnel = getOfficeTunnelUrl();
+      const tunnel = isDesktopShell() ? '' : getOfficeTunnelUrl();
       if (tunnel && tunnel !== getServerUrl()) {
         try {
           res = await fetch(`${tunnel}/api${path}`, {
@@ -433,7 +472,7 @@ export function isNetworkError(e: unknown): boolean {
   return (
     (typeof TypeError !== 'undefined' && err instanceof TypeError) ||
     (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-    /failed to fetch|networkerror|load failed|network request failed|انتهت مهلة الاتصال/i.test(String(err?.message || ''))
+    /failed to fetch|networkerror|load failed|network request failed|تعذّر الوصول|انتهت مهلة الاتصال/i.test(String(err?.message || ''))
   );
 }
 
@@ -464,10 +503,22 @@ export const api = {
   del: (path: string) => request(path, { method: 'DELETE' }),
   /** رفع ملف؛ مفتاح idempotency يجعل إعادة المحاولة تعيد نفس مفتاح التخزين */
   upload: async (file: File, idempotencyKey?: string) => {
+    /* ضغط الصور عند نقطة واحدة: كل الشاشات تستفيد بلا تغيير */
+    const prepared = await compressImage(file);
     const form = new FormData();
-    form.append('file', file);
+    form.append('file', prepared);
     if (idempotencyKey) form.append('idempotency_key', idempotencyKey);
-    return api.postForm('/files', form) as Promise<{ key: string; size: number; mime: string; deduped?: boolean }>;
+    const result = (await api.postForm('/files', form)) as {
+      key: string;
+      size: number;
+      mime: string;
+      deduped?: boolean;
+    };
+    /* نسخة مشفّرة إلى Drive في الخلفية إن كان الخيار مفعّلًا */
+    void import('./drive-mirror')
+      .then((module) => module.mirrorUploadToDrive(prepared, result.key))
+      .catch(() => undefined);
+    return { ...result, name: prepared.name, originalSize: file.size, compressed: prepared.size < file.size };
   },
   /** رفع نموذج (ملف) إلى مسار API — يستخدم عنوان خادم المكتب على الجوال */
   postForm: async (path: string, form: FormData): Promise<any> => {
@@ -495,8 +546,34 @@ export const api = {
   },
 };
 
+/**
+ * رابط مشاركة لمحضر مطبوع: رمز وصول لأسبوع، لا يصلح إلا لمسار الطباعة نفسه.
+ * يُستخدم في واتساب والبريد، بدل رمز المعاينة القصير (10 دقائق).
+ */
+export async function sharePrintUrl(path: string): Promise<string> {
+  const base = printUrl(path);
+  const url = new URL(base, typeof window !== 'undefined' ? window.location.href : 'http://localhost/');
+  url.searchParams.delete('access_token');
+  const target = `${url.pathname}${url.search}`;
+  const device = getDeviceToken();
+  if (!device) return url.toString();
+  try {
+    const res = await fetch(`${apiBase()}/access-token`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${device}` },
+      body: JSON.stringify({ path: target, share: true }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.token) url.searchParams.set('access_token', String(data.token));
+  } catch {
+    /* يُشارك الرابط بلا رمز: قد يطلبه النظام عند الفتح */
+  }
+  return url.toString();
+}
+
 export const printUrl = (path: string) => {
-  const base = getServerUrl() ? `${getServerUrl()}/api` : '/api';
+  const base = isDesktopShell() || !getServerUrl() ? '/api' : `${getServerUrl()}/api`;
   return withAccessToken(`${base}${path.startsWith('/') ? path : `/${path}`}`);
 };
 

@@ -5,9 +5,9 @@
  * اعتماد النظام. هذه الواجهة تمرّر الملفات فقط (بايتات) ولا ترى أي رمز.
  * النسخة المرفوعة هي ZIP الخادم المشفّر بكلمة السر، ولا يُعاد تشفيرها هنا.
  */
-import { getDesktopBridge, type DesktopDriveFile, type DesktopDriveStatus } from './desktop';
+import { getDesktopBridge, type DesktopDriveFile, type DesktopDriveStatus } from './desktop.ts';
 
-export type { DesktopDriveFile } from './desktop';
+export type { DesktopDriveFile } from './desktop.ts';
 
 export const desktopDriveSupported = (): boolean => Boolean(getDesktopBridge()?.drive);
 

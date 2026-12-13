@@ -9,14 +9,11 @@ import {
   saveDeviceToken,
   setRememberLogin,
 } from '../lib/connection';
-import { ensureOfficeServer } from '../lib/discovery';
 import {
   getOfflineProfile,
   saveOfflineCredential,
   clearOfflineCredential,
-  hasOfflineCredential,
 } from '../lib/offline-auth';
-import { handleInviteUrl } from '../lib/invite';
 import BrandLogo from '../components/BrandLogo';
 import LanguageSwitch from '../components/LanguageSwitch';
 import { useI18n } from '../lib/i18n';
@@ -27,7 +24,7 @@ export default function Login() {
   const { t } = useI18n();
   const native = isNativeApp();
   /* مكتب مستقل على الجهاز: الدخول يجري على محرّك هذا الجهاز بلا بحث عن خادم */
-  const localFirst = localEngineEnabled() && !getServerUrl();
+  const localFirst = localEngineEnabled();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -35,7 +32,6 @@ export default function Login() {
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  const [discovering, setDiscovering] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [office, setOffice] = useState('');
   const [resetOpen, setResetOpen] = useState(false);
@@ -54,18 +50,10 @@ export default function Login() {
         if (profile?.username) setUsername(profile.username);
       })
       .catch(() => undefined);
-    // اكتشاف صامت في الخلفية: لا يمنع المستخدم من الكتابة أو الدخول المحلي.
-    if (localFirst) return () => {
-      alive = false;
-    };
-    setDiscovering(true);
-    ensureOfficeServer((text) => alive && setStatus(text))
-      .then((server) => {
-        if (!alive) return;
-        setStatus(server ? 'تم العثور على خادم المكتب — سجّل الدخول.' : '');
-      })
-      .catch(() => undefined)
-      .finally(() => alive && setDiscovering(false));
+    /*
+     * الجوال يعمل محليًا: لا مسح لشبكة الواي فاي ولا انتظار لخادم المكتب.
+     * «عضو فريق» وضع صريح يحدده المستخدم من شاشة الوضع.
+     */
     return () => {
       alive = false;
     };
@@ -103,16 +91,6 @@ export default function Login() {
           await offlineLogin(name, password);
           return;
         }
-        if (!getServerUrl()) {
-          setStatus('جارٍ البحث عن خادم المكتب…');
-          const offlineReady = await hasOfflineCredential();
-          // من سبق أن دخل على هذا الجهاز لا نُبطئه 12 ثانية في مسح الشبكة:
-          // نمنح الاكتشاف مهلة قصيرة ثم نكمل بالوضع الميداني المحفوظ.
-          await Promise.race([
-            ensureOfficeServer(setStatus),
-            new Promise<string>((resolve) => window.setTimeout(() => resolve(''), offlineReady ? 2200 : 10000)),
-          ]);
-        }
         if (getServerUrl()) {
           try {
             const res = await api.post('/auth/login', { username: name, password, device: true });
@@ -146,7 +124,7 @@ export default function Login() {
       if (isNetworkError(e)) {
         setError(
           native
-            ? 'تعذر الاتصال بخادم المكتب. إن وصلتك دعوة من المكتب فافتح رابطها أولًا؛ وبعد أول دخول ناجح يعمل التطبيق دون إنترنت.'
+            ? 'أول دخول لعضو الفريق يحتاج الإنترنت مرة واحدة لجلب الحساب. بعد ذلك يعمل التطبيق دون إنترنت.'
             : 'تعذر الوصول إلى خادم المكتب — تأكد أن الخادم يعمل وأن الجهاز على الشبكة.'
         );
       } else {
@@ -168,8 +146,7 @@ export default function Login() {
         {office && <p className="muted">{office}</p>}
         {native ? (
           <p className="muted small">
-            أدخل اسم المستخدم وكلمة المرور التي وضعتها عند فتح الدعوة. إن وصلتك دعوة المكتب من واتساب فسيكون
-            الاتصال محفوظًا تلقائيًا، ويعمل الدخول من المنزل أو المحكمة حتى لو كان خادم المكتب مغلقًا.
+            أدخل اسم المستخدم وكلمة المرور اللذين عيّنهما لك مدير المكتب. بعد أول دخول يعمل التطبيق دون إنترنت.
           </p>
         ) : (
           <p className="muted small">سجّل الدخول باسم المستخدم وكلمة المرور التي وضعتها عند فتح دعوة المكتب.</p>
@@ -224,7 +201,7 @@ export default function Login() {
 
         {status && (
           <div className="login-status muted small">
-            {discovering ? <Loader2 size={14} className="spin" /> : <Wifi size={14} />}
+            {busy ? <Loader2 size={14} className="spin" /> : <Wifi size={14} />}
             <span>{status}</span>
           </div>
         )}
@@ -268,23 +245,6 @@ export default function Login() {
                   <WifiOff size={14} />
                   فتح إعدادات الاتصال اليدوية
                 </Link>
-                <button
-                  type="button"
-                  className="btn ghost small"
-                  onClick={async () => {
-                    setError('');
-                    try {
-                      const text = await navigator.clipboard.readText();
-                      const applied = await handleInviteUrl(text);
-                      if (!applied) throw new Error('الحافظة لا تحتوي رابط دعوة صالحًا');
-                      setStatus('حُفظت الدعوة — أكمل فيها بوضع كلمة مرورك.');
-                    } catch (e: any) {
-                      setError(e?.message || 'تعذرت قراءة رابط الدعوة من الحافظة');
-                    }
-                  }}
-                >
-                  لصق رابط الدعوة من الحافظة
-                </button>
               </div>
             )}
           </div>

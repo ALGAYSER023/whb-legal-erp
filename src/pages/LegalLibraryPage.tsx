@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, printUrl, uiLocale } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
-import { DEADLINE_RULES, LIB_CATEGORIES, LIB_SOURCES, JUDICIAL_SERVICES } from '../../shared/legal-library.js';
+import { DEADLINE_RULES, LIB_SECTIONS, LIB_SOURCES, JUDICIAL_SERVICES } from '../../shared/legal-library.js';
 
 /**
- * المكتبة القانونية الذكية: فهرس شجري، بحث عربي فوري، عارض المواد بالإسناد
- * الرسمي، السوابق المرتبطة، حاسبة المدد، المزامنة من المصادر المعتمدة،
- * وبوابة الخدمات القضائية — تعمل كاملة بلا إنترنت بعد التغذية أو المزامنة.
+ * المكتبة القانونية الذكية: شجرة هرمية بثمانية أقسام وفروعها، رفع متعدد
+ * الملفات إلى الفرع المختار، مكتبة أساسية مدمجة محمية، عارض قراءة كامل
+ * بالأبواب والفصول والمواد، وتصدير حزمة Seed لحزمة التثبيت.
  */
 
 type AnyRow = Record<string, any>;
@@ -39,21 +39,31 @@ export default function LegalLibraryPage() {
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<AnyRow | null>(null);
   const [searching, setSearching] = useState(false);
-  const [filter, setFilter] = useState<{ category?: string; doc?: string; label?: string }>({});
+  const [filter, setFilter] = useState<{ section?: string; category?: string; doc?: string; label?: string }>({});
   const [article, setArticle] = useState<AnyRow | null>(null);
+  const [docReader, setDocReader] = useState<AnyRow | null>(null);
+  const [readerQuery, setReaderQuery] = useState('');
   const [favorites, setFavorites] = useState<AnyRow[]>([]);
   const [syncStatus, setSyncStatus] = useState<AnyRow | null>(null);
   const [syncBusy, setSyncBusy] = useState('');
   const [syncResult, setSyncResult] = useState('');
+  const [keywordsDraft, setKeywordsDraft] = useState('');
+  const [savingKeywords, setSavingKeywords] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadSection, setUploadSection] = useState(LIB_SECTIONS[0].key);
+  const [uploadBranch, setUploadBranch] = useState(LIB_SECTIONS[0].branches[0].key);
+  const [uploadKind, setUploadKind] = useState('كتاب');
+  const [uploadBuiltin, setUploadBuiltin] = useState(false);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const flash = (text: string) => {
     setMessage(text);
     setError('');
-    window.setTimeout(() => setMessage(''), 5000);
+    window.setTimeout(() => setMessage(''), 6000);
   };
   const warn = (e: any) => setError(String(e?.message || e));
 
@@ -94,11 +104,54 @@ export default function LegalLibraryPage() {
     return () => window.clearTimeout(timer);
   }, [query, filter]);
 
+  useEffect(() => {
+    setKeywordsDraft(String(article?.keywords || ''));
+  }, [article]);
+
+  const saveKeywords = async () => {
+    if (!article) return;
+    setSavingKeywords(true);
+    try {
+      const res = await api.post(`/lib/articles/${article.id}/keywords`, { keywords: keywordsDraft });
+      setArticle((a) => (a ? { ...a, keywords: res.keywords } : a));
+      flash('حُفظت الكلمات المفتاحية وأُعيدت فهرسة المادة.');
+    } catch (e) {
+      warn(e);
+    } finally {
+      setSavingKeywords(false);
+    }
+  };
+
   const openArticle = async (id: string) => {
     try {
       const row = await api.get(`/lib/articles/${id}`);
       setArticle(row);
+      setDocReader(null);
       setTab('library');
+    } catch (e) {
+      warn(e);
+    }
+  };
+
+  const openDocument = async (id: string) => {
+    try {
+      const row = await api.get(`/lib/documents/${id}`);
+      setDocReader(row);
+      setArticle(null);
+      setReaderQuery('');
+      setTab('library');
+    } catch (e) {
+      warn(e);
+    }
+  };
+
+  const removeDocument = async (doc: AnyRow) => {
+    if (!window.confirm(`حذف «${doc.title}» من مكتبة المكتب؟`)) return;
+    try {
+      await api.del(`/lib/documents/${doc.id}`);
+      flash('حُذف المستند من مكتبة المكتب.');
+      if (docReader?.id === doc.id) setDocReader(null);
+      loadTree();
     } catch (e) {
       warn(e);
     }
@@ -114,15 +167,37 @@ export default function LegalLibraryPage() {
     }
   };
 
-  const copyCitation = async () => {
-    if (!article) return;
-    const payload = `${article.body}\n\nالإسناد: ${article.citation}`;
+  const copyText = async (payload: string, note: string) => {
     try {
       await navigator.clipboard.writeText(payload);
-      flash('نُسخ النص مع الإسناد الرسمي.');
+      flash(note);
     } catch {
       warn('تعذّر النسخ إلى الحافظة — انسخ النص يدويًا.');
     }
+  };
+
+  const copyCitation = () => {
+    if (!article) return;
+    void copyText(`${article.body}\n\nالإسناد: ${article.citation}`, 'نُسخ النص مع الإسناد الرسمي.');
+  };
+
+  const docCitation = (doc: AnyRow) =>
+    `${doc.title}${doc.edition ? ` — ${doc.edition}` : ''}${doc.source ? ` — ${doc.source}` : ''}`;
+
+  const copyDocument = () => {
+    if (!docReader) return;
+    const body = (docReader.articles || [])
+      .map((a: AnyRow) => `${a.chapter ? `${a.chapter}\n` : ''}المادة (${a.number})${a.title ? ` — ${a.title}` : ''}\n${a.body}`)
+      .join('\n\n');
+    void copyText(`${body}\n\nالإسناد: ${docCitation(docReader)}`, 'نُسخ نص المستند كاملًا مع الإسناد.');
+  };
+
+  const copyArticleFromDoc = (a: AnyRow) => {
+    if (!docReader) return;
+    void copyText(
+      `${a.chapter ? `${a.chapter}\n` : ''}المادة (${a.number})${a.title ? ` — ${a.title}` : ''}\n${a.body}\n\nالإسناد: ${a.number} من ${docCitation(docReader)}`,
+      'نُسخت المادة مع الإسناد الرسمي.'
+    );
   };
 
   const runSync = async (sourceKey = '') => {
@@ -144,18 +219,42 @@ export default function LegalLibraryPage() {
     }
   };
 
-  const uploadBook = async (file: File | undefined) => {
-    if (!file) return;
+  const activeSection = useMemo(
+    () => LIB_SECTIONS.find((s) => s.key === uploadSection) || LIB_SECTIONS[0],
+    [uploadSection]
+  );
+
+  const pickSection = (key: string) => {
+    const section = LIB_SECTIONS.find((s) => s.key === key) || LIB_SECTIONS[0];
+    setUploadSection(section.key);
+    setUploadBranch(section.branches[0].key);
+  };
+
+  const uploadBooks = async () => {
+    if (!uploadFiles.length) {
+      warn('اختر ملفًا واحدًا على الأقل.');
+      return;
+    }
     setUploading(true);
     try {
       const form = new FormData();
-      form.append('file', file);
-      form.append('title', file.name.replace(/\.pdf$/i, ''));
-      form.append('category', filter.category || 'legislation');
+      form.append('section', uploadSection);
+      form.append('branch', uploadBranch);
+      form.append('kind', uploadKind);
+      form.append('is_builtin', uploadBuiltin ? '1' : '0');
+      for (const file of uploadFiles) form.append('files', file);
       const res = await api.postForm('/lib/upload', form);
-      flash(`استُورد «${file.name}» وفُهرست ${res.articles} مادة.`);
-      loadTree();
+      const list = res.results || [res];
+      const done = list.filter((r: AnyRow) => r.doc_id);
+      const failed = list.filter((r: AnyRow) => r.error);
+      flash(
+        `استُورد ${done.length} ملفًا وفُهرست ${done.reduce((n: number, r: AnyRow) => n + Number(r.articles || 0), 0)} مادة داخل الفرع.` +
+          (failed.length ? ` تعذّر ${failed.length}.` : '')
+      );
+      setUploadOpen(false);
+      setUploadFiles([]);
       if (fileRef.current) fileRef.current.value = '';
+      loadTree();
     } catch (e) {
       warn(e);
     } finally {
@@ -165,20 +264,54 @@ export default function LegalLibraryPage() {
 
   const activeDoc = useMemo(() => {
     if (!tree || !filter.doc) return null;
-    for (const c of tree.categories || []) {
-      const doc = (c.documents || []).find((d: AnyRow) => d.id === filter.doc);
-      if (doc) return doc;
+    for (const s of tree.sections || []) {
+      for (const b of s.branches || []) {
+        const doc = (b.documents || []).find((d: AnyRow) => d.id === filter.doc);
+        if (doc) return doc;
+      }
     }
     return null;
   }, [tree, filter.doc]);
+
+  const readerGroups = useMemo(() => {
+    const needle = readerQuery.trim();
+    const list = (docReader?.articles || []).filter((a: AnyRow) => {
+      if (!needle) return true;
+      return `${a.number} ${a.title || ''} ${a.body || ''} ${a.chapter || ''}`.includes(needle);
+    });
+    const groups: { chapter: string; articles: AnyRow[] }[] = [];
+    for (const a of list) {
+      const chapter = a.chapter || 'نص المستند';
+      let group = groups.find((g) => g.chapter === chapter);
+      if (!group) {
+        group = { chapter, articles: [] };
+        groups.push(group);
+      }
+      group.articles.push(a);
+    }
+    return groups;
+  }, [docReader, readerQuery]);
+
+  const searchHits = found ? found.results || [] : [];
+  const resultCard = (r: AnyRow) => (
+    <button key={r.id} className="lib-result" data-article-id={r.id} onClick={() => openArticle(r.id)}>
+      <div className="lib-result-head">
+        <strong data-no-translate>{r.number}</strong>
+        <span data-no-translate>{r.title}</span>
+        <span className="pill" data-no-translate>{r.category}</span>
+      </div>
+      <div className="lib-snippet" data-no-translate dangerouslySetInnerHTML={{ __html: r.snippet }} />
+      <span className="muted small" data-no-translate>{r.citation}</span>
+    </button>
+  );
 
   return (
     <div className="stack lib-page">
       <section className="page-intro">
         <h2>المكتبة القانونية</h2>
         <p className="muted">
-          تشريعات وقواعد قضائية وتعليقات ونماذج مفهرسة نصيًا تعمل بلا إنترنت، مع بحث عربي فائق، وحاسبة مواعيد، وربط مباشر
-          بأرشيف المكتب وبمحرر المذكرات. الترويسة والاسم في كل مطبوعة من إعدادات المكتب.
+          ثمانية أقسام رئيسية بفروعها التخصصية، تُرفع إليها الكتب والملفات دفعة واحدة وتُفهرس تلقائيًا. عارض قراءة كامل
+          بالأبواب والفصول والمواد، ومكتبة أساسية مدمجة تعمل بلا إنترنت، وتصدير حزمة Seed لحزمة التثبيت.
         </p>
       </section>
 
@@ -232,7 +365,15 @@ export default function LegalLibraryPage() {
                 </button>
               )}
             </div>
-            <div className="lib-quick">
+                            {found && (found.expanded || []).length > 0 && (
+                  <div className="lib-expanded">
+                    <span className="muted small">وُسّع البحث بمرادفات:</span>
+                    {(found.expanded || []).slice(0, 12).map((w: string) => (
+                      <span key={w} className="chip" data-no-translate>{w}</span>
+                    ))}
+                  </div>
+                )}
+                <div className="lib-quick">
               {['ميعاد الاستئناف', 'إيداع حكم التحكيم', 'النفقة', 'قواعد قضائية', 'نموذج عقد بيع', 'المعجم'].map((hint) => (
                 <button key={hint} className="chip" onClick={() => setQuery(hint)}>
                   {hint}
@@ -242,39 +383,53 @@ export default function LegalLibraryPage() {
           </section>
 
           <div className="lib-grid">
-            {/* الفهرس الشجري */}
+            {/* الشجرة الهرمية */}
             <aside className="lib-col lib-tree">
-              <h3>فهرس المكتبة</h3>
+              <h3>شجرة المكتبة</h3>
               {!tree && <p className="muted small">جارٍ التحميل…</p>}
-              {(tree?.categories || []).map((c: AnyRow) => (
-                <details key={c.key} className="lib-cat" open={filter.category === c.key}>
-                  <summary onClick={() => setFilter({ category: c.key, label: c.name })}>
-                    <span>{c.icon}</span> <span data-no-translate>{c.name}</span>
-                    <span className="muted small">({c.count})</span>
+              {(tree?.sections || []).map((s: AnyRow) => (
+                <details key={s.key} className="lib-section" open={filter.section === s.key}>
+                  <summary>
+                    <span>{s.icon}</span> <span data-no-translate>{s.name}</span>
+                    <span className="muted small">({s.count})</span>
                   </summary>
-                  {(c.documents || []).map((d: AnyRow) => (
-                    <button
-                      key={d.id}
-                      className={`lib-doc${filter.doc === d.id ? ' active' : ''}`}
-                      onClick={() => setFilter({ category: c.key, doc: d.id, label: d.title })}
-                    >
-                      <span data-no-translate>{d.title}</span>
-                      <span className="muted small">{articlesCount(d.article_count)}</span>
-                    </button>
+                  {(s.branches || []).map((b: AnyRow) => (
+                    <details key={b.key} className="lib-branch" open={filter.category === b.key}>
+                      <summary
+                        onClick={() => setFilter({ section: s.key, category: b.key, label: b.name })}
+                      >
+                        <span data-no-translate>{b.name}</span>
+                        <span className="muted small">({b.count})</span>
+                      </summary>
+                      {(b.documents || []).map((d: AnyRow) => (
+                        <div key={d.id} className={`lib-doc-row${filter.doc === d.id ? ' active' : ''}`}>
+                          <button className="lib-doc" onClick={() => openDocument(d.id)}>
+                            <span data-no-translate>{d.title}</span>
+                            <span className="muted small">
+                              {articlesCount(d.article_count)}
+                              {Number(d.is_builtin) === 1 ? ' · مدمج' : ''}
+                            </span>
+                          </button>
+                          {canWrite && Number(d.is_builtin) !== 1 && (
+                            <button className="lib-doc-del" title="حذف المستند" onClick={() => removeDocument(d)}>
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </details>
                   ))}
                 </details>
               ))}
 
               <div className="lib-upload">
-                <h4>رفع كتاب أو PDF</h4>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="application/pdf,text/plain"
-                  disabled={!canWrite || uploading}
-                  onChange={(e) => uploadBook(e.target.files?.[0])}
-                />
-                <p className="muted small">يُستخرج النص ويُفهرس تلقائيًا داخل المكتبة (PDF أو نص).</p>
+                <h4>رفع كتاب أو ملفات</h4>
+                <button className="btn primary small" disabled={!canWrite} onClick={() => setUploadOpen(true)}>
+                  ⬆ رفع ملفات إلى فرع محدد
+                </button>
+                <p className="muted small">
+                  اختر القسم الرئيسي ثم الفرع التخصصي، وارفع عشرات الملفات (PDF / DOCX / TXT) دفعة واحدة.
+                </p>
               </div>
 
               <div className="lib-sync">
@@ -297,27 +452,85 @@ export default function LegalLibraryPage() {
                   </div>
                 ))}
                 {syncResult && <pre className="lib-sync-result">{syncResult}</pre>}
+                {isAdmin && (
+                  <a className="btn ghost small" href={printUrl('/lib/export/seed')} download>
+                    ⬇ تصدير المكتبة الأساسية المدمجة (Export Core Library Seed)
+                  </a>
+                )}
               </div>
             </aside>
 
             {/* العارض */}
             <main className="lib-col lib-viewer">
-              {!article && !found && (
+              {!article && !docReader && !found && (
                 <section className="card lib-empty">
-                  <h3>اختر مادة أو ابدأ بالبحث</h3>
+                  <h3>اختر فرعًا أو ابدأ بالبحث</h3>
                   <p className="muted small">
-                    المكتبة مدمجة مع أرشيف المكتب: تظهر هنا السوابق القضائية التي استندت إلى النص، وتُدرج المادة في المذكرة
-                    بإسنادها الرسمي.
+                    تنقسم المكتبة إلى ثمانية أقسام رئيسية يتفرع منها التخصصات. انقر أي مستند لفتح عارض القراءة الكامل
+                    بأبوابه وفصوله ومواده.
                   </p>
                   <p className="muted small">
                     {language === 'en'
-                      ? `${(tree?.articles || 0).toLocaleString(uiLocale())} articles and principles in ${(tree?.documents || 0).toLocaleString(uiLocale())} documents.`
-                      : `${(tree?.articles || 0).toLocaleString(uiLocale())} مادة ومبدأ في ${tree?.documents || 0} مستندًا.`}
+                      ? `${(tree?.articles || 0).toLocaleString(uiLocale())} articles in ${tree?.documents || 0} documents.`
+                      : `${(tree?.articles || 0).toLocaleString(uiLocale())} مادة ومبدأ في ${tree?.documents || 0} مستندًا — منها ${tree?.builtin || 0} مستندًا مدمجًا.`}
                   </p>
                 </section>
               )}
 
-              {!article && found && (
+              {/* عارض المستند الكامل */}
+              {docReader && (
+                <section className="card lib-reader">
+                  <div className="module-head">
+                    <div>
+                      <h3 data-no-translate>{docReader.title}</h3>
+                      <span className="muted small" data-no-translate>
+                        {docReader.category}
+                        {docReader.edition ? ` · ${docReader.edition}` : ''}
+                        {Number(docReader.is_builtin) === 1 ? ' · مكتبة أساسية مدمجة' : ''}
+                      </span>
+                    </div>
+                    <div className="lib-reader-actions">
+                      <button className="btn primary small" onClick={copyDocument}>
+                        📋 نسخ النص مع الإسناد الرسمي
+                      </button>
+                      <button className="btn ghost small" onClick={() => setDocReader(null)}>
+                        ✕ إغلاق
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    className="lib-reader-search"
+                    value={readerQuery}
+                    onChange={(e) => setReaderQuery(e.target.value)}
+                    placeholder="بحث فوري داخل هذا المستند…"
+                  />
+                  <div className="muted small">
+                    {readerGroups.reduce((n, g) => n + g.articles.length, 0)} مادة في {readerGroups.length} بابًا/فصلًا
+                  </div>
+                  {readerGroups.map((group) => (
+                    <div key={group.chapter} className="lib-reader-chapter">
+                      <h4 data-no-translate>{group.chapter}</h4>
+                      {group.articles.map((a: AnyRow) => (
+                        <article key={a.id} className="lib-reader-article">
+                          <div className="lib-reader-article-head">
+                            <strong data-no-translate>{a.number}</strong>
+                            <span data-no-translate>{a.title}</span>
+                            <button className="btn ghost small" onClick={() => copyArticleFromDoc(a)}>
+                              نسخ مع الإسناد
+                            </button>
+                          </div>
+                          <p data-no-translate>{a.body}</p>
+                        </article>
+                      ))}
+                    </div>
+                  ))}
+                  <p className="muted small lib-disclaimer">
+                    النصوص المدمجة محررة للاسترشاد السريع، وتُعتمد النسخة الرسمية بعد المزامنة أو رفع الأصل.
+                  </p>
+                </section>
+              )}
+
+              {!docReader && found && !article && (
                 <section className="card">
                   <div className="module-head">
                     <h3>نتائج البحث</h3>
@@ -329,24 +542,25 @@ export default function LegalLibraryPage() {
                         : resultsCount(found.total)}
                     </span>
                   </div>
-                  {!found.results.length && <p className="muted">لا نتائج مطابقة — جرّب صيغة أخرى أو جذر الكلمة.</p>}
-                  <div className="lib-results">
-                    {found.results.map((r: AnyRow) => (
-                      <button key={r.id} className="lib-result" data-article-id={r.id} onClick={() => openArticle(r.id)}>
-                        <div className="lib-result-head">
-                          <strong data-no-translate>{r.number}</strong>
-                          <span data-no-translate>{r.title}</span>
-                          <span className="pill" data-no-translate>{r.category}</span>
-                        </div>
-                        <div className="lib-snippet" data-no-translate dangerouslySetInnerHTML={{ __html: r.snippet }} />
-                        <span className="muted small" data-no-translate>{r.citation}</span>
-                      </button>
-                    ))}
-                  </div>
+                  {!searchHits.length && <p className="muted">لا نتائج مطابقة — جرّب صيغة أخرى أو جذر الكلمة.</p>}
+                  {(found.groups || []).length > 0 ? (
+                    <div className="lib-groups">
+                      {(found.groups || []).map((g: AnyRow) => (
+                        <section key={g.key} className="lib-group">
+                          <h4>
+                            {g.title} <span className="muted small">({g.count})</span>
+                          </h4>
+                          <div className="lib-results">{g.results.map(resultCard)}</div>
+                        </section>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="lib-results">{searchHits.map(resultCard)}</div>
+                  )}
                 </section>
               )}
 
-              {article && (
+              {article && !docReader && (
                 <section className="card lib-article">
                   <div className="module-head">
                     <h3 data-no-translate={article.title ? true : undefined}>
@@ -361,13 +575,33 @@ export default function LegalLibraryPage() {
                       {article.edition ? ` · ${article.edition}` : ''}
                     </span>
                   </div>
+                  {article.chapter && <p className="muted small" data-no-translate>{article.chapter}</p>}
                   <div className="lib-body" data-no-translate>{article.body}</div>
+                  {canWrite && (
+                    <div className="lib-keywords">
+                      <label className="small">
+                        الكلمات المفتاحية والمرادفات (تعديل للمحررين)
+                        <textarea
+                          value={keywordsDraft}
+                          rows={2}
+                          onChange={(e) => setKeywordsDraft(e.target.value)}
+                          placeholder="أضف كلمات شعبية وقانونية مخصصة لهذه المادة…"
+                        />
+                      </label>
+                      <button className="btn ghost small" disabled={savingKeywords} onClick={saveKeywords}>
+                        {savingKeywords ? 'جارٍ الحفظ…' : 'حفظ الكلمات وإعادة الفهرسة'}
+                      </button>
+                    </div>
+                  )}
                   <div className="lib-actions">
                     <button className="btn primary small" onClick={copyCitation}>
                       📋 نسخ النص مع الإسناد الرسمي
                     </button>
                     <button className="btn ghost small" onClick={() => toggleFavorite(article)}>
                       {article.favorite ? '★ في المفضلة' : '☆ أضف إلى المفضلة'}
+                    </button>
+                    <button className="btn ghost small" onClick={() => openDocument(article.doc_id)}>
+                      📖 عارض المستند كاملًا
                     </button>
                     <a className="btn ghost small" href={printUrl(`/lib/articles/${article.id}/print`)} target="_blank" rel="noreferrer">
                       🖨 طباعة بترويسة المكتب
@@ -391,7 +625,7 @@ export default function LegalLibraryPage() {
             {/* المرتبط والمدد */}
             <aside className="lib-col lib-side">
               <DeadlineCalculator />
-              {article && (
+              {article && !docReader && (
                 <>
                   <section className="card sunnah-card">
                     <h4>مواد مرتبطة</h4>
@@ -421,12 +655,8 @@ export default function LegalLibraryPage() {
                   <p className="small" data-no-translate>{activeDoc.title}</p>
                   <p className="muted small">
                     <span data-no-translate>{activeDoc.edition || activeDoc.kind}</span> · {articlesCount(activeDoc.article_count)} ·{' '}
-                    {language === 'en'
-                      ? activeDoc.origin === 'seed'
-                        ? 'seeded content'
-                        : activeDoc.origin === 'sync'
-                          ? 'synced source'
-                          : 'manual upload'
+                    {Number(activeDoc.is_builtin) === 1
+                      ? 'مكتبة أساسية مدمجة'
                       : activeDoc.origin === 'seed'
                         ? 'تغذية أساسية'
                         : activeDoc.origin === 'sync'
@@ -438,6 +668,82 @@ export default function LegalLibraryPage() {
             </aside>
           </div>
         </>
+      )}
+
+      {/* نافذة الرفع المتعدد */}
+      {uploadOpen && (
+        <div className="lib-modal-backdrop" onClick={() => !uploading && setUploadOpen(false)}>
+          <div className="card lib-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="module-head">
+              <h3>رفع كتاب أو ملفات (PDF / DOCX / TXT)</h3>
+              <button className="btn ghost small" disabled={uploading} onClick={() => setUploadOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="lib-upload-form">
+              <label>
+                القسم الرئيسي
+                <select value={uploadSection} onChange={(e) => pickSection(e.target.value)}>
+                  {LIB_SECTIONS.map((s) => (
+                    <option key={s.key} value={s.key}>
+                      {s.icon} {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                الفرع التخصصي
+                <select value={uploadBranch} onChange={(e) => setUploadBranch(e.target.value)}>
+                  {activeSection.branches.map((b) => (
+                    <option key={b.key} value={b.key}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                نوع المحتوى
+                <select value={uploadBuiltin ? '1' : '0'} onChange={(e) => setUploadBuiltin(e.target.value === '1')}>
+                  <option value="0">مراجع المكتب الخاصة (قابلة للحذف)</option>
+                  <option value="1">مكتبة أساسية ثابتة مدمجة (لا تُحذف من العميل)</option>
+                </select>
+              </label>
+              <label>
+                نوع المستند
+                <select value={uploadKind} onChange={(e) => setUploadKind(e.target.value)}>
+                  {['كتاب', 'قانون', 'لائحة', 'قواعد قضائية', 'دراسة', 'نموذج', 'دليل دعوى', 'تعليق فقهي', 'مصطلح'].map((k) => (
+                    <option key={k} value={k}>{k}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="lib-upload-files">
+                الملفات (اختيار متعدد — عشرات الملفات)
+                <input
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,.docx,.doc,.txt,application/pdf,text/plain"
+                  disabled={uploading}
+                  onChange={(e) => setUploadFiles(Array.from(e.target.files || []))}
+                />
+              </label>
+              {uploadFiles.length > 0 && (
+                <p className="muted small" data-no-translate>
+                  {uploadFiles.length} ملفًا: {uploadFiles.slice(0, 4).map((f) => f.name).join('، ')}
+                  {uploadFiles.length > 4 ? '…' : ''}
+                </p>
+              )}
+            </div>
+            <div className="lib-actions">
+              <button className="btn primary" disabled={uploading || !uploadFiles.length} onClick={uploadBooks}>
+                {uploading ? 'جارٍ الرفع والفهرسة…' : `رفع وفهرسة (${uploadFiles.length})`}
+              </button>
+              <button className="btn ghost" disabled={uploading} onClick={() => setUploadOpen(false)}>
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -540,12 +846,19 @@ function ServicesTab() {
         </section>
       </div>
       <section className="card arb-card">
-        <h3>تصنيفات المكتبة</h3>
-        <div className="lib-cat-grid">
-          {LIB_CATEGORIES.map((c: AnyRow) => (
-            <span key={c.key} className="chip">
-              {c.icon} {c.name}
-            </span>
+        <h3>شجرة تصنيفات المكتبة</h3>
+        <div className="lib-section-grid">
+          {LIB_SECTIONS.map((s) => (
+            <div key={s.key} className="lib-section-card">
+              <strong>
+                {s.icon} {s.name}
+              </strong>
+              <ul>
+                {s.branches.map((b) => (
+                  <li key={b.key}>{b.name}</li>
+                ))}
+              </ul>
+            </div>
           ))}
         </div>
       </section>

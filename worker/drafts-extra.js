@@ -8,6 +8,71 @@
 import { esc, readOffice, htmlResponse, letterheadDocumentHtml, sanitizeDocumentHtml } from './letterhead.js';
 import { docxResponse } from './draft-docx.js';
 import { buildDraftPdf } from './pdf-draft.js';
+import { archiveClientEntry, ensureClientArchiveSchema } from './client-archive.js';
+
+const LETTERHEAD_MODES = ['office', 'official', 'blank'];
+const cleanMode = (value, fallback = 'office') =>
+  LETTERHEAD_MODES.includes(String(value)) ? String(value) : fallback;
+
+/** يربط المذكرة بملف الموكل وأرشيف القضية — لا يُفشل الحفظ إن تعذّر */
+async function linkDraftToArchive(env, user, draft, pdf = null) {
+  if (!draft?.client_id) return;
+  try {
+    await ensureClientArchiveSchema(env);
+    await archiveClientEntry(env, user, {
+      clientId: draft.client_id,
+      kind: 'document',
+      refId: String(draft.id),
+      title: `${draft.kind || 'مستند'} — ${draft.title || ''}`.slice(0, 300),
+      caseNumber: draft.case_number || null,
+      happenedAt: String(draft.updated_at || draft.created_at || '').slice(0, 10),
+      fileKey: pdf?.fileKey || null,
+      fileName: pdf?.fileName || null,
+      fileMime: pdf?.fileMime || null,
+      fileSize: pdf?.fileSize || 0,
+    });
+  } catch {
+    /* الربط مساعد — المستند محفوظ */
+  }
+}
+
+/** نسخة PDF من المستند في ملف القضية عند الاعتماد */
+async function attachApprovedToCase(env, user, draft, pdf, sha256) {
+  if (!draft?.case_id || !draft?.client_id || !pdf?.key) return;
+  try {
+    const existing = await env.DB.prepare(
+      "SELECT id FROM case_documents WHERE case_id = ? AND file_key = ? LIMIT 1"
+    )
+      .bind(draft.case_id, pdf.key)
+      .first();
+    if (existing) return;
+    await env.DB.prepare(
+      `INSERT INTO case_documents
+         (id, case_id, client_id, category, title, description, file_key, file_name, mime, size,
+          file_hash, uploaded_by, uploader_role, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+      .bind(
+        crypto.randomUUID(),
+        draft.case_id,
+        draft.client_id,
+        'مذكرة/عريضة',
+        `${draft.kind || 'مستند'} — ${draft.title || ''}`.slice(0, 200),
+        `النسخة المعتمدة v${draft.version || 1} — ${draft.case_number || ''}`.slice(0, 500),
+        pdf.key,
+        pdf.name || 'draft.pdf',
+        'application/pdf',
+        pdf.size || 0,
+        sha256 || null,
+        user.id,
+        user.role || null,
+        nowIso()
+      )
+      .run();
+  } catch {
+    /* نسخة الملف مساعدة — الاعتماد قائم */
+  }
+}
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -37,7 +102,7 @@ const uuid = () => crypto.randomUUID();
 const DRAFT_KINDS = ['عريضة دعوى', 'مذكرة دفاع', 'إنذار قانوني', 'طلب/التماس', 'مراسلة', 'أخرى'];
 
 const DRAFT_FIELDS = `d.id, d.case_id, d.client_id, d.kind, d.title, d.body,
-  d.library_refs, d.version, d.parent_id, d.locked,
+  d.library_refs, d.letterhead_mode, d.version, d.parent_id, d.locked,
   d.approved_by_name, d.approved_at,
   d.approved_sha256,
   d.approval_requested_at, d.returned_reason, d.returned_by_name, d.returned_at,
@@ -74,7 +139,11 @@ function hydrateDraft(row) {
   } catch {
     refs = [];
   }
-  return { ...row, library_refs: Array.isArray(refs) ? refs : [] };
+  return {
+    ...row,
+    library_refs: Array.isArray(refs) ? refs : [],
+    letterhead_mode: cleanMode(row.letterhead_mode),
+  };
 }
 
 
@@ -310,6 +379,8 @@ function printHtml(draft, office, { autoPrint = false } = {}) {
     /* الترويسة الموحّدة: المرجع ورقم القضية وتاريخ الطباعة */
     reference: draft.case_number || ref,
     date: today,
+    headerMode: cleanMode(draft.letterhead_mode),
+    official: { court: draft.court || '' },
   });
 }
 
@@ -478,7 +549,10 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
       approved_by_name: user.name || user.username,
       approved_at: at,
     };
-    const pdfBytes = await buildDraftPdf(snapshot, office, { creationDate: at });
+    const pdfBytes = await buildDraftPdf(snapshot, office, {
+      creationDate: at,
+      headerMode: cleanMode(snapshot.letterhead_mode),
+    });
     const sha256 = await sha256Hex(pdfBytes);
     const pdfKey = `drafts/approved/${id}-v${current.version || 1}-${uuid()}.pdf`;
     let stored = false;
@@ -523,6 +597,15 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
       throw e;
     }
     const item = hydrateDraft(await getDraft(env, id));
+    // ربط تلقائي: نسخة PDF في ملف القضية وفي أرشيف الموكل
+    const pdfName = `${item.kind || 'مستند'}-${item.title || ''}-v${item.version || 1}.pdf`.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120);
+    await attachApprovedToCase(env, user, item, { key: pdfKey, name: pdfName, size: pdfBytes.length }, sha256);
+    await linkDraftToArchive(env, user, item, {
+      fileKey: pdfKey,
+      fileName: pdfName,
+      fileMime: 'application/pdf',
+      fileSize: pdfBytes.length,
+    });
     if (current.created_by && current.created_by !== user.id) {
       await notifyUser(
         env,
@@ -590,8 +673,8 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO case_drafts
-          (id, case_id, client_id, kind, title, body, library_refs, version, parent_id, locked, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
+          (id, case_id, client_id, kind, title, body, library_refs, letterhead_mode, version, parent_id, locked, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
       ).bind(
         nextId,
         current.case_id,
@@ -600,6 +683,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
         current.title,
         current.body,
         current.library_refs || '[]',
+        cleanMode(current.letterhead_mode),
         nextVersion,
         current.id,
         user.id,
@@ -664,6 +748,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     if (!bytes) {
       bytes = await buildDraftPdf(item, await readOffice(env), {
         creationDate: draft.approved_at || draft.updated_at,
+        headerMode: cleanMode(item.letterhead_mode),
       });
       sha256 = await sha256Hex(bytes);
     }
@@ -700,7 +785,9 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
       }`
     ).run();
     return htmlResponse(
-      printHtml(hydrateDraft(draft), await readOffice(env), { autoPrint: url.searchParams.get('auto') === '1' })
+      printHtml(hydrateDraft(draft), await readOffice(env), {
+        autoPrint: url.searchParams.get('auto') === '1',
+      })
     );
   }
 
@@ -769,6 +856,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     const item = hydrateDraft(draft);
     return docxResponse(item, await readOffice(env), {
       filename: `WHB-${String(item.title || 'draft').replace(/[^\u0600-\u06FFa-zA-Z0-9]+/g, '-').slice(0, 60)}.docx`,
+      headerMode: cleanMode(item.letterhead_mode),
     });
   }
 
@@ -814,9 +902,9 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO case_drafts
-          (id, case_id, client_id, kind, title, body, library_refs, version, locked,
+          (id, case_id, client_id, kind, title, body, library_refs, letterhead_mode, version, locked,
            approval_requested_at, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)`
       ).bind(
         draftId,
         caseId,
@@ -825,6 +913,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
         title,
         nextBody.value,
         JSON.stringify(cleanRefs(body.library_refs)),
+        cleanMode(body.letterhead_mode),
         requestsApproval ? at : null,
         user.id,
         at,
@@ -841,6 +930,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
       ),
     ]);
     const item = hydrateDraft(await getDraft(env, draftId));
+    await linkDraftToArchive(env, user, item);
     await notifyPendingApproval(env, item, user);
     return ok({ item }, 201);
   }
@@ -864,6 +954,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     if (nextBody.error) return fail(nextBody.error, 413);
     const draftBody = nextBody.value;
     const libraryRefs = 'library_refs' in body ? JSON.stringify(cleanRefs(body.library_refs)) : current.library_refs;
+    const letterheadMode = 'letterhead_mode' in body ? cleanMode(body.letterhead_mode, cleanMode(current.letterhead_mode)) : cleanMode(current.letterhead_mode);
     const at = nowIso();
     const requestsApproval = ['clerk', 'trainee'].includes(user.role);
     const changed = [
@@ -872,11 +963,12 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
       caseId !== current.case_id ? 'القضية' : '',
       draftBody !== current.body ? 'المتن' : '',
       libraryRefs !== current.library_refs ? 'المراجع' : '',
+      letterheadMode !== cleanMode(current.letterhead_mode) ? 'الترويسة' : '',
     ].filter(Boolean);
     const [updated] = await env.DB.batch([
       env.DB.prepare(
         `UPDATE case_drafts
-            SET title = ?, kind = ?, case_id = ?, body = ?, library_refs = ?, updated_at = ?,
+            SET title = ?, kind = ?, case_id = ?, body = ?, library_refs = ?, letterhead_mode = ?, updated_at = ?,
                 approval_requested_at = ?, returned_reason = ?, returned_by_name = ?, returned_at = ?
           WHERE id = ?`
       ).bind(
@@ -885,6 +977,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
         caseId,
         draftBody,
         libraryRefs,
+        letterheadMode,
         at,
         requestsApproval ? at : current.approval_requested_at,
         requestsApproval ? null : current.returned_reason,
@@ -906,6 +999,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     ]);
     if (!updated.meta?.changes) return fail('المستند غير موجود', 404);
     const item = hydrateDraft(await getDraft(env, id));
+    await linkDraftToArchive(env, user, item);
     await notifyPendingApproval(env, item, user);
     return ok({ item });
   }

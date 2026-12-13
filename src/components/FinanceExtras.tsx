@@ -31,7 +31,7 @@ export function AgreementsPanel() {
       const uploaded = await api.upload(file);
       await api.post(`/finance/agreements/${row.id}/sign`, {
         file_key: uploaded.key,
-        file_name: file.name,
+        file_name: uploaded.name,
         mime: uploaded.mime,
         size: uploaded.size,
       });
@@ -153,7 +153,7 @@ export function VouchersPanel() {
       const uploaded = await api.upload(file);
       await api.post(`/finance/transactions/${row.id}/voucher`, {
         file_key: uploaded.key,
-        file_name: file.name,
+        file_name: uploaded.name,
         mime: uploaded.mime,
         size: uploaded.size,
       });

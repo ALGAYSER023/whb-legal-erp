@@ -115,7 +115,9 @@ CREATE TABLE IF NOT EXISTS hearings (
   minutes_mime TEXT,
   minutes_size INTEGER NOT NULL DEFAULT 0,
   minutes_hash TEXT,
-  minutes_uploaded_at TEXT
+  minutes_uploaded_at TEXT,
+  minutes_uploaded_by TEXT,
+  minutes_uploader_role TEXT
 );
 
 CREATE TABLE IF NOT EXISTS notary_docs (
@@ -176,6 +178,7 @@ CREATE TABLE IF NOT EXISTS case_documents (
   size INTEGER NOT NULL DEFAULT 0,
   file_hash TEXT,
   uploaded_by TEXT,
+  uploader_role TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -713,8 +716,28 @@ CREATE TABLE IF NOT EXISTS client_documents (
   mime TEXT NOT NULL,
   size INTEGER NOT NULL DEFAULT 0,
   uploaded_by TEXT,
+  uploader_role TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS client_archive (
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ref_id TEXT,
+  title TEXT NOT NULL,
+  poa_number TEXT,
+  case_number TEXT,
+  happened_at TEXT,
+  file_key TEXT,
+  file_name TEXT,
+  file_mime TEXT,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_client_archive_ref ON client_archive(client_id, kind, ref_id);
+CREATE INDEX IF NOT EXISTS idx_client_archive_date ON client_archive(client_id, happened_at, created_at);
+
 CREATE TABLE IF NOT EXISTS client_poas (
   id TEXT PRIMARY KEY,
   client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -780,6 +803,9 @@ export const ADDITIVE_COLUMNS = [
   ['audit_trail', 'ip', 'TEXT'],
   // عزل القضايا لكل محامٍ — عمود جديد اختياري تمامًا
   ['cases', 'assigned_lawyer_id', 'TEXT'],
+  // حقول مستقلة عن الترقيم الداخلي: رقم القضية بالمحكمة ورقم التوكيل الرسمي
+  ['cases', 'court_case_no', 'TEXT'],
+  ['cases', 'official_poa_no', 'TEXT'],
   // من أنشأ الموكّل — يبقى مرئيًا لمن أنشأه قبل فتح أول قضية باسمه
   ['clients', 'created_by', 'TEXT'],
   // فحص تعارض المصالح — بيانات الخصم (إضافة فقط)
@@ -805,6 +831,8 @@ export const ADDITIVE_COLUMNS = [
   ['archive_documents', 'case_file_order', 'INTEGER'],
   // المراجع المكتبية المستخدمة في العرائض والمذكرات (إضافة فقط)
   ['case_drafts', 'library_refs', "TEXT NOT NULL DEFAULT '[]'"],
+  // شكل الإخراج عند الطباعة: ترويسة المكتب أو الترويسة الرسمية أو صفحة بيضاء
+  ['case_drafts', 'letterhead_mode', "TEXT NOT NULL DEFAULT 'office'"],
   // دورة الاعتماد: نسخة مرقّمة، سلف، قفل المتن، ومن اعتمد ومتى
   ['case_drafts', 'version', 'INTEGER NOT NULL DEFAULT 1'],
   ['case_drafts', 'parent_id', 'TEXT'],
@@ -825,6 +853,11 @@ export const ADDITIVE_COLUMNS = [
   ['users', 'approval_delegate_until', 'TEXT'],
   // إشعارات شخصية داخل المركز نفسه (NULL = إشعار عام)
   ['notifications', 'user_id', 'TEXT'],
+  // صفة واسم من رفع المحضر — تُحفظ وقت الرفع ولا تتغير بتغيير الدور لاحقًا
+  ['hearings', 'minutes_uploaded_by', 'TEXT'],
+  ['hearings', 'minutes_uploader_role', 'TEXT'],
+  ['case_documents', 'uploader_role', 'TEXT'],
+  ['client_documents', 'uploader_role', 'TEXT'],
   // بنية «إضافة قضية» وفق الواقع الإجرائي اليمني (إضافة فقط)
   ['cases', 'client_capacity', 'TEXT'],
   ['cases', 'prior_actions', 'TEXT'],
@@ -909,4 +942,13 @@ export const ADDITIVE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_client_poas_client ON client_poas(client_id, issued_at)',
   'CREATE INDEX IF NOT EXISTS idx_case_prior_actions_case ON case_prior_actions(case_id, action_date)',
   'CREATE INDEX IF NOT EXISTS idx_case_documents_party ON case_documents(case_id, party, doc_seq)',
+  /* فهارس وحدتي التحكيم والتركات: القوائم والجلسات تُقرأ كثيرًا */
+  'CREATE INDEX IF NOT EXISTS idx_arb_parties_case ON arb_parties(case_id, sort_order)',
+  'CREATE INDEX IF NOT EXISTS idx_arb_sessions_case ON arb_sessions(case_id, seq)',
+  'CREATE INDEX IF NOT EXISTS idx_arb_exhibits_session ON arb_exhibits(session_id)',
+  'CREATE INDEX IF NOT EXISTS idx_est_heirs_case ON est_heirs(case_id, heir_seq)',
+  'CREATE INDEX IF NOT EXISTS idx_est_sessions_case ON est_sessions(case_id, seq)',
+  'CREATE INDEX IF NOT EXISTS idx_est_exhibits_session ON est_exhibits(session_id)',
+  'CREATE INDEX IF NOT EXISTS idx_est_assets_case ON est_assets(case_id)',
+  'CREATE INDEX IF NOT EXISTS idx_est_liabilities_case ON est_liabilities(case_id)',
 ];

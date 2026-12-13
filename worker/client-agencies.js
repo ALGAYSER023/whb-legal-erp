@@ -6,6 +6,12 @@
  * وكالة للمكتب. كل شيء محلي في D1 وملفات المكتب المشفّرة.
  */
 import { nextClientCode, nextPoaNumber } from './cases-extra.js';
+import {
+  archiveClientEntry,
+  ensureClientArcFolder,
+  ensureClientArchiveSchema,
+  removeClientArchiveEntry,
+} from './client-archive.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -50,6 +56,23 @@ export async function handleClientAgencyRoutes({ request, env, method, seg, user
   }
 
   const clientId = seg[2];
+
+  /* ---- ملف الأرشيف الموحّد للموكل ---- */
+  if (clientId && seg[3] === 'archive') {
+    const client = await clientInScope(env, clientId, user);
+    if (!client) return fail('الموكل غير موجود أو خارج نطاق صلاحيتك', 404);
+    if (method !== 'GET') return fail('طريقة الطلب غير مدعومة', 405);
+    await ensureClientArchiveSchema(env);
+    const folder = await ensureClientArcFolder(env, user, client);
+    const rows = await env.DB.prepare(
+      `SELECT * FROM client_archive WHERE client_id = ?
+        ORDER BY COALESCE(happened_at, created_at) ASC, created_at ASC LIMIT 500`
+    )
+      .bind(clientId)
+      .all();
+    return ok({ client, folder, items: rows.results || [] });
+  }
+
   if (!clientId || seg[3] !== 'poas') return null;
   const client = await clientInScope(env, clientId, user);
   if (!client) return fail('الموكل غير موجود أو خارج نطاق صلاحيتك', 404);
@@ -109,6 +132,18 @@ export async function handleClientAgencyRoutes({ request, env, method, seg, user
         row.created_at
       )
       .run();
+    await archiveClientEntry(env, user, {
+      clientId,
+      kind: 'poa',
+      refId: row.id,
+      title: `وكالة رقم ${poaNumber} — ${row.court_name || 'بدون جهة'}`,
+      poaNumber,
+      happenedAt: row.issued_at,
+      fileKey: row.file_key,
+      fileName: row.file_name,
+      fileMime: row.file_mime,
+      fileSize: row.file_size,
+    }).catch(() => null);
     return ok({ item: row }, 201);
   }
 
@@ -147,11 +182,25 @@ export async function handleClientAgencyRoutes({ request, env, method, seg, user
       )
       .run();
     const item = await env.DB.prepare('SELECT * FROM client_poas WHERE id = ?').bind(seg[4]).first();
+    await removeClientArchiveEntry(env, clientId, 'poa', seg[4]);
+    await archiveClientEntry(env, user, {
+      clientId,
+      kind: 'poa',
+      refId: seg[4],
+      title: `وكالة رقم ${poaNumber} — ${item?.court_name || 'بدون جهة'}`,
+      poaNumber,
+      happenedAt: item?.issued_at,
+      fileKey: item?.file_key,
+      fileName: item?.file_name,
+      fileMime: item?.file_mime,
+      fileSize: item?.file_size,
+    }).catch(() => null);
     return ok({ item });
   }
 
   if (method === 'DELETE' && seg[4]) {
     await env.DB.prepare('DELETE FROM client_poas WHERE id = ? AND client_id = ?').bind(seg[4], clientId).run();
+    await removeClientArchiveEntry(env, clientId, 'poa', seg[4]);
     return ok({ ok: true });
   }
 

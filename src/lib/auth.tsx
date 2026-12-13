@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, clearAccessTokens, isNetworkError, refreshAccessTokens } from './api';
-import { clearDeviceToken, getServerUrl, isNativeApp, isRememberLogin } from './connection';
+import { clearDeviceToken, isNativeApp, isRememberLogin } from './connection';
 import { clearOfflineCredential, getInviteProfile, verifyOfflineCredential } from './offline-auth';
 
 export type Staff = {
@@ -139,9 +139,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* تخزين محجوب */
     }
-    if (isNativeApp() && !getServerUrl() && !localStandalone) {
-      // لا نطلب من المستخدم عنوان خادم. إن سبق أن اختار «تذكرني» نفتح آخر جلسة
-      // محفوظة، وإلا تظهر شاشة الدخول مباشرة ويبدأ الاكتشاف التلقائي منها.
+    /*
+     * الجوال لا ينتظر الشبكة عند الإقلاع: مكتب مستقل يرد محليًا فورًا،
+     * وعضو فريق يفتح من الجلسة المحفوظة (أو شاشة البداية) ثم يُحدَّث لاحقًا.
+     * هذا يمنع شاشة تحميل طويلة عند غياب الإنترنت أو خادم المكتب.
+     */
+    if (isNativeApp() && !localStandalone) {
       const cached = (await isRememberLogin()) ? readAuthCache() : null;
       setUser(cached?.user || null);
       setPerms(cached?.perms || null);

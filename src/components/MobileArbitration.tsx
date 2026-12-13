@@ -7,7 +7,8 @@ import MobileSessionTools from './MobileSessionTools';
  * التحكيم على الجوال: قائمة القضايا، عدّاد المهل، أرشفة المحضر الموقّع
  * بالكاميرا، وإضافة مستندات الأطراف — بنفس واجهات الخادم المعزولة.
  */
-const SIDE_LABEL: Record<string, string> = { CL: 'الطرف الأول', RE: 'الطرف الثاني' };
+const SIDE_LABEL: Record<string, string> = { CL: 'المدعي / الطرف الأول', RE: 'المدعى عليه / الطرف الثاني', CO: 'المحكمة' };
+const FOLDER_NO: Record<string, number> = { CL: 1, RE: 2, CO: 3 };
 
 function clock(due?: string | null) {
   if (!due) return null;
@@ -25,6 +26,7 @@ function clock(due?: string | null) {
 
 async function pickAndUpload(file: File, idempotencyKey?: string) {
   if (file.size > 25 * 1024 * 1024) throw new Error('الحد الأقصى 25 ميجابايت');
+  /* الضغط يجري داخل api.upload قبل الحفظ المحلي/الرفع */
   return api.upload(file, idempotencyKey);
 }
 
@@ -94,7 +96,7 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
       const up = await pickAndUpload(file);
       await api.post(`/arb/cases/${selected.id}/sessions/${session.id}/archive`, {
         file_key: up.key,
-        file_name: file.name,
+        file_name: up.name,
         decisions,
         tags,
       });
@@ -105,6 +107,22 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
       setError(e.message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** بيانات الترويسة الرسمية (المحكمة/القاضي/الأعضاء) تُحفظ مع المسودة */
+  const saveSessionOfficialData = async (
+    session: any,
+    data: { minute_court: string; minute_judge: string; minute_members: string }
+  ) => {
+    if (!selected) return;
+    setError('');
+    try {
+      await api.patch(`/arb/cases/${selected.id}/sessions/${session.id}`, data);
+      await loadCase(selected.id);
+      flash('حُفظت بيانات الترويسة الرسمية');
+    } catch (e: any) {
+      setError(e?.message || 'تعذّر حفظ بيانات الترويسة');
     }
   };
 
@@ -282,6 +300,7 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
                   printUrl(`/arb/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}&letterhead=${s.minute_letterhead || letterhead}`)
                 }
                 updateLetterhead={saveSessionLetterhead}
+                updateOfficialData={saveSessionOfficialData}
                 dateText={(s) => String(s.session_date || '')}
                 emptyText="لا جلسات بعد — أنشئ أول جلسة من الأعلى ويُفتح محضرها للطباعة."
                 requiredDoc={{
@@ -335,12 +354,22 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
                         مع بيان من قدّمها.
                       </p>
                     )}
-                    <h5>حوافظ المستندات ({data.exhibits.length})</h5>
+                    <div className="row-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                      <h5 style={{ margin: 0 }}>حوافظ المستندات ({data.exhibits.length})</h5>
+                      <a
+                        className="btn ghost small"
+                        href={printUrl(`/arb/cases/${selected.id}/print/exhibits`)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        🖨 كشف المحتويات
+                      </a>
+                    </div>
                     <ul className="arb-mobile-exhibits">
                       {data.exhibits.map((x: any) => (
                         <li key={x.id}>
                           <div>
-                            <b dir="ltr">{x.ref_code}</b>
+                            <b>حافظة {x.folder_no || FOLDER_NO[x.side] || 1} — مستند {x.folder_seq || x.doc_seq}</b>
                             <span> {x.title}</span>
                             <small className="muted"> {SIDE_LABEL[x.side]} — جلسة {x.session_seq}</small>
                           </div>
@@ -374,8 +403,9 @@ export default function MobileArbitration({ clerkMode = false }: { clerkMode?: b
                                 value={exhibitForm.side}
                                 onChange={(e) => setExhibitForm({ ...exhibitForm, side: e.target.value })}
                               >
-                                <option value="CL">الطرف الأول CL</option>
-                                <option value="RE">الطرف الثاني RE</option>
+                                <option value="CL">حافظة 1 — المدعي / الطرف الأول</option>
+                                <option value="RE">حافظة 2 — المدعى عليه / الطرف الثاني</option>
+                                <option value="CO">حافظة 3 — المحكمة</option>
                               </select>
                             </label>
                             <label>

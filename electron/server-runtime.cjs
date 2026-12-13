@@ -115,37 +115,47 @@ async function startLocalServer({
   const log = openLog(logFile);
   let exited = false;
   let exitCode = null;
+  let child = null;
+  let generation = 0;
+  let restarting = null;
 
   log.write('>>', `بدء الخادم على المنفذ ${actualPort} — ${entry}`);
 
-  const child = fork(entry, [], {
-    env: {
-      ...process.env,
-      ...env,
-      PORT: String(actualPort),
-      HOST: host,
-      WHB_DATA_DIR: dataDir,
-      WHB_DIST_DIR: distDir,
-      NODE_ENV: 'production',
-    },
-    stdio: 'pipe',
-    serviceName: 'WHB Legal Local Server',
-  });
-
-  const handleExit = (code, signal) => {
-    if (exited && exitCode !== null) return;
-    exited = true;
-    exitCode = code ?? null;
-    log.write('!!', `توقف الخادم (code=${code ?? 'null'}${signal ? `, signal=${signal}` : ''})`);
-    if (typeof onExit === 'function') onExit({ code: code ?? null, signal: signal || null });
+  const spawnChild = () => {
+    exited = false;
+    exitCode = null;
+    const gen = ++generation;
+    const proc = fork(entry, [], {
+      env: {
+        ...process.env,
+        ...env,
+        PORT: String(actualPort),
+        HOST: host,
+        WHB_DATA_DIR: dataDir,
+        WHB_DIST_DIR: distDir,
+        NODE_ENV: 'production',
+      },
+      stdio: 'pipe',
+      serviceName: 'WHB Legal Local Server',
+    });
+    child = proc;
+    const handleExit = (code, signal) => {
+      /* خروج عملية قديمة بعد إعادة التشغيل لا يُحسب توقفًا للخادم الجديد */
+      if (gen !== generation) return;
+      exited = true;
+      exitCode = code ?? null;
+      log.write('!!', `توقف الخادم (code=${code ?? 'null'}${signal ? `, signal=${signal}` : ''})`);
+      if (typeof onExit === 'function') onExit({ code: code ?? null, signal: signal || null });
+    };
+    if (proc.stdout) proc.stdout.on('data', (chunk) => log.write('>>', chunk));
+    if (proc.stderr) proc.stderr.on('data', (chunk) => log.write('!!', chunk));
+    proc.on('exit', handleExit);
+    proc.on('error', (err) => log.write('!!', `خطأ في العملية الفرعية: ${err.message}`));
+    return proc;
   };
 
-  if (child.stdout) child.stdout.on('data', (chunk) => log.write('>>', chunk));
-  if (child.stderr) child.stderr.on('data', (chunk) => log.write('!!', chunk));
-  child.on('exit', handleExit);
-  child.on('error', (err) => log.write('!!', `خطأ في العملية الفرعية: ${err.message}`));
-
   const url = `http://127.0.0.1:${actualPort}`;
+  spawnChild();
   try {
     await waitForServer(url, { timeoutMs, isStopped: () => exited });
   } catch (e) {
@@ -159,6 +169,46 @@ async function startLocalServer({
     const detail = tail ? `\n\nآخر مخرجات الخادم:\n${tail}` : '';
     throw new Error(`${e.message}${detail}`);
   }
+
+  /** إعادة تشغيل صامتة على المنفذ نفسه دون تغيير رابط الواجهة */
+  const restart = () => {
+    if (restarting) return restarting;
+    restarting = (async () => {
+      log.write('>>', 'إعادة تشغيل تلقائية للخادم المحلي');
+      generation += 1;
+      const old = child;
+      exited = true;
+      try {
+        old?.kill();
+      } catch {
+        /* ignore */
+      }
+      await Promise.race([
+        new Promise((resolve) => {
+          if (!old) return resolve();
+          old.once('exit', resolve);
+          setTimeout(resolve, 300);
+        }),
+        new Promise((resolve) => setTimeout(resolve, 500)),
+      ]);
+      /* لا نبدأ العملية الجديدة قبل تحرير المنفذ نفسه */
+      for (let i = 0; i < 10; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        if (await canListen(actualPort, '127.0.0.1')) break;
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      spawnChild();
+      await waitForServer(url, { timeoutMs: 15000, intervalMs: 100, isStopped: () => exited });
+      return true;
+    })().finally(() => {
+      restarting = null;
+    });
+    return restarting;
+  };
+
+  /** فحص صحة سريع — يُستدعى كل ثانية من مراقب العملية الرئيسية */
+  const health = () => (exited ? Promise.resolve(false) : probeHttp(`${url}/api/license`, 800));
 
   let stopping = null;
   const stop = () => {
@@ -177,7 +227,7 @@ async function startLocalServer({
         log.close();
         resolve();
       }, 4000);
-      child.once('exit', () => {
+      child?.once('exit', () => {
         clearTimeout(timer);
         log.close();
         resolve();
@@ -199,9 +249,11 @@ async function startLocalServer({
     host,
     logFile,
     stop,
+    restart,
+    health,
     logTail: () => log.tail(),
     isRunning: () => !exited,
-    pid: child.pid ?? null,
+    pid: () => child?.pid ?? null,
   };
 }
 

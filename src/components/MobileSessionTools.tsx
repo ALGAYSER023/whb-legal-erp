@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { api, fileUrl } from '../lib/api';
 import { MINUTE_PAGE_OPTIONS } from '../../shared/minute-pages.js';
 import MinuteLetterheadSelect from './MinuteLetterheadSelect';
+import { isOfficialMinuteLetterhead } from '../../shared/minute-letterheads.js';
 import MinutePrintPreview from './MinutePrintPreview';
 import { uploadBatchId, uploadFileKey } from '../../shared/upload-resume.js';
 
@@ -25,6 +26,10 @@ export type MobileSessionRow = {
   minutes_paper_only?: number | null;
   /** ترويسة المحضر المحفوظة مع الجلسة */
   minute_letterhead?: string | null;
+  /** بيانات القالب الرسمي (المحكمة/القاضي/الأعضاء) المحفوظة مع الجلسة */
+  minute_court?: string | null;
+  minute_judge?: string | null;
+  minute_members?: string | null;
 };
 
 type DocumentItem = {
@@ -99,6 +104,7 @@ export default function MobileSessionTools({
   onLetterheadChange,
   printHref,
   updateLetterhead,
+  updateOfficialData,
   dateText,
   emptyText,
   signedLabel = 'عرض المحضر الموقّع',
@@ -117,6 +123,11 @@ export default function MobileSessionTools({
   printHref: (session: MobileSessionRow) => string;
   /** يحفظ ترويسة المحضر لمسودة الجلسة فور اختيارها */
   updateLetterhead?: (session: MobileSessionRow, letterhead: string) => void | Promise<void>;
+  /** يحفظ بيانات الترويسة الرسمية (المحكمة/القاضي/الأعضاء) للمسودة */
+  updateOfficialData?: (
+    session: MobileSessionRow,
+    data: { minute_court: string; minute_judge: string; minute_members: string }
+  ) => void | Promise<void>;
   dateText: (session: MobileSessionRow) => string;
   emptyText: string;
   signedLabel?: string;
@@ -198,22 +209,30 @@ export default function MobileSessionTools({
     try {
       const batchId = uploadBatchId(documents.endpoint, files);
       const upload = documents.upload || api.upload;
-      const items: DocumentItem[] = [];
-      for (let i = 0; i < files.length; i += 1) {
-        const file = files[i];
-        if (!done[i]) {
-          const up = await upload(file, uploadFileKey(batchId, i));
-          done[i] = {
-            title: file.name.replace(/\.[^.]+$/, '') || 'مستند',
-            file_key: up.key,
-            file_name: file.name,
-            mime: up.mime,
-            size: up.size,
-          };
-          setUploaded({ ...done });
-        }
-        items.push(done[i]);
-      }
+      /* رفع متوازٍ (ملفان) مع إعادة المحاولة من حيث توقفت الدفعة */
+      const pending = files.map((_, i) => i).filter((i) => !done[i]);
+      let cursor = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(2, pending.length) }, async () => {
+          for (;;) {
+            const index = cursor;
+            cursor += 1;
+            const i = pending[index];
+            if (i === undefined) return;
+            const file = files[i];
+            const up = await upload(file, uploadFileKey(batchId, i));
+            done[i] = {
+              title: String(up?.name || file.name).replace(/\.[^.]+$/, '') || 'مستند',
+              file_key: up.key,
+              file_name: up?.name || file.name,
+              mime: up.mime,
+              size: up.size,
+            };
+            setUploaded({ ...done });
+          }
+        })
+      );
+      const items: DocumentItem[] = files.map((_, i) => done[i]).filter(Boolean);
       await api.post(documents.endpoint, documents.buildBody(items));
       setFiles([]);
       setUploaded({});
@@ -358,9 +377,14 @@ export default function MobileSessionTools({
             <MinuteLetterheadSelect
               value={s.minute_letterhead || 'office'}
               onChange={(value) => updateLetterhead(s, value)}
-              label="ترويسة طباعة المسودة"
+              label="قالب طباعة المسودة"
             />
           )}
+          {updateOfficialData &&
+            s.status !== 'archived_locked' &&
+            isOfficialMinuteLetterhead(s.minute_letterhead || letterhead) && (
+              <OfficialMinuteFields session={s} onSave={(data) => updateOfficialData(s, data)} />
+            )}
           <div className="row-actions">
             <button
               className="btn ghost small"
@@ -450,5 +474,49 @@ export default function MobileSessionTools({
           </div>
         ))}
     </>
+  );
+}
+
+/** حقول الترويسة الرسمية على الجوال: المحكمة والقاضي والأعضاء تُحفظ مع المسودة */
+function OfficialMinuteFields({
+  session,
+  onSave,
+}: {
+  session: MobileSessionRow;
+  onSave: (data: { minute_court: string; minute_judge: string; minute_members: string }) => void | Promise<void>;
+}) {
+  const [court, setCourt] = useState(String(session.minute_court || ''));
+  const [judge, setJudge] = useState(String(session.minute_judge || ''));
+  const [members, setMembers] = useState(String(session.minute_members || ''));
+  const [saving, setSaving] = useState(false);
+  return (
+    <div className="stack-sm" style={{ marginTop: 6 }}>
+      <label className="small">
+        المحكمة
+        <input value={court} onChange={(e) => setCourt(e.target.value)} placeholder="محكمة استئناف ..." />
+      </label>
+      <label className="small">
+        القاضي
+        <input value={judge} onChange={(e) => setJudge(e.target.value)} />
+      </label>
+      <label className="small">
+        الأعضاء
+        <input value={members} onChange={(e) => setMembers(e.target.value)} />
+      </label>
+      <button
+        className="btn ghost small"
+        disabled={saving}
+        onClick={async () => {
+          setSaving(true);
+          try {
+            await onSave({ minute_court: court.trim(), minute_judge: judge.trim(), minute_members: members.trim() });
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        {saving ? 'جارٍ الحفظ…' : 'حفظ بيانات الترويسة الرسمية'}
+      </button>
+    </div>
   );
 }

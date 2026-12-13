@@ -109,7 +109,7 @@ test('رمز الموكل CLT متسلسل وبيانات المتابع تُح�
   const { env } = state.main;
   const preview = await api(env, 'GET', '/api/clients/code-preview', { token: state.token });
   assert.equal(preview.status, 200, preview.text);
-  assert.equal(preview.data.code, 'CLT-0001');
+  assert.equal(preview.data.code, 'م-٠٠٠١');
 
   const created = await api(env, 'POST', '/api/clients', {
     token: state.token,
@@ -125,7 +125,7 @@ test('رمز الموكل CLT متسلسل وبيانات المتابع تُح�
   });
   assert.equal(created.status, 201, created.text);
   state.clientId = created.data.item.id;
-  assert.equal(created.data.item.code, 'CLT-0001');
+  assert.equal(created.data.item.code, 'م-٠٠٠١');
   assert.equal(created.data.item.follower_name, 'سالم المتابع');
   assert.equal(created.data.item.follower_relation, 'ابن الموكل');
   assert.equal(Number(created.data.item.follower_is_agent), 1);
@@ -135,7 +135,7 @@ test('رمز الموكل CLT متسلسل وبيانات المتابع تُح�
     body: { name: 'الموكل الثاني', phone: '777000333' },
   });
   assert.equal(second.status, 201, second.text);
-  assert.equal(second.data.item.code, 'CLT-0002');
+  assert.equal(second.data.item.code, 'م-٠٠٠٢');
 
   const caseRow = await api(env, 'POST', '/api/cases', {
     token: state.token,
@@ -172,7 +172,7 @@ test('الوكالات المتعددة: إضافة، ترقيم تلقائي، 
     body: { court_name: 'قلم توثيق أمانة العاصمة', issued_at: '2026-02-01' },
   });
   assert.equal(auto.status, 201, auto.text);
-  assert.match(auto.data.item.poa_number, /^POA-\d{4}-\d{4}$/);
+  assert.match(auto.data.item.poa_number, /^[٠-٩]{4}\/[٠-٩]{4}$/);
 
   const duplicate = await api(env, 'POST', `/api/clients/${state.clientId}/poas`, {
     token: state.token,
@@ -189,7 +189,7 @@ test('الوكالات المتعددة: إضافة، ترقيم تلقائي، 
   assert.equal(full.data.poas.length, 2);
   assert.equal(full.data.cases.length, 1);
   assert.equal(full.data.summary.total_poas, 2);
-  assert.equal(full.data.cases[0].case_number.startsWith('WHB-'), true);
+  assert.match(full.data.cases[0].case_number, /^[٠-٩]{4}\/[٠-٩]{4}$/);
 });
 
 test('الأوليات المتعددة بمرفقاتها تُسجّل وتُقرأ وتُحذف', async () => {
@@ -250,4 +250,27 @@ test('مستندات القضية المتعددة تحفظ العنوان وا�
   assert.equal(list.data.items.length, 1);
   assert.equal(list.data.items[0].title, 'عقد البيع');
   assert.equal(list.data.items[0].description, 'النسخة الموقعة من عقد البيع الابتدائي');
+});
+
+test('ملف الأرشيف الموحّد: مجلد باسم الموكل وتوكيلات وقضايا ومستندات مرتبة', async () => {
+  const { env } = state.main;
+  const res = await api(env, 'GET', `/api/clients/${state.clientId}/archive`, { token: state.token });
+  assert.equal(res.status, 200, res.text);
+  assert.match(String(res.data.folder?.archive_no || ''), /^ح-/);
+  assert.match(String(res.data.folder?.title || ''), /ملف الموكل/);
+
+  const kinds = new Set(res.data.items.map((item) => item.kind));
+  assert.ok(kinds.has('poa'), 'التوكيلات تُفهرس في ملف الموكل');
+  assert.ok(kinds.has('case'), 'القضية تُفهرس في ملف الموكل');
+  assert.ok(kinds.has('document'), 'مستندات القضية تُفهرس في ملف الموكل');
+
+  const poaItem = res.data.items.find((item) => item.kind === 'poa');
+  assert.match(String(poaItem.title), /وكالة رقم/);
+  const caseItem = res.data.items.find((item) => item.kind === 'case');
+  assert.match(String(caseItem.title), /قضية/);
+
+  /* المجلد الرئيسي يظهر أيضًا في فهرس الأرشيف الذكي */
+  const arcs = await api(env, 'GET', `/api/arc/cases?q=${encodeURIComponent(res.data.folder.archive_no)}`, { token: state.token });
+  assert.equal(arcs.status, 200, arcs.text);
+  assert.ok((Array.isArray(arcs.data) ? arcs.data : arcs.data.items || []).length >= 1);
 });

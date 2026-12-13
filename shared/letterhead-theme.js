@@ -243,8 +243,14 @@ export function letterheadHeaderHtml(officeInput, { font, reference = '', date =
 
 const digits = (v) => String(v ?? '').replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
 
-/** تذييل ثابت: بيانات المكتب سطرين + ترقيم الصفحات */
-export function letterheadFooterHtml(officeInput, { pageLabel = true, page = 1, total = 1 } = {}) {
+/**
+ * تذييل ثابت: بيانات المكتب سطرين + ترقيم الصفحات.
+ * `pageField` يطبع خانة فراغ للنموذج الورقي: «رقم الصفحة ( ...... )» بدل «الصفحة ن من م».
+ */
+export function letterheadFooterHtml(
+  officeInput,
+  { pageLabel = true, page = 1, total = 1, pageField = false } = {}
+) {
   const o = normalizeOffice(officeInput);
   /* الأرقام والبريد والروابط بعزل ثنائي الاتجاه حتى لا تنقلب في السياق العربي */
   const line1 = [
@@ -270,7 +276,9 @@ export function letterheadFooterHtml(officeInput, { pageLabel = true, page = 1, 
     </div>
     ${
       pageLabel
-        ? `<div class="lh-page">الصفحة <span class="pn">${digits(page)}</span> من <span class="pt">${digits(total)}</span></div>`
+        ? pageField
+          ? '<div class="lh-page">رقم الصفحة ( ...... )</div>'
+          : `<div class="lh-page">الصفحة <span class="pn">${digits(page)}</span> من <span class="pt">${digits(total)}</span></div>`
         : ''
     }
   </footer>`;
@@ -560,6 +568,30 @@ export const paginateScript = `
 })();
 `;
 
+/** ترويسة رسمية للجمهورية/الوزارة/المحكمة — الخيار الثاني عند الطباعة */
+export function officialHeaderHtml({ court = '', entity = '', reference = '', date = '' } = {}) {
+  return `<header class="lh-official" dir="rtl">
+    <div class="lh-official-top">الجمهورية اليمنية</div>
+    <div class="lh-official-mid">وزارة العدل</div>
+    ${entity ? `<div class="lh-official-entity">${esc(entity)}</div>` : ''}
+    ${court ? `<div class="lh-official-court">${esc(court)}</div>` : ''}
+    <div class="lh-official-rule"></div>
+    <div class="lh-official-meta">
+      ${reference ? `<span>المرجع: ${esc(reference)}</span>` : ''}
+      ${date ? `<span>التاريخ: ${esc(date)}</span>` : ''}
+    </div>
+  </header>`;
+}
+
+export const OFFICIAL_HEADER_CSS = `
+.lh-official { text-align:center; padding: 0 0 3mm; color:#111; font-family:'Amiri','Traditional Arabic',serif; }
+.lh-official-top { font-size:11pt; font-weight:700; letter-spacing:.4px; }
+.lh-official-mid { font-size:10pt; }
+.lh-official-entity, .lh-official-court { font-size:12pt; font-weight:700; margin-top:1mm; }
+.lh-official-rule { height:1px; background:#111; margin:3mm 0 2mm; }
+.lh-official-meta { display:flex; justify-content:space-between; gap:10px; font-size:9pt; color:#333; }
+`;
+
 /** يبني مستند طباعة كاملًا (رأس + متن + تذييل + ترقيم) */
 export function letterheadDocumentHtml({
   office,
@@ -575,22 +607,31 @@ export function letterheadDocumentHtml({
   prePrinted = undefined,
   topMm = undefined,
   splitTables = false,
+  headerMode = 'office',
+  official = {},
 }) {
   const o = normalizeOffice(office);
-  const paperPrePrinted = prePrinted === undefined ? o.paperMode === 'preprinted' : Boolean(prePrinted);
+  const blank = headerMode === 'blank';
+  const paperPrePrinted = blank ? true : prePrinted === undefined ? o.paperMode === 'preprinted' : Boolean(prePrinted);
   const paperTop = topMm === undefined ? o.paperMarginMm : Math.min(80, Math.max(0, Number(topMm) || 0));
   const docDate = date === false ? '' : date || documentDate();
   return `<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title || o.name)} — ${esc(o.name)}</title>
-<style>${letterheadCss({ template: o.template, font, prePrinted: paperPrePrinted, topMm: paperTop })}${extraCss}</style>
+<style>${letterheadCss({ template: o.template, font, prePrinted: paperPrePrinted, topMm: blank ? 18 : paperTop })}${OFFICIAL_HEADER_CSS}${extraCss}</style>
 </head><body>
   <section class="doc-sheet"${paperPrePrinted ? ' data-preprinted="1"' : ''}${splitTables ? ' data-split-tables="1"' : ''}>
-    ${paperPrePrinted ? '' : letterheadHeaderHtml(o, { font, reference, date: docDate })}
+    ${
+      blank
+        ? ''
+        : headerMode === 'official'
+          ? officialHeaderHtml({ court: official.court || '', entity: official.entity || '', reference: reference || '', date: docDate })
+          : letterheadHeaderHtml(o, { font, reference, date: docDate })
+    }
     ${meta}
     <div class="doc-body">${bodyHtml || '<p>—</p>'}</div>
-    ${letterheadFooterHtml(o)}
+    ${blank ? '' : letterheadFooterHtml(o)}
   </section>
   ${hideActions ? '' : `<div class="actions">
     <button data-print type="button">طباعة / حفظ PDF</button>

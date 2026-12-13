@@ -7,6 +7,8 @@
  * المكتب عند طباعة السند (finance-extra) لا من قيم ثابتة.
  */
 
+import { arabicSerial, maxSerial, toArabicDigits, toLatinDigits, yearPatterns } from './arabic-number.js';
+
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
 const text = (v, max = 4000) => String(v ?? '').trim().slice(0, max);
@@ -19,52 +21,42 @@ const uuid = () => crypto.randomUUID();
 
 const CURRENCY_CODES = new Set(['YER', 'SAR', 'USD']);
 
-/** أعلى رقم لاحقة مسجّل لبادئة معيّنة في عمود نصي */
-async function maxSuffix(env, table, column, prefix) {
-  try {
-    const row = await env.DB.prepare(
-      `SELECT MAX(CAST(substr("${column}", ?) AS INTEGER)) AS n FROM "${table}" WHERE "${column}" LIKE ?`
-    )
-      .bind(prefix.length + 1, `${prefix}%`)
-      .first();
-    return Number(row?.n) || 0;
-  } catch {
-    return 0;
-  }
-}
-
 /**
- * رقم القضية التالي — أعلى رقم موجود في جدول القضايا أو في أرشيف القضايا القديم،
- * أيًا كان مصدره، ثم يزيد واحدًا. التسلسل سنوي بادئة WHB-YYYY-.
+ * رقم القضية الداخلي التالي — بصيغة عربية ٢٠٢٦/٠٠٠١ بلا أي حرف لاتيني.
+ * يقرأ التسلسل من القضايا والأرشيف القديم (بصيغته العربية أو اللاتينية السابقة)
+ * ليتابع من آخر رقم ولا يعيد استخدامه.
  */
 export async function nextCaseNumber(env, year = new Date().getFullYear()) {
-  const prefix = `WHB-${year}-`;
+  const patterns = yearPatterns(year);
   const candidates = await Promise.all([
-    maxSuffix(env, 'cases', 'case_number', prefix),
-    maxSuffix(env, 'archive_documents', 'court_case_no', prefix),
-    maxSuffix(env, 'archive_documents', 'case_ref', prefix),
+    maxSerial(env, 'cases', 'case_number', patterns),
+    maxSerial(env, 'archive_documents', 'court_case_no', patterns),
+    maxSerial(env, 'archive_documents', 'case_ref', patterns),
   ]);
-  const next = Math.max(0, ...candidates) + 1;
-  return `${prefix}${String(next).padStart(4, '0')}`;
+  return arabicSerial(year, Math.max(0, ...candidates) + 1);
 }
 
-/** رقم الوكالة التالي — أعلى رقم وكالة مسجّل في القضايا ثم في أرشيف المستندات */
+/** رقم التوكيل الداخلي التالي — بصيغة عربية ٢٠٢٦/٠٠٠١ بلا حروف لاتينية */
 export async function nextPoaNumber(env, year = new Date().getFullYear()) {
-  const prefix = `POA-${year}-`;
+  const patterns = yearPatterns(year);
   const candidates = await Promise.all([
-    maxSuffix(env, 'cases', 'poa_number', prefix),
-    maxSuffix(env, 'archive_documents', 'case_ref', prefix),
-    maxSuffix(env, 'client_poas', 'poa_number', prefix),
+    maxSerial(env, 'cases', 'poa_number', patterns),
+    maxSerial(env, 'archive_documents', 'case_ref', patterns),
+    maxSerial(env, 'client_poas', 'poa_number', patterns),
   ]);
-  const next = Math.max(0, ...candidates) + 1;
-  return `${prefix}${String(next).padStart(4, '0')}`;
+  return arabicSerial(year, Math.max(0, ...candidates) + 1);
 }
 
-/** رمز الموكل التسلسلي المستمر CLT-0001 — من أعلى رمز مسجّل في جدول الموكلين */
+/** رقم الموكل التسلسلي المستمر — ٠٠٠١ بالأرقام العربية */
 export async function nextClientCode(env) {
-  const prefix = 'CLT-';
-  const next = (await maxSuffix(env, 'clients', 'code', prefix)) + 1;
-  return `${prefix}${String(next).padStart(4, '0')}`;
+  const next = (await maxSerial(env, 'clients', 'code', ['%'])) + 1;
+  return `م-${toArabicDigits(String(next).padStart(4, '0'))}`;
+}
+
+/** رقم سند قبض عربي واضح: ق-٢٠٢٦/٠٠٠١/١ */
+export function receiptRef(caseNumber, suffix) {
+  const base = toArabicDigits(toLatinDigits(caseNumber));
+  return `ق-${base}/${toArabicDigits(suffix)}`;
 }
 
 function cleanInstallments(input) {
@@ -121,7 +113,7 @@ async function receiptFor(env, user, row, { amount, currency, note, clientId, ca
       clientId,
       amount,
       currency,
-      reference || `RCP-${String(row.id).slice(0, 8)}`,
+      reference || receiptRef('', String(row.id).replace(/\D/g, '').slice(0, 6) || '1'),
       at.slice(0, 10),
       note,
       user.id,
@@ -333,7 +325,7 @@ export async function handleCaseExtraRoutes({ request, env, method, seg, user, p
       note: `سداد ${row.label}${row.condition ? ` — ${row.condition}` : ''} — القضية ${caseRow.case_number}`,
       clientId: caseRow.client_id,
       caseId: id,
-      reference: `RCP-${caseRow.case_number}-${row.seq}`,
+      reference: receiptRef(caseRow.case_number, row.seq),
     });
     const at = nowIso();
     await env.DB.prepare(
@@ -359,7 +351,7 @@ export async function handleCaseExtraRoutes({ request, env, method, seg, user, p
       note: `أتعاب جلسة ${row.session_date || ''} — القضية ${caseRow.case_number}`,
       clientId: caseRow.client_id,
       caseId: id,
-      reference: `RCP-SES-${caseRow.case_number}`,
+      reference: receiptRef(caseRow.case_number, 'ج'),
     });
     const at = nowIso();
     await env.DB.prepare(

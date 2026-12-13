@@ -16,9 +16,10 @@ import { LocalD1 } from './d1.js';
 import { LocalBucket } from './files.js';
 import { registerLocalBackupRoutes, isRestoring } from './backup.js';
 import { registerRemoteAccessRoutes, stopRemoteAccess, getRemoteAccessEndpoint } from './remote-access.js';
-import { CryptoBox } from './crypto.js';
+import { openOrCreateCryptoBox } from './crypto.js';
 import { SystemKeyStore } from './key-store.js';
 import { LicenseManager, readOnlyAllows } from './license.js';
+import { registerCloudSyncRoutes, startCloudSync, stopCloudSync } from './cloud-sync.js';
 import { BRAND } from '../shared/brand.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -39,6 +40,10 @@ const paths = {
 /* القراءة الضوئية تعمل محليًا: حزمة العربية مرفقة مع التثبيت، والكاش داخل بيانات المكتب */
 process.env.WHB_OCR_LANG_PATH = process.env.WHB_OCR_LANG_PATH || path.join(ROOT, 'assets', 'ocr');
 process.env.WHB_OCR_CACHE = process.env.WHB_OCR_CACHE || path.join(DATA, 'ocr-cache');
+/* حزمة العربية مرفقة مع التثبيت — لا تُنزّل من الإنترنت وقت التشغيل */
+if (!fs.existsSync(path.join(process.env.WHB_OCR_LANG_PATH, 'ara.traineddata'))) {
+  console.warn(`OCR: missing Arabic data at ${process.env.WHB_OCR_LANG_PATH}`);
+}
 fs.mkdirSync(process.env.WHB_OCR_CACHE, { recursive: true });
 for (const dir of [DATA, paths.storage, paths.tmp, paths.safety, paths.keys]) fs.mkdirSync(dir, { recursive: true });
 try {
@@ -55,9 +60,16 @@ try {
  * بدل مخزن مفاتيح النظام المشترك بين النسخ والأجهزة. */
 const keyStore =
   process.env.WHB_KEY_STORE === 'none' ? null : new SystemKeyStore({ service: 'whb-lex' });
-const cryptoBox = new CryptoBox({
+
+/*
+ * مفتاح التشفير: أول تشغيل على جهاز جديد يولّد مفتاحًا وسرًا جديدين
+ * مرتبطين ببصمة هذا الجهاز، دون إيقاف الخادم. لا يأتي أي مفتاح من حزمة
+ * التثبيت؛ الحزمة تخلو من data/keys و .hardware-id.
+ */
+const cryptoBox = openOrCreateCryptoBox({
   keyStore,
   keyFile: process.env.WHB_ENCRYPTION_KEY_FILE || path.join(paths.keys, 'encryption.key'),
+  systemSecretFile: path.join(paths.keys, 'system.secret'),
 });
 const license = new LicenseManager({ dataDir: DATA, keyStore });
 const db = new LocalD1(paths.db, { fieldKey: cryptoBox.key });
@@ -330,6 +342,25 @@ app.use('/api/*', async (c, next) => {
 });
 
 registerLocalBackupRoutes(app, { db, bucket, paths, env, port: PORT, cryptoBox });
+registerCloudSyncRoutes(app, {
+  db,
+  bucket,
+  keysDir: paths.keys,
+  requireAdmin: async (c) => {
+    const user = await currentUser(c.req.raw, env).catch(() => null);
+    if (!user) return c.json({ error: 'غير مصرح' }, 401);
+    if (user.role !== 'admin') return c.json({ error: 'للمدير فقط' }, 403);
+    const origin = c.req.header('Origin');
+    if (origin) {
+      try {
+        if (new URL(origin).host !== new URL(c.req.url).host) return c.json({ error: 'طلب غير مسموح' }, 403);
+      } catch {
+        return c.json({ error: 'طلب غير مسموح' }, 403);
+      }
+    }
+    return null;
+  },
+});
 registerRemoteAccessRoutes(app, {
   db,
   env,
@@ -380,6 +411,11 @@ function lanUrls() {
 }
 
 await ensureSchema(env).catch((e) => console.error('schema init failed', e));
+/*
+ * مزامنة اللابتوب مع الوسيط السحابي — تبدأ بصمت في الخلفية إن كانت مهيأة،
+ * بعد اكتمال الإقلاع المحلي. لا ينتظر التشغيل أي طلب شبكة خارجي.
+ */
+setTimeout(() => void startCloudSync({ db, bucket, keysDir: paths.keys }), 10000).unref?.();
 
 /* محرك إشعارات الجلسات — يعمل تلقائيًا كل ساعة، ولا يكرر ما أُرسل */
 async function reminderTick() {
@@ -430,6 +466,7 @@ function shutdown() {
   console.log('\nStopping server...');
   clearInterval(reminderTimer);
   stopRemoteAccess();
+  stopCloudSync();
   try {
     db.close();
   } catch {

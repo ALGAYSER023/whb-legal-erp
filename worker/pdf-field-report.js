@@ -3,7 +3,7 @@
  * ترويسة المكتب، بيانات الملف، الفحص المستندي، المعاينة، أساليب التقييم،
  * القيمة النهائية، ثم توقيعات وبصمة إصدار في فوتر كل صفحة.
  */
-import { PdfDoc, assemblePdf, loadFont, NAVY, GOLD, MUTED, LINE, PAGE_W, PAGE_H, MARGIN } from './pdf-draft.js';
+import { PdfDoc, assemblePdf, drawOfficeMark, loadFont, NAVY, GOLD, MUTED, LINE, PAGE_W, PAGE_H, MARGIN } from './pdf-draft.js';
 
 const TITLES = {
   valuation: 'تقرير التثمين العقاري',
@@ -12,9 +12,10 @@ const TITLES = {
 
 const money = (v) => (Number(v) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
-function header(doc, office, { title, ref, version }) {
-  doc.emblem(PAGE_W / 2, PAGE_H - MARGIN - 4, 32);
-  doc.y -= 44;
+async function header(doc, office, { title, ref, version }) {
+  await drawOfficeMark(doc, office, PAGE_W / 2, PAGE_H - MARGIN - 4, 32);
+  /* فراغًا كافيًا تحت الشعار: اسم المكتب سطر مركزي، وكان يلاصق حد الشعار */
+  doc.y = PAGE_H - MARGIN - 4 - 32 - 16;
   doc.centerLine(office.name || 'مكتب المحاماة', 14, NAVY);
   if (office.footer) doc.centerLine(office.footer, 8.5, MUTED);
   doc.y -= 8;
@@ -49,7 +50,7 @@ export async function buildFieldReportPdf({ kind, report, caseRow, office, stamp
   const title = TITLES[kind];
   const doc = new PdfDoc(loadFont());
   const version = stamp?.version || 1;
-  header(doc, office, { title, ref: caseRow?.case_no || caseRow?.subject || '', version });
+  await header(doc, office, { title, ref: caseRow?.case_no || caseRow?.subject || '', version });
 
   doc.rightLine(`التاريخ: ${stamp?.dateGreg || ''}${stamp?.dateHijri ? ` — ${stamp.dateHijri}` : ''}`, 9, MUTED);
   doc.rightLine(`الملف: ${caseRow?.subject || ''}${caseRow?.deceased_name ? ` — المورث: ${caseRow.deceased_name}` : ''}`, 9.5, NAVY);

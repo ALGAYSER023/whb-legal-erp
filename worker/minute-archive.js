@@ -5,6 +5,7 @@
  */
 import { fileStoredProblem } from './upload-files.js';
 import { signedMinutesReview } from './minute-seal.js';
+import { staffRoleLabel } from './upload-notify.js';
 
 const clamp = (value, max) => String(value ?? '').trim().slice(0, max);
 
@@ -28,7 +29,8 @@ export async function archiveSignedMinute(
   });
   if (seal.problem) return { error: `لم تُؤرشف النسخة: ${seal.problem}`, status: 400 };
 
-  const archivedBy = user.name || user.username;
+  /* الاسم والصفة وقت الأرشفة — يظهران بجانب المحضر في السجل */
+  const archivedBy = `${user.name || user.username} — ${staffRoleLabel(user.role)}`;
   await env.DB.prepare(
     `UPDATE ${table} SET status = 'archived_locked', minutes_file_key = ?, minutes_file_name = ?,
        decisions = COALESCE(NULLIF(?, ''), decisions),

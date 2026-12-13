@@ -6,6 +6,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('whbDesktop', {
+  /* خزانة اعتماد النظام (safeStorage): DPAPI/Keychain/libsecret — لا localStorage */
+  secureStorage: {
+    get: (key) => ipcRenderer.invoke('whb:secure-get', { key }),
+    set: (key, value) => ipcRenderer.invoke('whb:secure-set', { key, value }),
+    remove: (key) => ipcRenderer.invoke('whb:secure-remove', { key }),
+  },
   exportPdf: (url, filename) => ipcRenderer.invoke('whb:export-pdf', { url, filename }),
   /* طباعة مستند واحد في نافذة مستقلة بدل الطباعة من داخل إطار PDF */
   printDocument: (url) => ipcRenderer.invoke('whb:print-document', { url }),

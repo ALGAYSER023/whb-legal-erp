@@ -6,7 +6,7 @@
  * - الملفات تُرفع مشفّرة بكلمة سر النسخة، فلا يقرأ Drive محتواها.
  */
 import { registerPlugin } from '@capacitor/core';
-import { isNativeApp } from '../connection';
+import { isNativeApp } from '../connection.ts';
 
 export type DriveAccount = { signedIn: boolean; email?: string };
 

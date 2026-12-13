@@ -31,6 +31,13 @@ const TRIBUNAL_TYPES = ['محكم فرد', 'محكمين اثنين', 'هيئة 
 const APPLICABLE_LAWS = ['القانون اليمني', 'قواعد مركز تحكيم'];
 const EXHIBIT_TYPES = ['مذكرة', 'سند رسمي', 'تقرير فني', 'أخرى'];
 
+/* حوافظ المستندات الثلاث داخل كل قضية — ترقيم ثابت قبل الأرشفة */
+const EXHIBIT_FOLDERS = [
+  { side: 'CL', no: 1, label: 'المدعي / الطرف الأول' },
+  { side: 'RE', no: 2, label: 'المدعى عليه / الطرف الثاني' },
+  { side: 'CO', no: 3, label: 'المحكمة' },
+];
+
 function useCountdown(due?: string | null) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -145,7 +152,7 @@ function UploadField({
           setErr('');
           try {
             const up = await api.upload(file);
-            onChange({ ...up, name: file.name });
+            onChange({ ...up });
           } catch (ex: any) {
             setErr(ex.message || 'تعذر رفع الملف');
           } finally {
@@ -408,9 +415,17 @@ export default function ArbitrationWorkspace() {
                   canEdit={canEdit}
                   defaultPlace={data.sessions[data.sessions.length - 1]?.place || ''}
                   onClose={() => setMinuteOpen(false)}
-                  onSubmit={async ({ session_date, place, pages, letterhead }) => {
+                  onSubmit={async ({ session_date, place, pages, letterhead, minute_court, minute_judge, minute_members }) => {
                     const res = await run(
-                      () => api.post(`/arb/cases/${selected.id}/sessions`, { session_date, place, letterhead }),
+                      () =>
+                        api.post(`/arb/cases/${selected.id}/sessions`, {
+                          session_date,
+                          place,
+                          letterhead,
+                          minute_court,
+                          minute_judge,
+                          minute_members,
+                        }),
                       'أُنشئ المحضر — وقّعه حيًّا ثم ارفع النسخة الموقّعة لقفله.'
                     );
                     if (!res) return false;
@@ -454,7 +469,7 @@ export default function ArbitrationWorkspace() {
               {tab === 'file' && <FileTab data={data} canEdit={canEdit && !isClerk} run={run} id={selected.id} />}
               {tab === 'sessions' && <SessionsTab data={data} canEdit={canEdit} run={run} id={selected.id} openPrint={openPrint} />}
               {tab === 'exhibits' && (
-                <ExhibitsTab data={data} canEdit={canEdit} run={run} id={selected.id} isAdmin={isAdmin} focus={focusExhibit} />
+                <ExhibitsTab data={data} canEdit={canEdit} run={run} id={selected.id} isAdmin={isAdmin} focus={focusExhibit} openPrint={openPrint} />
               )}
               {tab === 'award' && <AwardTab data={data} canEdit={canEdit} run={run} id={selected.id} openPrint={openPrint} />}
               {tab === 'post' && <PostAwardTab data={data} canEdit={canEdit} run={run} id={selected.id} openPrint={openPrint} />}
@@ -1076,6 +1091,11 @@ function SessionsTab({
                 النسخة الموقّعة: <a href={fileUrl(s.minutes_file_key)} target="_blank" rel="noreferrer">{s.minutes_file_name || 'المحضر'}</a>
               </p>
             )}
+            {archived && s.archived_by && (
+              <p className="small muted">
+                رُفع بواسطة: {s.archived_by}{s.archived_at ? ` — ${fmtDate(s.archived_at)}` : ''}
+              </p>
+            )}
 
             {!archived && canEdit && !locked && (
               <div className="arb-archive-box">
@@ -1155,6 +1175,7 @@ function ExhibitsTab({
   id,
   isAdmin,
   focus,
+  openPrint,
 }: {
   data: AnyRow;
   canEdit: boolean;
@@ -1162,6 +1183,7 @@ function ExhibitsTab({
   id: string;
   isAdmin: boolean;
   focus?: { id: string; at: number } | null;
+  openPrint: (id: string, kind: string, extra?: string) => void;
 }) {
   const [highlight, setHighlight] = useState('');
   useEffect(() => {
@@ -1183,6 +1205,8 @@ function ExhibitsTab({
   const session = data.sessions.find((s: AnyRow) => s.id === form.session_id);
   const locked = data.case.award_locked;
   const grouped = (side: string) => data.exhibits.filter((x: AnyRow) => x.side === side);
+  const folderOf = (x: AnyRow) => Number(x.folder_no) || EXHIBIT_FOLDERS.find((f) => f.side === x.side)?.no || 1;
+  const folderSeqOf = (x: AnyRow) => Number(x.folder_seq) || Number(x.doc_seq) || 0;
 
   const save = async () => {
     const res = await run(
@@ -1220,8 +1244,9 @@ function ExhibitsTab({
               <label>
                 جهة التقديم
                 <select value={form.side} onChange={(e) => setForm({ ...form, side: e.target.value })}>
-                  <option value="CL">الطرف الأول CL</option>
-                  <option value="RE">الطرف الثاني RE</option>
+                  <option value="CL">حافظة 1 — المدعي / الطرف الأول</option>
+                  <option value="RE">حافظة 2 — المدعى عليه / الطرف الثاني</option>
+                  <option value="CO">حافظة 3 — المحكمة</option>
                 </select>
               </label>
               <label>
@@ -1253,13 +1278,22 @@ function ExhibitsTab({
               <div className="span-2">
                 <span className="field-label">
                   الترقيم يبدأ من:{' '}
+                  <b>
+                    حافظة {EXHIBIT_FOLDERS.find((f) => f.side === form.side)?.no || 1} — مستند{' '}
+                    {Math.max(
+                      0,
+                      ...data.exhibits
+                        .filter((x: AnyRow) => folderOf(x) === (EXHIBIT_FOLDERS.find((f) => f.side === form.side)?.no || 1))
+                        .map((x: AnyRow) => folderSeqOf(x))
+                    ) + 1}
+                  </b>{' '}
+                  — ويُرتَّب تلقائيًا حسب ترتيب اختيار الملفات. المرجع الداخلي:{' '}
                   <b dir="ltr">
                     {data.case.case_no}-MIN{session?.seq || 1}-{form.side}-
                     {String(
                       data.exhibits.filter((x: AnyRow) => x.session_id === form.session_id && x.side === form.side).length + 1
                     ).padStart(2, '0')}
-                  </b>{' '}
-                  — ويُرتَّب تلقائيًا حسب ترتيب اختيار الملفات.
+                  </b>
                 </span>
                 <MultiFilePicker
                   files={docs}
@@ -1289,18 +1323,35 @@ function ExhibitsTab({
         )}
       </div>
 
+      <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
+        <button className="btn gold small" onClick={() => openPrint(id, 'exhibits')}>
+          🖨 طباعة كشف محتويات كل الحوافظ
+        </button>
+      </div>
       <div className="grid-2">
-        {(['CL', 'RE'] as const).map((side) => (
-          <div key={side} className="card arb-card">
-            <h3>حافظة مستندات {side === 'CL' ? 'الطرف الأول' : 'الطرف الثاني'}</h3>
-            {grouped(side).length === 0 ? (
+        {EXHIBIT_FOLDERS.map((folder) => (
+          <div key={folder.side} className="card arb-card">
+            <header className="module-head">
+              <h3>
+                حافظة {folder.no} — {folder.label}
+              </h3>
+              <button
+                className="btn ghost small"
+                onClick={() => openPrint(id, 'exhibits', `?side=${folder.side}`)}
+                title="كشف محتويات هذه الحافظة للطباعة والتقديم للمحكمة"
+              >
+                🖨 كشف المحتويات
+              </button>
+            </header>
+            {grouped(folder.side).length === 0 ? (
               <p className="muted small">لا مستندات بعد.</p>
             ) : (
               <ul className="arb-exhibit-list">
-                {grouped(side).map((x: AnyRow) => (
+                {grouped(folder.side).map((x: AnyRow) => (
                   <li key={x.id} id={`arb-ex-${x.id}`} className={highlight === x.id ? 'arb-exhibit-focus' : ''}>
                     <div>
-                      <b dir="ltr">{x.ref_code}</b>
+                      <b>حافظة {folderOf(x)} — مستند {folderSeqOf(x)}</b>{' '}
+                      <b dir="ltr" className="muted small">{x.ref_code}</b>
                       <span>{x.title}</span>
                       <em className="muted small">
                         جلسة {x.session_seq} · {fmtDate(x.submitted_at)} · {x.doc_type}

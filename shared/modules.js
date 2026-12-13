@@ -84,7 +84,8 @@ export const MODULES = {
     perm: 'cases',
     fields: {
       // الترتيب هنا هو ترتيب النموذج والجدول — الأساس أولاً ثم الأتعاب
-      case_number: ['text', 'رقم القضية (تلقائي)'],
+      case_number: ['text', 'رقم القضية الداخلي (تلقائي)'],
+      court_case_no: ['text', 'رقم القضية في المحكمة'],
       subject: ['text', 'موضوع الدعوى'],
       type: ['select', 'نوع القضية', ['مدني', 'جزائي', 'تجاري', 'أحوال شخصية', 'إداري', 'عمالي', 'عقاري', 'تحكيم']],
       client_id: ['ref', 'الموكل', 'clients'],
@@ -190,7 +191,8 @@ export const MODULES = {
       ]],
       supreme_panel: ['select', 'هيئة الدائرة المدنية', [['', '—'], 'أ', 'ب', 'ج', 'د']],
       // الوكالة: رقم تسلسلي وتاريخ وصورة مرفقة
-      poa_number: ['text', 'رقم الوكالة (تلقائي)'],
+      poa_number: ['text', 'رقم التوكيل الداخلي (تلقائي)'],
+      official_poa_no: ['text', 'رقم التوكيل الرسمي من قلم التوثيق'],
       poa_issued_at: ['date', 'تاريخ الوكالة'],
       poa_file_key: ['text', 'ملف الوكالة'],
       poa_file_name: ['text', 'اسم ملف الوكالة'],
@@ -619,6 +621,7 @@ export const NAV = [
   { path: '/notary', label: 'التوثيق والمحررات', icon: 'stamp', perm: 'notary', personas: ['notary', 'mixed'] },
   { path: '/archive', label: 'الأرشيف', icon: 'archive', perm: 'archive', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   { path: '/library', label: 'المكتبة القانونية', icon: 'book', perm: 'library', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
+  { path: '/news', label: 'الأخبار والتعميمات القضائية', icon: 'report', perm: 'read', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   { path: '/finance', label: 'المحاسب', icon: 'cash', perm: 'finance', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   { path: '/reports', label: 'التقارير الإدارية والمالية', icon: 'report', perm: 'finance', personas: ['lawyer', 'notary', 'arbitrator', 'mixed'] },
   {

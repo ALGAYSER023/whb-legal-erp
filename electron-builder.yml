@@ -20,13 +20,26 @@ files:
   - server/**/*
   - worker/**/*
   - shared/**/*
+  - assets/**/*
   - dist/**/*
   - '!**/*.map'
   - '!**/*.md'
+  # بيانات المكتب ومفاتيحه لا تُحزم أبدًا: كل جهاز يولّد مفتاحه وبصمته أول تشغيل.
+  # فحص إضافي بعد التغليف يرفض البناء إن تسلل أي منها — scripts/after-pack-check.cjs
+  - '!data/**'
+  - '!**/.hardware-id'
+  - '!**/.hardware-id-cache.json'
+  - '!**/keys/**'
+  - '!**/*.key'
+  - '!**/encryption.key'
+  - '!**/system.secret'
+  - '!**/whb-legal.db'
   # better-sqlite3 v13 يستخدم Node-API مع ملفات prebuild لكل نظام — نُبقي Windows x64 فقط
   - '!node_modules/better-sqlite3/prebuilds/darwin-*'
   - '!node_modules/better-sqlite3/prebuilds/linux*'
   - '!node_modules/better-sqlite3/prebuilds/win32-arm64.node'
+
+afterPack: scripts/after-pack-check.cjs
 
 extraResources:
   - from: build/icon.png

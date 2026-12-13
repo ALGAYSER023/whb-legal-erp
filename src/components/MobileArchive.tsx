@@ -35,8 +35,8 @@ export default function MobileArchive({ cases, flash }: { cases: any[]; flash: (
       const doc = await api.post(`/arc/cases/${folder.arc_id}/docs`, {
         file_key: uploaded.key,
         doc_kind: kind,
-        title: file.name,
-        file_name: file.name,
+        title: uploaded.name,
+        file_name: uploaded.name,
         mime: uploaded.mime,
         size: uploaded.size,
         tags,

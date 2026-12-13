@@ -6,7 +6,10 @@ import { useI18n } from '../lib/i18n';
 import { BarChart, CHART_COLORS, DonutChart } from '../components/Charts';
 
 export default function Dashboard() {
-  const { user } = useAuth();
+  const { user, perms } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const modules = perms?.modules || [];
+  const allow = (m: string) => isAdmin || modules.includes(m);
   const { t } = useI18n();
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
@@ -14,10 +17,12 @@ export default function Dashboard() {
 
   useEffect(() => {
     api.get('/dashboard').then(setData).catch((e) => setError(e.message));
-    api
-      .get('/arb/deadlines')
-      .then((res) => setArbAlerts(res?.alerts || []))
-      .catch(() => setArbAlerts([]));
+    if (allow('arbitration')) {
+      api
+        .get('/arb/deadlines')
+        .then((res) => setArbAlerts(res?.alerts || []))
+        .catch(() => setArbAlerts([]));
+    }
   }, []);
 
   if (error) return <div className="alert">{error}</div>;
@@ -39,22 +44,28 @@ export default function Dashboard() {
       </section>
 
       <section className="kpis">
-        <div className="kpi">
-          <span>القضايا</span>
-          <strong>{data.cases.total}</strong>
-          <small>{data.cases.active} قضية نشطة</small>
-        </div>
-        <div className="kpi">
-          <span>الموكلون</span>
-          <strong>{data.clients}</strong>
-          <small>إجمالي المسجّلين</small>
-        </div>
-        <div className="kpi">
-          <span>قضايا التركات</span>
-          <strong>{data.estates}</strong>
-          <small>ملفات مفتوحة</small>
-        </div>
-        {finance && (
+        {allow('cases') && (
+          <div className="kpi">
+            <span>القضايا</span>
+            <strong>{data.cases?.total ?? 0}</strong>
+            <small>{data.cases?.active ?? 0} قضية نشطة</small>
+          </div>
+        )}
+        {allow('clients') && (
+          <div className="kpi">
+            <span>الموكلون</span>
+            <strong>{data.clients ?? 0}</strong>
+            <small>إجمالي المسجّلين</small>
+          </div>
+        )}
+        {allow('estates') && (
+          <div className="kpi">
+            <span>قضايا التركات</span>
+            <strong>{data.estates ?? 0}</strong>
+            <small>ملفات مفتوحة</small>
+          </div>
+        )}
+        {finance && allow('finance') && (
           <div className="kpi">
             <span>صافي الشهر (موحّد بالريال اليمني)</span>
             <strong>{fmtMoney(net)}</strong>
@@ -68,6 +79,78 @@ export default function Dashboard() {
         )}
       </section>
 
+      {allow('hearings') && (
+      <section className="grid-2">
+        <div className="card">
+          <header className="module-head">
+            <h3>تقويم المواعيد</h3>
+            <span className="pill">{new Intl.DateTimeFormat('ar', { month: 'long', year: 'numeric' }).format(new Date())}</span>
+          </header>
+          {(() => {
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = now.getMonth();
+            const firstDow = new Date(y, m, 1).getDay();
+            const dim = new Date(y, m + 1, 0).getDate();
+            const hearingDays = new Set(
+              (data.hearings || [])
+                .map((h: any) => {
+                  const d = new Date(h.date);
+                  if (d.getFullYear() === y && d.getMonth() === m) return d.getDate();
+                  return null;
+                })
+                .filter(Boolean)
+            );
+            return (
+              <>
+                <div className="calendar-weekdays">
+                  {['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'].map((d) => (
+                    <span key={d}>{d}</span>
+                  ))}
+                </div>
+                <div className="calendar-days">
+                  {Array.from({ length: firstDow }).map((_, i) => (
+                    <span key={`e-${i}`} className="calendar-day empty" />
+                  ))}
+                  {Array.from({ length: dim }).map((_, i) => {
+                    const day = i + 1;
+                    const isToday = day === now.getDate();
+                    const has = hearingDays.has(day);
+                    return (
+                      <span
+                        key={day}
+                        className={`calendar-day${isToday ? ' today' : ''}${has ? ' has' : ''}`}
+                      >
+                        {day}
+                      </span>
+                    );
+                  })}
+                </div>
+              </>
+            );
+          })()}
+        </div>
+        <div className="card">
+          <h3>الجلسات القادمة</h3>
+          {(data.hearings || []).length === 0 && <p className="muted">لا توجد جلسات مجدولة.</p>}
+          <ul className="list">
+            {(data.hearings || []).slice(0, 6).map((h: any) => (
+              <li key={h.id}>
+                <div>
+                  <strong>{h.case_subject || h.decision || 'جلسة'}</strong>
+                  <span className="muted"> {h.case_number ? `#${h.case_number}` : ''}</span>
+                </div>
+                <span className="pill">
+                  {fmtDate(h.date)}{h.time ? ` · ${h.time}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+      )}
+
+      {allow('arbitration') && (
       <section className="card arb-deadlines-card">
         <header className="module-head">
           <h3>مهل قضايا التحكيم</h3>
@@ -102,7 +185,9 @@ export default function Dashboard() {
           </ul>
         )}
       </section>
+      )}
 
+      {allow('cases') && (
       <section className="grid-2 charts-grid">
         <div className="card">
           <header className="module-head">
@@ -124,8 +209,9 @@ export default function Dashboard() {
           />
         </div>
       </section>
+      )}
 
-      {finance && charts.finance_monthly && (
+      {finance && allow('finance') && charts.finance_monthly && (
         <section className="card">
           <header className="module-head">
             <h3>الحركة المالية — آخر 6 أشهر (موحّدة بالريال اليمني)</h3>
@@ -142,7 +228,7 @@ export default function Dashboard() {
         </section>
       )}
 
-      {finance && (
+      {finance && allow('finance') && (
         <section className="card">
           <header className="module-head">
             <h3>الإجمالي المالي موحّدًا بالريال اليمني</h3>
@@ -186,12 +272,14 @@ export default function Dashboard() {
         </section>
       )}
 
+      {(allow('hearings') || allow('tasks')) && (
       <section className="grid-2">
+        {allow('hearings') && (
         <div className="card">
           <h3>الجلسات القادمة</h3>
-          {data.hearings.length === 0 && <p className="muted">لا توجد جلسات مجدولة.</p>}
+          {(data.hearings || []).length === 0 && <p className="muted">لا توجد جلسات مجدولة.</p>}
           <ul className="list">
-            {data.hearings.map((h: any) => (
+            {(data.hearings || []).map((h: any) => (
               <li key={h.id}>
                 <div>
                   <strong>{h.case_subject || h.decision || 'جلسة'}</strong>
@@ -208,11 +296,13 @@ export default function Dashboard() {
             ))}
           </ul>
         </div>
+        )}
+        {allow('tasks') && (
         <div className="card">
           <h3>مهام قيد العمل</h3>
-          {data.tasks.length === 0 && <p className="muted">لا توجد مهام مفتوحة.</p>}
+          {(data.tasks || []).length === 0 && <p className="muted">لا توجد مهام مفتوحة.</p>}
           <ul className="list">
-            {data.tasks.map((t: any) => (
+            {(data.tasks || []).map((t: any) => (
               <li key={t.id}>
                 <div>
                   <strong>{t.title}</strong>
@@ -223,7 +313,9 @@ export default function Dashboard() {
             ))}
           </ul>
         </div>
+        )}
       </section>
+      )}
     </div>
   );
 }

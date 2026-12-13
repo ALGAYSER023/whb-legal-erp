@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Camera } from 'lucide-react';
 import { api, fileUrl } from '../lib/api';
 
 /**
@@ -39,7 +40,7 @@ export default function ClientPoas({ clientId, onChanged }: { clientId: string; 
     setError('');
     try {
       const res = await api.upload(file);
-      setForm((f) => ({ ...f, file_key: res.key, file_name: file.name, file_mime: res.mime, file_size: res.size }));
+      setForm((f) => ({ ...f, file_key: res.key, file_name: res.name, file_mime: res.mime, file_size: res.size }));
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -92,9 +93,9 @@ export default function ClientPoas({ clientId, onChanged }: { clientId: string; 
   return (
     <section className="card">
       <header className="module-head">
-        <h3>وكالات الموكل <span className="pill">{items.length}</span></h3>
+        <h3>توكيلات الموكل <span className="pill">{items.length}</span></h3>
         <button type="button" className="btn primary small" onClick={() => setOpen((v) => !v)}>
-          {open ? 'إغلاق' : '+ إضافة وكالة'}
+          {open ? 'إغلاق' : '+ رفع توكيل'}
         </button>
       </header>
       {error && <div className="alert">{error}</div>}
@@ -130,24 +131,41 @@ export default function ClientPoas({ clientId, onChanged }: { clientId: string; 
                 placeholder="مثال: أحمد محمد علي — شركة النور للتجارة"
               />
             </label>
-            <label className="span-2">
-              ملف الوكالة (PDF أو صور سكانر)
-              <input
-                type="file"
-                accept="application/pdf,image/*"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) upload(f);
-                  e.target.value = '';
-                }}
-              />
+            <div className="span-2 row-actions wrap">
+              <label className="btn ghost small poa-camera-btn">
+                📎 ملف التوكيل (PDF أو صور)
+                <input
+                  type="file"
+                  accept="application/pdf,image/*"
+                  className="hidden-input"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) upload(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              <label className="btn ghost small poa-camera-btn">
+                <Camera size={14} /> تصوير التوكيل بالكاميرا
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden-input"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) upload(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
               {busy === 'upload' && <span className="muted small">جارٍ الرفع…</span>}
               {form.file_key && (
                 <a href={fileUrl(form.file_key)} target="_blank" rel="noreferrer" className="link small">
                   فتح الملف المرفوع
                 </a>
               )}
-            </label>
+            </div>
           </div>
           <button type="button" className="btn primary" disabled={busy === 'save'} onClick={add}>
             {busy === 'save' ? 'جارٍ الحفظ…' : 'حفظ الوكالة'}

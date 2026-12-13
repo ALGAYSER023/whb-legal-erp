@@ -8,6 +8,7 @@
  *   ويشغّل OCR العربي في الخلفية ويفهرس النص في FTS5 للبحث العالمي.
  */
 import { ensureArcFolder, addDocument, runArcOcr } from './arc-engine.js';
+import { searchVariants } from './arabic-number.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -55,7 +56,7 @@ export async function handleSmartRoutes({ request, env, url, method, seg, user, 
     }
     const q = text(url.searchParams.get('q'), 120);
     if (q.length < 2) return ok({ items: [] });
-    const like = `%${q}%`;
+    const variants = searchVariants(q);
     const scoped = user.role === 'lawyer' || user.role === 'trainee';
     const rows = await env.DB.prepare(
       `SELECT c.id AS case_id, c.case_number, c.subject, c.opened_at,
@@ -64,11 +65,11 @@ export async function handleSmartRoutes({ request, env, url, method, seg, user, 
               c.court_section, c.court_specialized, c.venue_branch, c.appeal_division, c.supreme_circuit,
               cl.id AS client_id, cl.name AS client_name, cl.code AS client_code, cl.phone AS client_phone
          FROM cases c JOIN clients cl ON cl.id = c.client_id
-        WHERE (cl.name LIKE ? OR cl.code LIKE ? OR c.case_number LIKE ? OR c.subject LIKE ?)
+        WHERE (${variants.map(() => '(cl.name LIKE ? OR cl.code LIKE ? OR c.case_number LIKE ? OR c.subject LIKE ?)').join(' OR ')})
           ${scoped ? ' AND c.assigned_lawyer_id = ?' : ''}
         ORDER BY c.opened_at DESC LIMIT 25`
     )
-      .bind(like, like, like, like, ...(scoped ? [user.id] : []))
+      .bind(...variants.flatMap((v) => Array(4).fill(`%${v}%`)), ...(scoped ? [user.id] : []))
       .all();
     return ok({
       items: (rows.results || []).map((r) => ({

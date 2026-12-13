@@ -17,9 +17,9 @@ export async function uploadRequiredDoc(kind: RequiredDocKind, caseId: string, f
   return kind === 'arb-agreement'
     ? api.patch(`/arb/cases/${caseId}`, {
         agreement_file_key: up.key,
-        agreement_file_name: file.name,
+        agreement_file_name: up.name,
       })
     : api.patch(`/est/cases/${caseId}`, {
-        proof: { file_key: up.key, file_name: file.name },
+        proof: { file_key: up.key, file_name: up.name },
       });
 }

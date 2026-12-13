@@ -101,7 +101,7 @@ test('التوثيق: صفة مهنية، ترقيم، بحث، طباعة، و�
       },
     });
     assert.equal(first.status, 201, JSON.stringify(first.data));
-    assert.match(first.data.item.doc_number, /^DOC-\d{4}-0001$/);
+    assert.match(first.data.item.doc_number, /^و-[٠-٩]{4}-٠٠٠١$/);
     assert.equal(first.data.item.locked, 0, 'المحرر بلا نسخة ضوئية لا يُقفل');
 
     const marriage = await call(env, 'POST', '/api/notary', {

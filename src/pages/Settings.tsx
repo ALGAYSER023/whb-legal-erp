@@ -9,6 +9,7 @@ import { useI18n } from '../lib/i18n';
 import StaffManager from '../components/StaffManager';
 import LanguageSwitch from '../components/LanguageSwitch';
 import CloudBackups from '../components/CloudBackups';
+import CloudSyncCard from '../components/CloudSyncCard';
 import KeyRecoveryPanel from '../components/KeyRecoveryPanel';
 import { ROLE_LABELS } from '../../shared/modules.js';
 import BrandLogo, { SupportContact } from '../components/BrandLogo';
@@ -18,10 +19,12 @@ import AppLockSettings from '../components/AppLockSettings';
 import LicenseActivationCard from '../components/LicenseActivationCard';
 import DesktopDriveBackup from '../components/DesktopDriveBackup';
 import DesktopDriveFolder from '../components/DesktopDriveFolder';
+import StorageSettings from '../components/StorageSettings';
 import { isElectronDesktop } from '../lib/desktop';
+import { isNativeApp } from '../lib/connection';
 import { BRAND } from '../../shared/brand.js';
 
-const SETTINGS_TABS = ['office', 'staff', 'security', 'reminders', 'remote', 'db', 'about'] as const;
+const SETTINGS_TABS = ['office', 'staff', 'storage', 'security', 'reminders', 'remote', 'db', 'about'] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export default function Settings() {
@@ -561,6 +564,7 @@ export default function Settings() {
         {[
           ['office', 'بيانات المكتب'],
           ['staff', 'الفريق والصلاحيات'],
+          ['storage', 'التخزين والنسخ'],
           ['security', 'الأمان'],
           ...(isAdmin ? [['reminders', 'التنبيهات المسبقة'] as [string, string]] : []),
           ...(isAdmin ? [['remote', 'الشبكة والوصول عن بُعد'] as [string, string]] : []),
@@ -775,6 +779,8 @@ export default function Settings() {
         </div>
       )}
 
+      {tab === 'storage' && <StorageSettings />}
+
       {tab === 'staff' && (
         <div className="stack">
           {isAdmin ? (
@@ -979,6 +985,7 @@ export default function Settings() {
 
       {tab === 'remote' && isAdmin && (
         <div className="stack">
+          <CloudSyncCard />
           <div className="card">
             <header className="module-head">
               <h3>بوابة الوصول الآمن عن بُعد</h3>
@@ -1087,6 +1094,7 @@ export default function Settings() {
             )}
           </div>
 
+          {!isNativeApp() && (
           <div className="card">
             <header className="module-head">
               <h3>دعوة محامٍ إلى تطبيق الجوال</h3>
@@ -1166,6 +1174,7 @@ export default function Settings() {
               تُرسل في الرسالة.
             </p>
           </div>
+          )}
 
           <div className="card">
             <h3>جاهزية أدوات النفق على جهاز المكتب</h3>

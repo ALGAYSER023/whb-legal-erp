@@ -430,6 +430,18 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.equal(keepHeirs.status, 200);
   assert.equal(keepHeirs.data.exhibits.length, 3);
   assert.equal(keepHeirs.data.exhibits[0].ref_code, 'EST-2026-001-MIN-1-H2-01');
+  /* ترقيم المستندات داخل حافظة الوارث يستمر 1، 2، 3 على مستوى القضية */
+  assert.deepEqual(
+    keepHeirs.data.exhibits.map((x) => x.folder_seq),
+    [1, 2, 3]
+  );
+  const heirFolderPrint = await call(
+    'GET',
+    `/api/est/cases/${caseId}/print/exhibits?heir=${encodeURIComponent(keepHeirs.data.exhibits[0].heir_id)}`
+  );
+  assert.equal(heirFolderPrint.status, 200);
+  assert.match(heirFolderPrint.data, /كشف محتويات حوافظ مستندات الورثة/);
+  assert.match(heirFolderPrint.data, /حافظة 2/);
 
   const estData = (await call('GET', `/api/est/cases/${caseId}`)).data;
   const expectedSeal = await signatureManifest(estMinuteSignatureGroups(estData));
@@ -607,6 +619,7 @@ test('القيود الكاملة: وثيقة الورثة، القفل التس
   assert.match(minutesPrint.data, /عدول القسمة والخبراء/);
   assert.match(minutesPrint.data, /توقيع أمين السر/);
   assert.match(minutesPrint.data, /مكتب البركة للمحاماة/);
+
   /* أسماء الموقّعين لا تُطبع: خانات مسطّرة يكتب فيها أمين السر */
   assert.doesNotMatch(minutesPrint.data, /<span class="sig-name">[^<]+<\/span>/);
   assert.match(minutesPrint.data, /<span class="sig-name"><\/span><span class="sig-space"><\/span>/);

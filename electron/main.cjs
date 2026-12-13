@@ -93,6 +93,29 @@ let tray = null;
 let server = null;
 let isQuitting = false;
 let starting = false;
+let watchdogTimer = null;
+let healthMisses = 0;
+let recovering = false;
+let loadFailed = false;
+
+/** صفحة اتصال هادئة بدل نافذة خطأ — المراقب يعيد التحميل عند جاهزية الخادم */
+function reconnectPageHtml() {
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>WHB Lex</title>
+<style>
+html,body{height:100%;margin:0;background:#0f172a;color:#e2e8f0;font-family:'Segoe UI',Tahoma,sans-serif}
+.box{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
+.spin{width:38px;height:38px;border:3px solid rgba(245,158,11,.25);border-top-color:#f59e0b;border-radius:50%;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+h1{font-size:18px;margin:0;font-weight:700}p{margin:0;color:#94a3b8;font-size:13px}
+</style></head><body><div class="box"><div class="spin"></div>
+<h1>جارٍ تهيئة الخادم المحلي…</h1><p>يُستأنف العمل تلقائيًا خلال لحظات.</p></div></body></html>`;
+}
+
+function showReconnectPage() {
+  if (!mainWindow) return;
+  loadFailed = true;
+  mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(reconnectPageHtml())}`).catch(() => undefined);
+}
 
 /* ------------------------------------------------------------------ */
 /* أدوات مساعدة                                                        */
@@ -325,7 +348,8 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       webviewTag: false,
-      spellcheck: true,
+      /* قاموس التدقيق ينزّله Chromium من الإنترنت — يُغلق للعمل دون إنترنت */
+      spellcheck: false,
       plugins: true,
       devTools: !IS_PACKAGED,
     },
@@ -388,19 +412,14 @@ function createWindow() {
 
   mainWindow.webContents.on('did-fail-load', (_event, code, description) => {
     if (code === -3) return; // إلغاء تنقل
-    dialog.showMessageBox(mainWindow || undefined, {
-      type: 'error',
-      title: 'تعذر فتح الواجهة',
-      message: 'لم يتمكن البرنامج من تحميل واجهة النظام.',
-      detail: `${description} (${code})\n${logTail()}`,
-      buttons: ['إعادة المحاولة', 'إغلاق'],
-      defaultId: 0,
-    }).then(({ response }) => {
-      if (response === 0 && server) mainWindow.loadURL(server.url);
-    });
+    console.error(`did-fail-load ${code}: ${description}`);
+    /* لا نافذة خطأ: تُعرض صفحة تهيئة وتُستأنف الواجهة بعد إعادة تشغيل الخادم */
+    showReconnectPage();
+    void recoverServer('did-fail-load');
   });
 
-  mainWindow.loadURL(server.url);
+  if (server) mainWindow.loadURL(server.url);
+  else showReconnectPage();
 }
 
 /* ------------------------------------------------------------------ */
@@ -416,55 +435,86 @@ async function startServer() {
     port: BASE_PORT,
     host: '0.0.0.0',
     onExit: ({ code }) => {
-      if (isQuitting || starting) return;
-      handleServerCrash(code);
+      if (isQuitting) return;
+      void recoverServer(`exit:${code ?? 'unknown'}`);
     },
   });
   return server;
 }
 
-function handleServerCrash(code) {
-  const win = mainWindow || undefined;
-  server = null;
-  if (tray) {
-    tray.setToolTip(`${APP_TITLE}\nالخادم متوقف — أعد تشغيله من القائمة`);
+/** إعادة تشغيل صامتة على المنفذ نفسه — بلا نوافذ خطأ وبلا إغلاق */
+async function recoverServer(reason = '') {
+  if (recovering || isQuitting) return;
+  recovering = true;
+  try {
+    if (server && typeof server.restart === 'function') {
+      await server.restart();
+    } else if (!starting) {
+      await restartServer();
+    }
+    healthMisses = 0;
     updateTrayMenu();
+    if (loadFailed && server) {
+      loadFailed = false;
+      mainWindow?.loadURL(server.url).catch(() => undefined);
+    }
+  } catch (error) {
+    console.error(`server recovery failed (${reason}):`, error?.message || error);
+  } finally {
+    recovering = false;
   }
-  dialog
-    .showMessageBox(win, {
-      type: 'error',
-      title: 'توقف الخادم المحلي',
-      message: 'توقف الخادم المحلي ولن تتمكن أجهزة المكتب من الاتصال.',
-      detail: `رمز الخروج: ${code ?? 'غير معروف'}\n\nآخر سطور السجل:\n${logTail()}\n\nالسجل: ${LOG_FILE}`,
-      buttons: ['إعادة تشغيل الخادم', 'إغلاق البرنامج'],
-      defaultId: 0,
-      cancelId: 1,
-    })
-    .then(async ({ response }) => {
-      if (response === 0) {
-        await restartServer();
-      } else {
-        await quitApplication();
+}
+
+/** مراقب كل ثانية: فحص الصحة وإعادة التشغيل الصامتة عند التوقف أو التعليق */
+function startWatchdog() {
+  if (watchdogTimer) return;
+  watchdogTimer = setInterval(async () => {
+    if (isQuitting || recovering || starting) return;
+    if (!server) {
+      void recoverServer('missing');
+      return;
+    }
+    let ok = false;
+    try {
+      ok = await server.health();
+    } catch {
+      ok = false;
+    }
+    if (ok) {
+      healthMisses = 0;
+      if (loadFailed && server) {
+        loadFailed = false;
+        mainWindow?.loadURL(server.url).catch(() => undefined);
       }
-    });
+      return;
+    }
+    healthMisses += 1;
+    if (healthMisses >= 2) {
+      healthMisses = 0;
+      void recoverServer('unhealthy');
+    }
+  }, 1000);
+  watchdogTimer.unref?.();
 }
 
 async function restartServer() {
   if (starting) return;
   starting = true;
   try {
-    if (server) await server.stop();
-    await startServer();
+    if (server && typeof server.restart === 'function') {
+      await server.restart();
+    } else {
+      if (server) await server.stop();
+      await startServer();
+    }
     updateTrayMenu();
-    if (mainWindow) mainWindow.loadURL(server.url);
+    if (mainWindow && loadFailed && server) {
+      loadFailed = false;
+      mainWindow.loadURL(server.url);
+    }
   } catch (e) {
-    dialog.showMessageBox(mainWindow || undefined, {
-      type: 'error',
-      title: 'تعذر تشغيل الخادم',
-      message: 'لم يبدأ الخادم المحلي.',
-      detail: `${e.message}\n\nالسجل: ${LOG_FILE}`,
-      buttons: ['حسنًا'],
-    });
+    console.error('restartServer failed:', e?.message || e);
+    setTimeout(() => void recoverServer('retry'), 600);
   } finally {
     starting = false;
   }
@@ -497,6 +547,8 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    if (watchdogTimer) clearInterval(watchdogTimer);
+    watchdogTimer = null;
     if (server) server.stop();
   });
 
@@ -557,6 +609,64 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('whb:drive-download', (event, input = {}) =>
     driveFromMain(event) ? driveCall(() => drive.download(input)) : { error: 'طلب غير مصرّح به' }
   );
+
+  /* خزانة اعتماد النظام: يُحفظ سر التشفير (وغيره) مشفّرًا بـ safeStorage،
+     لا في localStorage. الملف: userData/secure-secrets.bin */
+  const SECURE_SECRETS_FILE = path.join(app.getPath('userData'), 'secure-secrets.bin');
+  function readSecureSecrets() {
+    try {
+      if (!fs.existsSync(SECURE_SECRETS_FILE)) return {};
+      if (!safeStorage.isEncryptionAvailable()) return {};
+      const raw = safeStorage.decryptString(fs.readFileSync(SECURE_SECRETS_FILE));
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  function writeSecureSecrets(obj) {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('خزانة اعتماد النظام غير متاحة على هذا الجهاز');
+    fs.mkdirSync(path.dirname(SECURE_SECRETS_FILE), { recursive: true });
+    fs.writeFileSync(SECURE_SECRETS_FILE, safeStorage.encryptString(JSON.stringify(obj || {})), { mode: 0o600 });
+  }
+  ipcMain.handle('whb:secure-get', (event, input = {}) => {
+    if (!driveFromMain(event)) return { value: null, error: 'طلب غير مصرّح به' };
+    try {
+      const key = String(input.key || '');
+      if (!key) return { value: null, error: 'مفتاح مطلوب' };
+      const store = readSecureSecrets();
+      return { value: Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null };
+    } catch (error) {
+      return { value: null, error: String((error && error.message) || error) };
+    }
+  });
+  ipcMain.handle('whb:secure-set', (event, input = {}) => {
+    if (!driveFromMain(event)) return { ok: false, error: 'طلب غير مصرّح به' };
+    try {
+      const key = String(input.key || '');
+      const value = String(input.value == null ? '' : input.value);
+      if (!key) return { ok: false, error: 'مفتاح مطلوب' };
+      const store = readSecureSecrets();
+      store[key] = value;
+      writeSecureSecrets(store);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: String((error && error.message) || error) };
+    }
+  });
+  ipcMain.handle('whb:secure-remove', (event, input = {}) => {
+    if (!driveFromMain(event)) return { ok: false, error: 'طلب غير مصرّح به' };
+    try {
+      const key = String(input.key || '');
+      if (!key) return { ok: false, error: 'مفتاح مطلوب' };
+      const store = readSecureSecrets();
+      delete store[key];
+      writeSecureSecrets(store);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: String((error && error.message) || error) };
+    }
+  });
 
   /* مجلد Google Drive المتزامن: كتابة ZIP المشفّر ليُرفع تلقائيًا. */
   const folderStatus = () => {
@@ -691,28 +801,20 @@ if (!app.requestSingleInstanceLock()) {
       });
     });
 
-    try {
-      starting = true;
-      await startServer();
-      starting = false;
-      Menu.setApplicationMenu(null);
-      createWindow();
-      createTray();
-    } catch (e) {
-      starting = false;
-      const again = await dialog.showMessageBox({
-        type: 'error',
-        title: 'تعذر تشغيل النظام',
-        message: 'لم يتمكن البرنامج من تشغيل الخادم المحلي.',
-        detail: `${e.message}\n\nالسجل: ${LOG_FILE}`,
-        buttons: ['إعادة المحاولة', 'إغلاق البرنامج'],
-        defaultId: 0,
-        cancelId: 1,
-      });
-      if (again.response === 0) {
-        app.relaunch();
+    starting = true;
+    for (let attempt = 0; attempt < 6 && !server; attempt += 1) {
+      try {
+        await startServer();
+      } catch (e) {
+        console.error(`تعذر تشغيل الخادم (محاولة ${attempt + 1}):`, e?.message || e);
+        await new Promise((resolve) => setTimeout(resolve, 350));
       }
-      app.exit(1);
     }
+    starting = false;
+    Menu.setApplicationMenu(null);
+    createWindow();
+    createTray();
+    startWatchdog();
+    if (!server) void recoverServer('startup');
   });
 }

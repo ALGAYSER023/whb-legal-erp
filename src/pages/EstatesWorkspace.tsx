@@ -137,7 +137,7 @@ function Upload({ label, value, onPicked }: { label: string; value?: AnyRow | nu
               setErr('');
               try {
                 const up = await api.upload(file);
-                onPicked({ key: up.key, name: file.name, mime: up.mime, size: up.size });
+                onPicked({ key: up.key, name: up.name, mime: up.mime, size: up.size });
               } catch (ex: any) {
                 setErr(ex.message || 'تعذر رفع الملف');
               } finally {
@@ -572,9 +572,17 @@ export default function EstatesWorkspace() {
                   canEdit={canEdit}
                   defaultPlace={data.sessions[data.sessions.length - 1]?.place || ''}
                   onClose={() => setMinuteOpen(false)}
-                  onSubmit={async ({ session_date, place, pages, letterhead }) => {
+                  onSubmit={async ({ session_date, place, pages, letterhead, minute_court, minute_judge, minute_members }) => {
                     const res = await run(
-                      () => api.post(`/est/cases/${selected.id}/sessions`, { session_date, place, letterhead }),
+                      () =>
+                        api.post(`/est/cases/${selected.id}/sessions`, {
+                          session_date,
+                          place,
+                          letterhead,
+                          minute_court,
+                          minute_judge,
+                          minute_members,
+                        }),
                       'أُنشئ المحضر — وقّعه حيًّا ثم ارفع النسخة الموقّعة لقفله.'
                     );
                     if (!res) return false;
@@ -1457,6 +1465,9 @@ function SessionsTab({ data, id, canEdit, run }: { data: any; id: string; canEdi
                 </a>
               )}
             </div>
+            {s.status === 'archived_locked' && s.archived_by && (
+              <p className="small muted">رُفع بواسطة: {s.archived_by}{s.archived_at ? ` — ${fmtDate(s.archived_at)}` : ''}</p>
+            )}
           </div>
           {s.status !== 'archived_locked' && canEdit && (
             <div className="row-actions" style={{ marginBottom: 8 }}>
@@ -1587,6 +1598,16 @@ function ExhibitsTab({
 
   return (
     <div className="stack-sm">
+      <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
+        <a
+          className="btn gold small"
+          href={printUrl(`/est/cases/${id}/print/exhibits`)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          🖨 كشف محتويات حوافظ المستندات
+        </a>
+      </div>
       {canEdit && openSessions.length > 0 && (
         <div className="card arb-card">
           <h3>إضافة مستند إلى حوافظة وارث</h3>
@@ -1776,7 +1797,17 @@ function ExhibitsTab({
               <h3>
                 📁 <span data-no-translate>H{h.heir_seq} — {h.name}</span>
               </h3>
-              <span className="pill">{docs.length} مستندًا</span>
+              <div className="row-actions">
+                <span className="pill">{docs.length} مستندًا</span>
+                <a
+                  className="btn ghost small"
+                  href={printUrl(`/est/cases/${id}/print/exhibits?heir=${encodeURIComponent(h.id)}`)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  🖨 كشف الحافظة
+                </a>
+              </div>
             </div>
             {docs.length === 0 && <p className="muted small">لا مستندات في حوافظة هذا الوارث بعد.</p>}
             <ul className="est-doc-list">
@@ -1787,9 +1818,10 @@ function ExhibitsTab({
                     onClick={() => x.file_key && window.open(fileUrl(x.file_key), '_blank', 'noopener,noreferrer')}
                     title={x.file_key ? 'فتح الملف المرفق' : 'لا ملف مرفق'}
                   >
-                    <span className="arb-doc-ref" dir="ltr">
-                      {x.ref_code}
-                    </span>
+                    <span className="arb-doc-ref">
+                      مستند {x.folder_seq || x.doc_seq}
+                    </span>{' '}
+                    <span className="muted small" dir="ltr">{x.ref_code}</span>
                     <span className="arb-doc-title">{x.title}</span>
                     <span className="arb-doc-meta">
                       {x.presented_by || x.doc_type} · جلسة {x.session_seq} · ورقة {x.minute_page || '—'} ·{' '}

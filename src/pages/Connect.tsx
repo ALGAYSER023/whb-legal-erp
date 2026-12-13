@@ -11,6 +11,7 @@ import {
   serverFromQr,
 } from '../lib/connection';
 import { readAppMode, saveAppMode } from '../lib/app-mode';
+import CloudSyncCard from '../components/CloudSyncCard';
 
 /**
  * شاشة إعداد اتصال الهاتف بخادم المكتب.
@@ -63,7 +64,7 @@ export default function Connect() {
         ok: false,
         text:
           e?.name === 'AbortError'
-            ? 'انتهت مهلة الاتصال — تحقق من العنوان وأن الهاتف على نفس الشبكة أو النفق يعمل.'
+            ? 'انتهت مهلة الاتصال — تحقق من العنوان واتصال الإنترنت.'
             : `تعذر الاتصال: ${e?.message || e}`,
       });
       return false;
@@ -219,8 +220,8 @@ export default function Connect() {
           <div className="brand-mark large">و</div>
           <h1>وضع المكتب المستقل</h1>
           <p className="muted">
-            هذا الجهاز يدير بياناته بنفسه، ولا يحتاج الاتصال بخادم مكتب خارجي. إن كنت عضوًا في فريق مكتب
-            فحوّل الجهاز إلى «عضو فريق» ثم أدخل بيانات الاتصال.
+            هذا الجهاز يدير بياناته بنفسه، ولا يحتاج الاتصال بشبكة المكتب. إن كنت عضوًا في فريق فاختر
+            «عضو فريق» من شاشة البداية ثم أدخل اسم المستخدم وكلمة المرور.
           </p>
           <button
             type="button"
@@ -233,6 +234,9 @@ export default function Connect() {
             الدخول كعضو فريق
           </button>
           <a className="btn primary wide" href="/">العودة إلى النظام</a>
+        </div>
+        <div className="stack" style={{ width: 'min(560px, 100%)', marginTop: 16 }}>
+          <CloudSyncCard />
         </div>
       </div>
     );
@@ -284,8 +288,8 @@ export default function Connect() {
         </button>
 
         <p className="muted small">
-          بعد حفظ الاستضافة افتح دعوة المكتب برمز لمرة واحدة لتضع كلمة مرورك، ثم سجّل الدخول باسم المستخدم
-          وكلمة المرور التي اخترتها. لا تُحفظ كلمة المرور على الهاتف.
+          بعد حفظ الاستضافة سجّل الدخول باسم المستخدم وكلمة المرور اللذين عيّنهما لك مدير المكتب.
+          لا تُحفظ كلمة المرور على الهاتف.
         </p>
 
         {current && (

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, fmtDate } from '../lib/api';
-import { isNativeApp } from '../lib/connection';
+import { api, fmtDate, openWaitingWindow } from '../lib/api';
 import { useAuth } from '../lib/auth';
 
 /**
@@ -227,19 +226,7 @@ function BagCard({
   };
 
   const remind = async (channel: 'whatsapp' | 'sms') => {
-    /* في تطبيق الجوال لا نفتح نافذة about:blank: أندرويد يرسلها إلى المتصفح
-       على صفحة بيضاء. نفتح رابط واتساب نفسه بعد تجهيز الرسالة. */
-    const native = isNativeApp();
-    const win = channel === 'whatsapp' && !native ? window.open('', '_blank') : null;
-    if (win) {
-      try {
-        win.document.title = 'جارٍ فتح واتساب…';
-        win.document.body.innerHTML =
-          '<p style="font-family:sans-serif;padding:2rem;text-align:center">جارٍ فتح واتساب…</p>';
-      } catch {
-        /* نافذة لا تقبل الكتابة — تُترك حتى التنقل */
-      }
-    }
+    const win = channel === 'whatsapp' ? openWaitingWindow('جارٍ فتح واتساب…') : null;
     setBusy(channel);
     onError('');
     try {

@@ -174,11 +174,11 @@ export default function ArchiveWorkspace() {
         ...rows,
         {
           file_key: uploaded.key,
-          file_name: file.name,
+          file_name: uploaded.name,
           mime: uploaded.mime,
           size: uploaded.size,
           doc_kind: 'ملف القضية الكلي',
-          title: file.name,
+          title: uploaded.name,
           tags: '',
           ocr_text: '',
           isImage: String(uploaded.mime).startsWith('image/'),

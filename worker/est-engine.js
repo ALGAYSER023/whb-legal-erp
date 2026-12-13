@@ -19,15 +19,28 @@ import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlR
 import { minutesPrintHtml, minuteDateText } from '../shared/minutes-print.js';
 import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
-import { minuteLetterheadOffice, normalizeMinuteLetterhead } from '../shared/minute-letterheads.js';
+import {
+  minuteLetterheadOffice,
+  normalizeMinuteLetterhead,
+  isOfficialMinuteLetterhead,
+} from '../shared/minute-letterheads.js';
 import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
 import { archiveSignedMinute } from './minute-archive.js';
+import { notifyUpload } from './upload-notify.js';
 import { fileStoredProblem } from './upload-files.js';
 import { BRAND } from '../shared/brand.js';
 import { trialGate } from './trial.js';
 import { addDays, addMonths, daysLeftBetween } from './arb-engine.js';
 import { LAND_UNITS, toSquareMeters } from '../shared/land-units.js';
+import { toArabicDigits, toLatinDigits } from './arabic-number.js';
+
+/** رقم سند استلام عربي: ق-EST-٢٠٢٦-٠٠١/١ */
+function receiptNoFor(caseNo, id) {
+  const base = toArabicDigits(toLatinDigits(caseNo || ''));
+  const tail = id ? `/${toArabicDigits(toLatinDigits(String(id).replace(/\D/g, '').slice(0, 4) || '1'))}` : '';
+  return `ق-${base}${tail}`;
+}
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -607,10 +620,16 @@ export async function ensureEstSchema(env) {
     ['est_heirs', 'capacity_basis', 'TEXT'],
     /* صفة مقدِّم المستند في الجلسة: الطرف الأول / الثاني / أحد الورثة */
     ['est_exhibits', 'presented_by', 'TEXT'],
+    /* رقم المستند المتسلسل داخل حافظة الوارث على مستوى القضية */
+    ['est_exhibits', 'folder_seq', 'INTEGER'],
     /* 1 = النسخة الموقّعة ورقة ممسوحة بلا بصمة QR — يظهر وسمها في ملف الجلسة */
     ['est_sessions', 'minutes_paper_only', 'INTEGER NOT NULL DEFAULT 0'],
     /* ترويسة المحضر المختارة تُحفظ مع الجلسة فتُعاد نفسها عند إعادة الطباعة */
     ['est_sessions', 'minute_letterhead', 'TEXT'],
+    /* بيانات القالب الرسمي (المحكمة/القاضي/الأعضاء) تُحفظ مع الجلسة فتُعاد كما هي */
+    ['est_sessions', 'minute_court', 'TEXT'],
+    ['est_sessions', 'minute_judge', 'TEXT'],
+    ['est_sessions', 'minute_members', 'TEXT'],
     /* نسخة PDF المولّدة تلقائيًا لتقرير التثمين وربطها بمستندات الملف */
     ['est_field_reports', 'pdf_key', 'TEXT'],
     ['est_field_reports', 'pdf_sha256', 'TEXT'],
@@ -628,6 +647,19 @@ export async function ensureEstSchema(env) {
     } catch {
       /* ignore */
     }
+  }
+  /* ترحيل ترقيم حوافظ الورثة القديمة: تسلسل مستقل لكل وارث داخل القضية */
+  try {
+    await env.DB.prepare(
+      `UPDATE est_exhibits SET folder_seq = (
+         SELECT COUNT(*) FROM est_exhibits x
+          WHERE x.case_id = est_exhibits.case_id
+            AND COALESCE(x.heir_id, '') = COALESCE(est_exhibits.heir_id, '')
+            AND (x.created_at < est_exhibits.created_at OR (x.created_at = est_exhibits.created_at AND x.id <= est_exhibits.id))
+       ) WHERE folder_seq IS NULL`
+    ).run();
+  } catch {
+    /* ignore */
   }
 }
 
@@ -1127,6 +1159,63 @@ function assetUnitPriceText(a) {
   return numText(price);
 }
 
+/**
+ * كشف محتويات حوافظ مستندات الورثة — ورقة مرقمة تُقدَّم للمحكمة.
+ * كل حافظة لوارث برقمه التسلسلي، والمستندات مرقمة داخل الحافظة.
+ */
+async function printExhibitsIndex(env, data, { heirId = '' } = {}) {
+  const office = await estOffice(env);
+  const c = data.case;
+  const all = data.exhibits || [];
+  const sessions = new Map((data.sessions || []).map((s) => [s.id, s.minute_no]));
+  const heirs = (data.heirs || []).filter((h) => !heirId || h.id === heirId).sort((a, b) => (a.heir_seq || 0) - (b.heir_seq || 0));
+  const groups = heirs.map((h) => ({
+    key: h.id,
+    no: h.heir_seq || 1,
+    label: `حافظة الوارث: ${h.name}`,
+    rows: all.filter((x) => x.heir_id === h.id),
+  }));
+  const orphan = all.filter((x) => !x.heir_id);
+  if (orphan.length && !heirId) {
+    groups.push({ key: '', no: groups.length + 1, label: 'مستندات بدون وارث محدد', rows: orphan });
+  }
+  const sections = groups
+    .map((g) => {
+      const table = g.rows.length
+        ? `<table class="kv ex-table"><thead><tr><th>م</th><th>رقم المستند</th><th>العنوان</th><th>النوع</th><th>المحضر</th><th>تاريخ التقديم</th><th>مقدِّم المستند</th></tr></thead><tbody>${g.rows
+            .map(
+              (x, i) => `<tr><td>${i + 1}</td><td>${esc(x.folder_seq || x.doc_seq || i + 1)}</td><td>${esc(x.title || '')}</td><td>${esc(
+                x.doc_type || '—'
+              )}</td><td>${esc(sessions.get(x.session_id) || `جلسة ${x.session_seq || 1}`)}</td><td>${esc(
+                x.submitted_at || ''
+              )}</td><td>${esc(x.presented_by || '—')}</td></tr>`
+            )
+            .join('')}</tbody></table>`
+        : '<p class="muted">— لا مستندات —</p>';
+      return `<div class="est-section"><h3>${esc(g.label)} <span style="font-weight:400">(حافظة ${g.no} — ${g.rows.length} مستند)</span></h3>${table}</div>`;
+    })
+    .join('');
+  const body = `
+    <p>بيان بمحتويات حوافظ مستندات الورثة في ملف التركة رقم <b>${esc(c.case_no)}</b> — مورث/ة: ${esc(c.deceased_name)}.</p>
+    <table class="kv">
+      <tr><th>رقم ملف التركة</th><td>${esc(c.case_no)}</td></tr>
+      <tr><th>المورث/ة</th><td>${esc(c.deceased_name)}</td></tr>
+      <tr><th>عدد الحوافظ</th><td>${esc(String(groups.length))}</td></tr>
+      <tr><th>إجمالي المستندات</th><td>${esc(String(groups.reduce((n, g) => n + g.rows.length, 0)))}</td></tr>
+    </table>
+    ${sections}
+    <div class="sig-grid"><div>أمين السر / معدّ الكشف</div><div>توقيع وختم المكتب</div></div>`;
+  return estSheet({
+    office,
+    kind: 'كشف محتويات حوافظ المستندات',
+    title: 'كشف محتويات حوافظ مستندات الورثة',
+    ref: c.case_no,
+    date: today(),
+    bodyHtml: body,
+    extraCss: '.ex-table th { width: auto !important; white-space: nowrap; } .ex-table td { font-size: 11.5px; }',
+  });
+}
+
 async function printInventory(env, data) {
   const office = await estOffice(env);
   const c = data.case;
@@ -1178,7 +1267,7 @@ async function printInventory(env, data) {
     office,
     kind: 'بيان المسح والأثمان',
     title: 'بيان المسح والأثمان لمتروك المورث/ة',
-    ref: `INV-${c.case_no}`,
+    ref: `ب-${toArabicDigits(String(c.case_no || ''))}`,
     date: today(),
     bodyHtml: body,
   });
@@ -1231,24 +1320,49 @@ async function printMinutes(env, data, session, { pages = 3, letterhead = 'offic
     arbitrator: president?.name,
     secretary,
   });
-  /* صدر المحضر بنص نموذج المحكمة: جلسة علنية لدى القسام، ثم الرئاسة والحضور */
-  const leadHtml = [
-    `بالجلسة المنعقدة علناً لدى القسام في يوم ${esc(minuteDateText(sessionDate))}${
-      session.session_time ? ` الساعة ${esc(session.session_time)}` : ''
-    }`,
-    president ? `برئاسة القسام ${esc(president.name)}` : '',
-    ...others.map((e) => `وحضور ${esc(e.name)}${e.role ? ` — ${esc(e.role)}` : ''}`),
-    secretary ? `وحضور أمين سر الجلسة ${esc(secretary)}` : '',
-  ]
-    .filter(Boolean)
-    .map((line) => `<div>${line}</div>`)
-    .join('');
+  /* القالب الرسمي: بيانات المحكمة تُقرأ من الجلسة، وتُرجع للهيئة عند غيابها */
+  const official = isOfficialMinuteLetterhead(letterhead);
+  const court = String(session.minute_court || '').trim();
+  const decisionHtml = official
+    ? String(session.decisions || '')
+        .split(/\r?\n+/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => `<p>${esc(line)}</p>`)
+        .join('')
+    : '';
+  const judge = String(session.minute_judge || '').trim() || president?.name || '';
+  const members = String(session.minute_members || '').trim() || others.map((e) => e.name).join('، ');
+  const leadHtml = official
+    ? [
+        `محضر جلسة يوم ${esc(minuteDateText(sessionDate))} الموافق ${esc(sessionDate)}`,
+        judge ? `برئاسة القاضي ${esc(judge)}` : '',
+        members ? `وعضوية ${esc(members)}` : '',
+        secretary ? `وأمين السر ${esc(secretary)}` : '',
+        session.place ? `المنعقدة في ${esc(session.place)}` : '',
+      ]
+        .filter(Boolean)
+        .map((line) => `<div>${line}</div>`)
+        .join('')
+    : [
+        `بالجلسة المنعقدة علناً لدى القسام في يوم ${esc(minuteDateText(sessionDate))}${
+          session.session_time ? ` الساعة ${esc(session.session_time)}` : ''
+        }`,
+        president ? `برئاسة القسام ${esc(president.name)}` : '',
+        ...others.map((e) => `وحضور ${esc(e.name)}${e.role ? ` — ${esc(e.role)}` : ''}`),
+        secretary ? `وحضور أمين سر الجلسة ${esc(secretary)}` : '',
+      ]
+        .filter(Boolean)
+        .map((line) => `<div>${line}</div>`)
+        .join('');
   const caseHtml = `<div>قسمة تركة المورث/ة <b>${esc(c.deceased_name || '—')}</b> رقم <b dir="ltr">${esc(
     c.case_no
   )}</b></div><div>تبين حضور كلا من:</div>`;
 
   return minutesPrintHtml({
     office,
+    official,
+    judicial: { court },
     kind: 'محضر جلسة فرز وقسمة',
     title: `محضر جلسة رقم ${session.seq}`,
     ref: session.minute_no,
@@ -1257,6 +1371,7 @@ async function printMinutes(env, data, session, { pages = 3, letterhead = 'offic
     leadHtml,
     caseHtml,
     presented: true,
+    decisionHtml,
     infoRows: [
       ['مكان انعقاد الجلسة', session.place || ''],
       ['رقم المحضر المتسلسل', session.minute_no],
@@ -1500,7 +1615,7 @@ async function printReceipt(env, data, liability) {
       c.case_no
     )}، وذلك مقابل: ${esc(liability.title)}.</p>
     <table class="kv">
-      <tr><th>رقم السند</th><td>${esc(liability.receipt_no || `RCP-${c.case_no}-${String(liability.id).slice(0, 6)}`)}</td></tr>
+      <tr><th>رقم السند</th><td>${esc(liability.receipt_no || receiptNoFor(c.case_no, liability.id))}</td></tr>
       <tr><th>نوع المستحق</th><td>${esc(liability.kind)}</td></tr>
       <tr><th>المبلغ</th><td>${esc(String(liability.amount))}</td></tr>
       <tr><th>المستفيد</th><td>${esc(liability.beneficiary || '—')}</td></tr>
@@ -1512,7 +1627,7 @@ async function printReceipt(env, data, liability) {
     office,
     kind: 'سند استلام مالي',
     title: 'سند استلام مالي — نفقات القسمة',
-    ref: liability.receipt_no || `RCP-${c.case_no}`,
+    ref: liability.receipt_no || receiptNoFor(c.case_no, liability.id),
     date: today(),
     bodyHtml: body,
   });
@@ -2379,6 +2494,10 @@ export async function handleEstRoutes(ctx) {
     if (kind === 'case') return htmlResponse(await printCaseCover(env, data));
     if (kind === 'inventory') return htmlResponse(await printInventory(env, data));
     if (kind === 'project') return htmlResponse(await printProject(env, data));
+    if (kind === 'exhibits') {
+      const heirId = String(new URL(request.url).searchParams.get('heir') || '');
+      return htmlResponse(await printExhibitsIndex(env, data, { heirId }));
+    }
     if (kind === 'minutes') {
       const params = new URL(request.url).searchParams;
       const sessionId = params.get('session');
@@ -2878,7 +2997,7 @@ export async function handleEstRoutes(ctx) {
     await env.DB.prepare(
       'UPDATE est_liabilities SET receipt_no = ?, receipt_file_key = ?, receipt_file_name = ? WHERE id = ?'
     )
-      .bind(text(body.receipt_no, 120) || `RCP-${row.case_no}-${liabilityId.slice(0, 6)}`, text(body.file_key, 500), text(body.file_name, 300), liabilityId)
+      .bind(text(body.receipt_no, 120) || receiptNoFor(row.case_no, liabilityId), text(body.file_key, 500), text(body.file_name, 300), liabilityId)
       .run();
     await auditEst(env, user, caseId, 'أرشفة سند استلام', liability.title, 'est_liabilities', liabilityId);
     return ok(await loadEstCase(env, caseId));
@@ -2911,8 +3030,9 @@ export async function handleEstRoutes(ctx) {
       await env.DB.prepare(
         `INSERT INTO est_sessions
           (id, case_id, seq, minute_no, session_date, session_time, place, attendees, decisions, next_date,
-           status, minute_letterhead, created_by, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+           status, minute_letterhead, minute_court, minute_judge, minute_members,
+           created_by, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
         .bind(
           uid(),
@@ -2927,6 +3047,9 @@ export async function handleEstRoutes(ctx) {
           text(body.next_date, 10),
           'draft',
           normalizeMinuteLetterhead(body.minute_letterhead ?? body.letterhead),
+          text(body.minute_court, 200),
+          text(body.minute_judge, 200),
+          text(body.minute_members, 500),
           user.id,
           now,
           now
@@ -2972,6 +3095,13 @@ export async function handleEstRoutes(ctx) {
           'est_sessions',
           sessionId
         );
+        if (user.role === 'clerk') {
+          await notifyUpload(env, user, {
+            title: `محضر قسمة مؤرشف: ${session.minute_no}`,
+            detail: `ملف ${row.case_no || ''} — جلسة ${session.session_date || ''}`,
+            extraUserIds: [row.created_by],
+          });
+        }
         return ok(await loadEstCase(env, caseId));
       }
 
@@ -2985,9 +3115,13 @@ export async function handleEstRoutes(ctx) {
           'minute_letterhead' in body || 'letterhead' in body
             ? normalizeMinuteLetterhead(body.minute_letterhead ?? body.letterhead)
             : normalizeMinuteLetterhead(session.minute_letterhead);
+        const courtSaved = 'minute_court' in body ? text(body.minute_court, 200) : session.minute_court || '';
+        const judgeSaved = 'minute_judge' in body ? text(body.minute_judge, 200) : session.minute_judge || '';
+        const membersSaved = 'minute_members' in body ? text(body.minute_members, 500) : session.minute_members || '';
         await env.DB.prepare(
           `UPDATE est_sessions SET session_date = ?, session_time = ?, place = ?, attendees = ?, decisions = ?,
-             next_date = ?, minute_letterhead = ?, updated_at = ? WHERE id = ?`
+             next_date = ?, minute_letterhead = ?, minute_court = ?, minute_judge = ?, minute_members = ?,
+             updated_at = ? WHERE id = ?`
         )
           .bind(
             text(body.session_date ?? session.session_date, 10),
@@ -2997,6 +3131,9 @@ export async function handleEstRoutes(ctx) {
             text(body.decisions ?? session.decisions, 20000),
             text(body.next_date ?? session.next_date, 10),
             letterheadSaved,
+            courtSaved,
+            judgeSaved,
+            membersSaved,
             stamp(),
             sessionId
           )
@@ -3046,6 +3183,8 @@ export async function handleEstRoutes(ctx) {
         .bind(sessionId)
         .first();
       let docSeq = Number(count?.n || 0);
+      /* عدّاد مستقل لكل حافظة وارث داخل القضية كلها */
+      const folderSeqs = new Map();
       /* إعادة الطلب بعد انقطاع: لا نُدرج ملفًا مرتبطًا بالجلسة مسبقًا */
       const incomingKeys = [...new Set(source.map((item) => text(item?.file_key, 500)).filter(Boolean))];
       const priorCodes = new Map();
@@ -3094,10 +3233,22 @@ export async function handleEstRoutes(ctx) {
               ? `الوارث: ${itemHeir.name}`
               : 'أحد الورثة'
             : itemPresentedRaw;
+        const folderKey = itemHeir?.id || '';
+        if (!folderSeqs.has(folderKey)) {
+          const maxRow = await env.DB.prepare(
+            "SELECT COALESCE(MAX(folder_seq), 0) AS n FROM est_exhibits WHERE case_id = ? AND COALESCE(heir_id, '') = ?"
+          )
+            .bind(caseId, folderKey)
+            .first();
+          folderSeqs.set(folderKey, Number(maxRow?.n || 0));
+        }
+        const folderSeq = folderSeqs.get(folderKey) + 1;
+        folderSeqs.set(folderKey, folderSeq);
         rowsToInsert.push({
           id: uid(),
           refCode: formatExhibitCode(session.minute_no, itemHeir?.heir_seq || 1, docSeq),
           heirId: itemHeir?.id || null,
+          folderSeq,
           heirSeq: itemHeir?.heir_seq || null,
           docType: EXHIBIT_TYPES.includes(item?.doc_type ?? body.doc_type) ? (item.doc_type ?? body.doc_type) : 'بصيرة',
           minutePage: text(item?.minute_page ?? body.minute_page, 40),
@@ -3115,9 +3266,9 @@ export async function handleEstRoutes(ctx) {
       const statements = rowsToInsert.map((r) =>
         env.DB.prepare(
           `INSERT INTO est_exhibits
-            (id, case_id, session_id, session_seq, heir_id, heir_seq, ref_code, doc_type, minute_page, title,
+            (id, case_id, session_id, session_seq, heir_id, heir_seq, folder_seq, ref_code, doc_type, minute_page, title,
              description, file_key, file_name, mime, size, locked, submitted_at, presented_by, created_by, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
         ).bind(
           r.id,
           caseId,
@@ -3125,6 +3276,7 @@ export async function handleEstRoutes(ctx) {
           session.seq,
           r.heirId,
           r.heirSeq,
+          r.folderSeq,
           r.refCode,
           r.docType,
           r.minutePage,

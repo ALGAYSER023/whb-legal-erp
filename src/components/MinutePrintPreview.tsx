@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, printUrl } from '../lib/api';
-import { isNativeApp } from '../lib/connection';
+import { api, printUrl, sharePrintUrl } from '../lib/api';
+import { getServerUrl, isNativeApp } from '../lib/connection';
+import { nativePrintSupported, printHtmlNative } from '../lib/print-native';
 
 /**
  * معاينة محضر الجلسة داخل النظام.
@@ -24,6 +25,13 @@ export default function MinutePrintPreview({
   const [html, setHtml] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [sharing, setSharing] = useState(false);
+  /* رابط خارجي متاح إذا كان خادم المكتب معروفًا أو كنا في متصفح على شبكة المكتب.
+     المكتب المستقل على الهاتف بلا خادم: يُشارك ملف PDF بعد حفظه. */
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(origin);
+  const canShareLink =
+    Boolean(getServerUrl()) || (!isNativeApp() && /^https?:/.test(origin) && !localOrigin);
 
   useEffect(() => {
     let alive = true;
@@ -54,8 +62,77 @@ export default function MinutePrintPreview({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  /* رابط المشاركة يُصدر عند الطلب: صالح أسبوعًا لهذا المحضر فقط. */
+  const shareLink = async (): Promise<string> => {
+    setSharing(true);
+    setNotice('');
+    try {
+      return await sharePrintUrl(path);
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const shareWhatsApp = async () => {
+    const link = await shareLink();
+    const text = encodeURIComponent(`${title}\n${link}`);
+    window.open(`https://wa.me/?text=${text}`, '_blank', 'noopener');
+  };
+
+  const shareEmail = async () => {
+    const link = await shareLink();
+    const subject = encodeURIComponent(title);
+    const body = encodeURIComponent(`المحضر عبر رابط النظام (صالح أسبوعًا):\n${link}`);
+    window.location.href = `mailto:?subject=${subject}&body=${body}`;
+  };
+
+  const shareNative = async () => {
+    const link = await shareLink();
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, text: title, url: link });
+        return;
+      }
+      window.open(`https://wa.me/?text=${encodeURIComponent(`${title}\n${link}`)}`, '_blank', 'noopener');
+    } catch (e: any) {
+      if (e?.name !== 'AbortError') setNotice('تعذر فتح المشاركة — استخدم زر واتساب أو البريد.');
+    }
+  };
+
+  /* تصدير PDF: Electron يطبع إلى ملف، والجوال يفتح نافذة الطباعة حيث «حفظ كملف PDF». */
+  const exportPdf = async () => {
+    setNotice('');
+    const bridge = (window as any).whbDesktop;
+    if (bridge?.exportPdf) {
+      try {
+        const result = await bridge.exportPdf(printUrl(path), `${title}.pdf`);
+        setNotice(result?.canceled ? 'أُلغي التصدير.' : '✓ حُفظ ملف PDF على الجهاز.');
+        return;
+      } catch {
+        setNotice('تعذر تصدير PDF من التطبيق — استخدم الطباعة ثم حفظ كملف PDF.');
+        return;
+      }
+    }
+    if (nativePrintSupported()) {
+      try {
+        await printHtmlNative(html, title, window.location.origin);
+        setNotice('في نافذة الطباعة اختر «حفظ كملف PDF»، ثم شاركه من ملفات الجهاز.');
+        return;
+      } catch (e: any) {
+        setNotice(e?.message || 'تعذر فتح نافذة الطباعة على الجهاز.');
+        return;
+      }
+    }
+    printNow();
+  };
+
   const printNow = () => {
     setNotice('');
+    /* في أندرويد نستخدم نافذة الطباعة الأصلية بدل window.print غير المدعومة */
+    if (nativePrintSupported()) {
+      void exportPdf();
+      return;
+    }
     const win = frame.current?.contentWindow;
     if (!win) {
       setNotice('انتظر اكتمال المعاينة ثم أعد الطباعة.');
@@ -93,16 +170,38 @@ export default function MinutePrintPreview({
             <button className="btn primary small" onClick={printNow} disabled={!html}>
               🖨 طباعة المحضر
             </button>
-            {isNativeApp() && (
-              <a
-                className="btn ghost small"
-                href={printUrl(path)}
-                target="_blank"
-                rel="noreferrer"
-                title="إن لم تظهر نافذة الطباعة في التطبيق، افتح نسخة للطباعة في المتصفح"
-              >
-                فتح للطباعة في المتصفح
-              </a>
+            <button className="btn ghost small" onClick={exportPdf} disabled={!html} title="حفظ المحضر ملف PDF">
+              ⬇ PDF
+            </button>
+            {canShareLink && (
+            <button
+              className="btn ghost small"
+              onClick={shareWhatsApp}
+              disabled={!html || sharing}
+              title="مشاركة رابط المحضر في واتساب — صالح أسبوعًا"
+            >
+              {sharing ? '…' : 'واتساب'}
+            </button>
+            )}
+            {canShareLink && (
+            <button
+              className="btn ghost small"
+              onClick={shareEmail}
+              disabled={!html || sharing}
+              title="مشاركة رابط المحضر عبر البريد — صالح أسبوعًا"
+            >
+              بريد
+            </button>
+            )}
+            {canShareLink && (
+            <button
+              className="btn ghost small"
+              onClick={shareNative}
+              disabled={!html || sharing}
+              title="مشاركة عبر تطبيقات الجهاز"
+            >
+              مشاركة
+            </button>
             )}
             <button className="btn doc-viewer-close" onClick={onClose} autoFocus>
               ✕ إغلاق والعودة للملف
@@ -110,6 +209,11 @@ export default function MinutePrintPreview({
           </div>
         </header>
         <div className="doc-viewer-body">
+          {!canShareLink && (
+            <p className="muted small" style={{ margin: '8px 12px' }}>
+              المكتب مستقل بلا خادم خارجي: اضغط «PDF» لحفظ المحضر، ثم شارك الملف من واتساب أو البريد.
+            </p>
+          )}
           {error && <p className="alert">{error}</p>}
           {!html && !error && <p className="muted">جارٍ تجهيز المحضر…</p>}
           {html && (

@@ -154,7 +154,7 @@ test('إصدار فاتورة من بند أتعاب وطباعتها ومنع �
     due_date: '2027-03-01',
   });
   assert.equal(created.status, 201, JSON.stringify(created.data));
-  assert.match(created.data.invoice.invoice_number, /^INV-\d{4}-0001$/);
+  assert.match(created.data.invoice.invoice_number, /^ف-[٠-٩]{4}-٠٠٠١$/);
   assert.equal(created.data.invoice.total, 1000);
   assert.equal(created.data.invoice.status, 'مستحقة');
 

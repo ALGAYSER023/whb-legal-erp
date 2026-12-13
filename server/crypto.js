@@ -17,7 +17,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { getHardwareId } from './hardware-id.js';
+import { getHardwareId, resetHardwareIdCache } from './hardware-id.js';
 
 export const FILE_MAGIC = Buffer.from('WHBFS1\n', 'utf8');
 export const BACKUP_MAGIC = Buffer.from('WHBENC1\n', 'utf8');
@@ -218,6 +218,13 @@ export function loadOrCreateSystemSecret(file) {
   return secret;
 }
 
+/** يكتب سر النظام في ملف بصلاحية 0600 (يُستخدم بلا مخزن مفاتيح) */
+export function writeSystemSecret(file, secret) {
+  if (!file) return;
+  const buf = normalizeKey(secret);
+  atomicWriteSync(file, `${SYSTEM_SECRET_MAGIC}${buf.toString('base64')}\n`);
+}
+
 /** مفتاح تغليف المفتاح: scrypt(سر النظام + بصمة الجهاز, salt) */
 export function deriveWrappingKey(secret, hardwareId, salt) {
   return crypto.scryptSync(Buffer.concat([secret, Buffer.from(`\n${hardwareId}`, 'utf8')]), salt, 32, {
@@ -286,6 +293,126 @@ export function unwrapKeyMaterial(text, secret) {
   return { key, hardwareId, created_at: payload.created_at || null };
 }
 
+/**
+ * يؤرشف ملفات المفاتيح القديمة داخل مجلد archive بصلاحية مقيدة.
+ * لا يُحذف أي ملف: يبقى للدعم إن احتاج فك تشفير أرشيف قديم.
+ */
+export function archiveKeyFiles({ keyFile, systemSecretFile } = {}) {
+  const archived = [];
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  for (const [file, label] of [
+    [keyFile, 'encryption.key'],
+    [systemSecretFile, 'system.secret'],
+  ]) {
+    if (!file || !fs.existsSync(file)) continue;
+    try {
+      const dir = path.join(path.dirname(file), 'archive');
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const target = path.join(dir, `${label}.${stamp}.bak`);
+      fs.renameSync(file, target);
+      archived.push(target);
+    } catch {
+      /* تعذر الأرشفة — يُترك الملف ويكمل التدوير */
+    }
+  }
+  return archived;
+}
+
+/**
+ * يفتح مفتاح التشفير، ولا يوقف الخادم أبدًا عند أول تشغيل على جهاز جديد.
+ *
+ * حزمة التثبيت لا تحمل مفتاحًا ولا بصمة جهاز. إن وجد مفتاح قديم مغلَّف
+ * بجهاز آخر (نسخة مستنسخة أو مجلد بيانات منقول) يُؤرشف جانبًا، ويُولَّد
+ * مفتاح جديد ببصمة هذا الجهاز وسر جديد، ويُستبدل مدخل مخزن المفاتيح بدل
+ * إبقاء المفتاح الأجنبي (وإلا تكرر الخطأ والتدوير في كل إقلاع).
+ */
+export function openOrCreateCryptoBox({ keyStore = null, keyFile, systemSecretFile, hardwareId, log = console } = {}) {
+  if (!keyStore && !keyFile) throw new Error('لم يُحدد مفتاح تشفير ولا مخزن مفاتيح');
+  try {
+    return new CryptoBox({ keyStore, keyFile, systemSecretFile, hardwareId });
+  } catch (error) {
+    const reason = String(error?.message || error);
+    /* الحالة المتوقعة على جهاز جديد: مفتاح من جهاز آخر — تُعالج بهدوء بلا
+       رسالة خطأ مخيفة في السجل أو في واجهة التشغيل. */
+    if (reason.includes('مغلَّف لجهاز آخر')) {
+      log.error?.('crypto key: previous device key found — generating a new key for this device');
+    } else {
+      log.error?.(`crypto key init failed: ${reason}`);
+    }
+
+    /*
+     * قبل التدوير: قد يكون المفتاح سليمًا في الملف ومشكلة المخزن وحده
+     * (مدخل قديم/سر غير صالح). فك تغليفه من الملف يحفظ بيانات المكتب،
+     * ثم يُنقل إلى المخزن ببصمة هذا الجهاز.
+     */
+    if (keyFile && fs.existsSync(keyFile)) {
+      try {
+        const fromFile = new CryptoBox({ keyFile, systemSecretFile, hardwareId });
+        if (keyStore) {
+          try {
+            const adopted = new CryptoBox({
+              keyStore,
+              keyFile,
+              hardwareId,
+              key: fromFile.key,
+              systemSecret: fromFile.systemSecret,
+            });
+            keyStore.set(adopted.systemSecretName, adopted.systemSecret.toString('base64'));
+            adopted.saveKey();
+            log.error?.('encryption key restored from file and moved to the key store');
+            return adopted;
+          } catch (e) {
+            log.error?.(`key-store adoption failed; keeping key file: ${e?.message || e}`);
+          }
+        }
+        log.error?.('encryption key restored from the key file');
+        return fromFile;
+      } catch {
+        /* الملف نفسه غير صالح لهذا الجهاز — يكمل التدوير */
+      }
+    }
+
+    const archived = archiveKeyFiles({ keyFile, systemSecretFile });
+    for (const file of archived) log.error?.(`old key archived: ${file}`);
+
+    /* بصمة الجهاز المنسوخة مع البيانات لا تُستخدم للجهاز الجديد */
+    if (keyFile) {
+      const keyDir = path.dirname(keyFile);
+      for (const name of ['.hardware-id-cache.json', '.hardware-id']) {
+        try {
+          fs.rmSync(path.join(keyDir, name), { force: true });
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    resetHardwareIdCache();
+
+    const freshKey = crypto.randomBytes(32);
+    const freshSecret = crypto.randomBytes(32);
+
+    if (keyStore) {
+      try {
+        /* السر والمفتاح معًا في المخزن: لا يبقى أي مدخل أجنبي */
+        keyStore.set('system-secret', freshSecret.toString('base64'));
+        const box = new CryptoBox({ keyStore, keyFile, hardwareId, key: freshKey, systemSecret: freshSecret });
+        keyStore.set(box.keyName, box.wrappedText());
+        if (keyFile) fs.rmSync(keyFile, { force: true });
+        log.error?.(`new encryption key generated for this device (${box.fingerprint})`);
+        return box;
+      } catch (e) {
+        log.error?.(`key-store write failed; keeping key file: ${e?.message || e}`);
+      }
+    }
+
+    if (!keyFile) throw new Error('تعذر إنشاء مفتاح تشفير جديد — لا يوجد مسار حفظ');
+    const box = new CryptoBox({ keyFile, hardwareId, key: freshKey, systemSecret: freshSecret });
+    box.saveToSync();
+    log.error?.(`new encryption key generated for this device (${box.fingerprint})`);
+    return box;
+  }
+}
+
 /** مفتاح المكتب للتشفير عند التخزين الساكن */
 export class CryptoBox {
   constructor({ keyFile, key, systemSecret, systemSecretFile, hardwareId, keyStore, keyName, systemSecretName } = {}) {
@@ -348,7 +475,9 @@ export class CryptoBox {
         return this._systemSecret;
       }
     }
-    if (this.systemSecretFile && fs.existsSync(this.systemSecretFile)) {
+    /* الملف يُنشأ عند أول تشغيل ويبقى إن لم يوجد مخزن مفاتيح، وإلا يُنقل
+       إلى المخزن ويُحذف. بدون ذلك يتغير السر في كل إقلاع فلا يُفك المفتاح. */
+    if (this.systemSecretFile) {
       this._systemSecret = loadOrCreateSystemSecret(this.systemSecretFile);
       this._persistSystemSecret();
       return this._systemSecret;
@@ -360,12 +489,23 @@ export class CryptoBox {
 
   /** يحفظ سر النظام في مخزن المفاتيح إن وُجد، ثم يزيل الملف القديم من data/keys */
   _persistSystemSecret() {
-    if (!this.keyStore) return;
-    try {
-      this.keyStore.set(this.systemSecretName, this._systemSecret.toString('base64'));
-      if (this.systemSecretFile) fs.rmSync(this.systemSecretFile, { force: true });
-    } catch (e) {
-      console.error('key-store: تعذر حفظ سر النظام', e?.message || e);
+    const secret = this._systemSecret || this.systemSecret;
+    if (!secret) return;
+    if (this.keyStore) {
+      try {
+        this.keyStore.set(this.systemSecretName, secret.toString('base64'));
+        if (this.systemSecretFile) fs.rmSync(this.systemSecretFile, { force: true });
+        return;
+      } catch (e) {
+        console.error('key-store: تعذر حفظ سر النظام', e?.message || e);
+      }
+    }
+    if (this.systemSecretFile) {
+      try {
+        writeSystemSecret(this.systemSecretFile, secret);
+      } catch (e) {
+        console.error('تعذر حفظ سر النظام في الملف', e?.message || e);
+      }
     }
   }
 
@@ -430,6 +570,7 @@ export class CryptoBox {
    * بعد نجاح الحفظ في المخزن يُحذف الملف القديم من مجلد البيانات.
    */
   saveKey() {
+    this._persistSystemSecret();
     if (this.keyStore) {
       this.keyStore.set(this.keyName, this.wrappedText());
       if (this.keyFile) fs.rmSync(this.keyFile, { force: true });
@@ -453,6 +594,7 @@ export class CryptoBox {
   }
 
   saveToSync(file = this.keyFile) {
+    this._persistSystemSecret();
     if (this.keyStore) {
       this.keyStore.set(this.keyName, this.wrappedText());
       if (this.keyFile) fs.rmSync(this.keyFile, { force: true });
@@ -464,6 +606,7 @@ export class CryptoBox {
 
   /** يحفظ المفتاح مغلَّفًا (يُستخدم عند استعادة نسخة تحمل مفتاحًا من جهاز آخر) */
   async saveTo(file = this.keyFile) {
+    this._persistSystemSecret();
     if (this.keyStore && !file) {
       this.saveKey();
       return;

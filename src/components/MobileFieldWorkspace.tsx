@@ -679,7 +679,7 @@ function UploadSingle({
     setBusy(true);
     try {
       const up = await api.upload(file);
-      onChange({ file_key: up.key, file_name: file.name, mime: up.mime, size: up.size });
+      onChange({ file_key: up.key, file_name: up.name, mime: up.mime, size: up.size });
     } catch (e: any) {
       flash(e.message);
     } finally {
@@ -727,7 +727,7 @@ function UploadList({
       const uploaded: any[] = [];
       for (const file of Array.from(files).slice(0, 6)) {
         const up = await api.upload(file);
-        uploaded.push({ file_key: up.key, file_name: file.name, mime: up.mime, size: up.size });
+        uploaded.push({ file_key: up.key, file_name: up.name, mime: up.mime, size: up.size });
       }
       onChange([...(items || []), ...uploaded]);
     } catch (e: any) {

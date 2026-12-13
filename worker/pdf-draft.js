@@ -263,6 +263,8 @@ export class PdfDoc {
     this.font = font;
     this.pages = [];
     this.used = new Map();
+    /* صور JPEG مضمّنة في هذا المستند (شعار المكتب المرفوع) */
+    this.images = [];
     this.newPage();
   }
 
@@ -351,6 +353,23 @@ export class PdfDoc {
     c.push(circle(white, cx, sy + r * 0.06, r * 0.1));
     /* إحاطة خطية رقيقة تحدد حد القرص على الورق */
     c.push(`${black.replace(' rg', ' RG')} 0.8 w ${(cx + r).toFixed(2)} ${cy.toFixed(2)} m ${(cx + r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx + k).toFixed(2)} ${(cy + r).toFixed(2)} ${cx.toFixed(2)} ${(cy + r).toFixed(2)} c ${(cx - k).toFixed(2)} ${(cy + r).toFixed(2)} ${(cx - r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx - r).toFixed(2)} ${cy.toFixed(2)} c ${(cx - r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx - k).toFixed(2)} ${(cy - r).toFixed(2)} ${cx.toFixed(2)} ${(cy - r).toFixed(2)} c ${(cx + k).toFixed(2)} ${(cy - r).toFixed(2)} ${(cx + r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx + r).toFixed(2)} ${cy.toFixed(2)} c S`);
+  }
+
+  /** يضمّن صورة JPEG ويعيد رقمها داخل المستند */
+  addImage(bytes, width, height) {
+    this.images.push({ bytes, width, height });
+    return this.images.length;
+  }
+
+  /** يرسم صورة مضمّنة بعرض محسوب من نسبتها، ويبدأ من أعلى النقطة topY */
+  placeImage(index, leftX, topY, height) {
+    const img = this.images[index - 1];
+    if (!img) return 0;
+    const width = (img.width / img.height) * height;
+    this.content.push(
+      `q ${width.toFixed(2)} 0 0 ${height.toFixed(2)} ${leftX.toFixed(2)} ${(topY - height).toFixed(2)} cm /Im${index} Do Q`
+    );
+    return width;
   }
 
   /** كلمة/سطر عربي يمين الصفحة */
@@ -457,6 +476,76 @@ export class PdfDoc {
 export { loadFont, NAVY, GOLD, MUTED, LINE, PAGE_W, PAGE_H, MARGIN };
 
 /* ================================================================== */
+/* وسط الترويسة: شعار المكتب المرفوع أو شعار العدالة الافتراضي         */
+/* ================================================================== */
+
+const base64ToBytes = (value) => {
+  const binary = atob(String(value || '').replace(/\s+/g, ''));
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+};
+
+let sharpModule;
+const loadSharp = () => (sharpModule ??= import('sharp').then((m) => m.default).catch(() => null));
+
+/**
+ * يحوّل شعار المكتب المرفوع (data URL) إلى JPEG صغير قابل للضمّن في PDF.
+ * يعيد null إن لم يوجد شعار أو تعذّر فك ترميزه أو غاب sharp.
+ */
+export async function logoJpeg(office) {
+  const match = /^data:(image\/[\w.+-]+);base64,(.+)$/s.exec(String(office?.logo || ''));
+  if (!match) return null;
+  const sharp = await loadSharp();
+  if (!sharp) return null;
+  try {
+    const { data, info } = await sharp(base64ToBytes(match[2]))
+      .rotate()
+      .resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: 90 })
+      .toBuffer({ resolveWithObject: true });
+    if (!data.length) return null;
+    return { bytes: new Uint8Array(data), width: info.width, height: info.height };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * يرسم وسط الترويسة حسب خيار «الشعار» في الإعدادات، بنفس منطق HTML:
+ * - «شعار المكتب فقط» مع شعار مرفوع: الصورة وحدها، ولا يُرسم شعار العدالة بدلًا منها.
+ * - «الشعاران»: شعار العدالة ثم شعار المكتب بجانبه.
+ * - الافتراضي أو بلا شعار مرفوع: شعار العدالة.
+ */
+export async function drawOfficeMark(doc, office, centerX, topY, size = 34) {
+  const mark = String(office?.mark || 'scales');
+  const hasLogo = Boolean(String(office?.logo || '').trim());
+  /* نفس منطق HTML: «شعار المكتب فقط» بلا شعار مرفوع يعود للشعار الافتراضي */
+  const emblem = mark !== 'logo' || !hasLogo;
+  const logo = mark === 'logo' || mark === 'both' ? await logoJpeg(office) : null;
+  if (!emblem) {
+    /* المكتب اختار شعاره: لا يُرسم شعار العدالة مكانه. */
+    if (logo) {
+      const logoW = (logo.width / logo.height) * size;
+      doc.placeImage(doc.addImage(logo.bytes, logo.width, logo.height), centerX - logoW / 2, topY, size);
+    }
+    return;
+  }
+  if (!logo) {
+    doc.emblem(centerX, topY, size);
+    return;
+  }
+  const gap = 8;
+  const logoW = (logo.width / logo.height) * size;
+  const total = size + gap + logoW;
+  let x = centerX - total / 2;
+  doc.emblem(x + size / 2, topY, size);
+  x += size + gap;
+  doc.placeImage(doc.addImage(logo.bytes, logo.width, logo.height), x, topY, size);
+}
+
+/* ================================================================== */
 /* مولّد PDF العرائض والمذكرات (النسخة المعتمدة تُحفظ PDF داخليًا)      */
 /* ================================================================== */
 
@@ -540,8 +629,20 @@ async function sha256Text(value) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function draftHeader(doc, office, draft, stamp) {
-  doc.emblem(PAGE_W / 2, PAGE_H - MARGIN - 4, 34);
+/** ترويسة رسمية: الجمهورية — وزارة العدل — المحكمة */
+function draftOfficialHeader(doc, draft) {
+  doc.centerLine('الجمهورية اليمنية', 12, NAVY, 0);
+  doc.centerLine('وزارة العدل', 10, MUTED, 1);
+  if (draft.court) doc.centerLine(draft.court, 13, NAVY, 4);
+  doc.rule(GOLD, 1.2, 6);
+  if (draft.case_number) doc.centerLine(`رقم القضية: ${draft.case_number}`, 9, MUTED, 2);
+  if (draft.kind) doc.centerLine(draft.kind, 10, GOLD, 8);
+  doc.centerLine(draft.title || '', 15, NAVY, 2);
+  doc.y -= 4;
+}
+
+async function draftHeader(doc, office, draft, stamp) {
+  await drawOfficeMark(doc, office, PAGE_W / 2, PAGE_H - MARGIN - 4, 34);
   doc.y -= 42;
   if (office.name) doc.rightLine(office.name, 16, NAVY);
   const lawyer = [office.manager, office.managerTitle].filter(Boolean).join(' — ');
@@ -644,7 +745,10 @@ function draftSignature(doc, office, draft) {
  * فتبقى بصمة SHA-256 للنسخة المعتمدة ثابتة عند إعادة التوليد.
  * @returns {Promise<Uint8Array>}
  */
-export async function buildDraftPdf(draft, office = {}, { creationDate } = {}) {
+export async function buildDraftPdf(draft, office = {}, { creationDate, headerMode } = {}) {
+  const mode = ['office', 'official', 'blank'].includes(String(headerMode || draft.letterhead_mode))
+    ? String(headerMode || draft.letterhead_mode)
+    : 'office';
   const doc = new PdfDoc(loadFont());
   const version = Number(draft.version || 1);
   const ref = `DRF-${String(draft.id || '').slice(0, 6).toUpperCase()}`;
@@ -669,15 +773,18 @@ export async function buildDraftPdf(draft, office = {}, { creationDate } = {}) {
     contentHash,
     locked: Boolean(draft.locked),
   };
-  draftHeader(doc, office, draft, stamp);
+  if (mode === 'official') draftOfficialHeader(doc, draft);
+  else if (mode === 'office') await draftHeader(doc, office, draft, stamp);
   draftCaseBox(doc, draft);
   draftBody(doc, draft);
   draftReferences(doc, draft);
   draftSignature(doc, office, draft);
-  doc.footer(office);
-  doc.stampPages(
-    `${ref} · النسخة ${version} · بصمة المحتوى ${contentHash.slice(0, 20)} — PDF مولّدة داخل النظام`
-  );
+  if (mode === 'office') doc.footer(office);
+  if (mode !== 'blank') {
+    doc.stampPages(
+      `${ref} · النسخة ${version} · بصمة المحتوى ${contentHash.slice(0, 20)} — PDF مولّدة داخل النظام`
+    );
+  }
   return assemblePdf(doc, {
     office,
     title: `${draft.kind || 'مستند'} — ${draft.title || ''}`,
@@ -711,9 +818,27 @@ export function assemblePdf(doc, { office, title, creationDate } = {}) {
   const uniNo = add(null);
   const infoNo = add(null);
 
+  /* صور الشعار تُأخذ أرقامًا بعد الكائنات الثمانية الثابتة، والصفحات بعدها */
+  const images = doc.images || [];
+  const imageStart = 9;
+  const pageStart = imageStart + images.length;
+  images.forEach((img, index) => {
+    objects[imageStart - 1 + index] = concat([
+      ascii(
+        `<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceRGB ` +
+          `/BitsPerComponent 8 /Filter /DCTDecode /Length ${img.bytes.length} >>\nstream\n`
+      ),
+      img.bytes,
+      ascii('\nendstream'),
+    ]);
+  });
+  const xobjects = images.map((_, index) => `/Im${index + 1} ${imageStart + index} 0 R`).join(' ');
+  const resources =
+    `/Resources << /Font << /F1 ${fontNo} 0 R >>` + (xobjects ? ` /XObject << ${xobjects} >>` : '') + ' >>';
+
   const pageRefs = [];
   for (let i = 0; i < totalPages; i++) {
-    const contentNo = 8 + i * 2 + 1;
+    const contentNo = pageStart + i * 2;
     const pageNo = contentNo + 1;
     pageRefs.push(pageNo);
     const stream = doc.pages[i].join('\n');
@@ -724,7 +849,7 @@ export function assemblePdf(doc, { office, title, creationDate } = {}) {
     ]);
     objects[pageNo - 1] = ascii(
       `<< /Type /Page /Parent ${pagesNo} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] ` +
-        `/Resources << /Font << /F1 ${fontNo} 0 R >> >> /Contents ${contentNo} 0 R >>`
+        `${resources} /Contents ${contentNo} 0 R >>`
     );
   }
 

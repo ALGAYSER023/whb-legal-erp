@@ -1,6 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Camera, FilePlus2, Trash2 } from 'lucide-react';
 import { api, fileUrl } from '../lib/api';
 import ClientPoas from './ClientPoas';
+
+type DraftPoa = {
+  id: string;
+  poa_number: string;
+  court_reg_no: string;
+  court_name: string;
+  issued_at: string;
+  clients_names: string;
+  file: File | null;
+};
+
+const emptyPoa = (names = ''): DraftPoa => ({
+  id: crypto.randomUUID(),
+  poa_number: '',
+  court_reg_no: '',
+  court_name: '',
+  issued_at: '',
+  clients_names: names,
+  file: null,
+});
 
 /**
  * نموذج الموكل: رمز تسلسلي CLT، وبيانات «الشخص المتابع للمكتب من طرف الموكل»
@@ -20,6 +42,11 @@ export default function ClientForm({
   onSaved: () => void;
 }) {
   const editing = Boolean(initial?.id);
+  const navigate = useNavigate();
+  const savedClientId = useRef('');
+  const savedPoaIds = useRef<Set<string>>(new Set());
+  const [poas, setPoas] = useState<DraftPoa[]>([]);
+  const [afterSave, setAfterSave] = useState<'case' | 'client'>('case');
   const [values, setValues] = useState<Record<string, any>>(() => {
     const v: Record<string, any> = {};
     for (const k of Object.keys(fields)) v[k] = initial?.[k] ?? '';
@@ -50,7 +77,7 @@ export default function ClientForm({
       setValues((s) => ({
         ...s,
         follower_poa_file_key: res.key,
-        follower_poa_file_name: file.name,
+        follower_poa_file_name: res.name,
         follower_poa_file_mime: res.mime,
         follower_poa_file_size: res.size,
       }));
@@ -77,9 +104,47 @@ export default function ClientForm({
         body.follower_poa_file_mime = '';
         body.follower_poa_file_size = 0;
       }
-      if (editing) await api.patch(`/clients/${initial.id}`, body);
-      else await api.post('/clients', body);
+      let clientId = editing ? String(initial.id) : savedClientId.current;
+      if (editing) {
+        await api.patch(`/clients/${initial.id}`, body);
+      } else if (!clientId) {
+        const created = await api.post('/clients', body);
+        clientId = String(created?.item?.id || '');
+        if (!clientId) throw new Error('حُفظ الموكل لكن تعذر قراءة رقمه — أعد فتح قائمة الموكلين');
+        savedClientId.current = clientId;
+      }
+
+      /* حفظ التوكيلات المرفقة مع الموكل فور إنشاء الملف */
+      if (!editing && clientId) {
+        for (const poa of poas) {
+          if (savedPoaIds.current.has(poa.id)) continue;
+          if (!poa.file && !poa.poa_number.trim()) continue;
+          let fileMeta: Record<string, any> = {};
+          if (poa.file) {
+            const up = await api.upload(poa.file);
+            fileMeta = {
+              file_key: up.key,
+              file_name: up.name,
+              file_mime: up.mime,
+              file_size: up.size,
+            };
+          }
+          await api.post(`/clients/${clientId}/poas`, {
+            poa_number: poa.poa_number.trim(),
+            court_reg_no: poa.court_reg_no.trim(),
+            court_name: poa.court_name.trim(),
+            issued_at: poa.issued_at,
+            clients_names: poa.clients_names.trim() || values.name,
+            ...fileMeta,
+          });
+          savedPoaIds.current.add(poa.id);
+        }
+      }
+
       onSaved();
+      if (!editing && clientId) {
+        navigate(afterSave === 'case' ? `/cases?new=1&client=${clientId}` : `/clients/${clientId}`);
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -99,7 +164,7 @@ export default function ClientForm({
         <div className="form-grid">
           <label>
             رمز الموكل
-            <input value={values.code || ''} onChange={(e) => set('code', e.target.value)} placeholder="CLT-0001" />
+            <input value={values.code || ''} onChange={(e) => set('code', e.target.value)} placeholder="م-٠٠٠١" />
             <span className="muted small">تسلسل تلقائي مستمر ويربط القضايا والوكالات في بطاقة الموكل</span>
           </label>
           <label>
@@ -186,6 +251,134 @@ export default function ClientForm({
             </label>
           )}
         </div>
+
+        {!editing && (
+          <>
+            <h4 className="form-section">التوكيلات ومرفقات الموكل</h4>
+            <p className="muted small">
+              أضف توكيلًا أو أكثر (صورة أو PDF). كل توكيل يُحفظ في ملف الموكل ويُفهرس تلقائيًا في
+              أرشيفه. يمكنك تصوير الوكالة بالكاميرا مباشرة.
+            </p>
+            <div className="row-actions wrap poa-add-actions">
+              <button type="button" className="btn ghost small" onClick={() => setPoas((p) => [...p, emptyPoa(String(values.name || ''))])}>
+                <FilePlus2 size={14} /> إضافة توكيل
+              </button>
+              <label className="btn ghost small poa-camera-btn">
+                <Camera size={14} /> تصوير توكيل
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden-input"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) setPoas((p) => [...p, { ...emptyPoa(String(values.name || '')), file }]);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              <label className="btn ghost small poa-camera-btn">
+                📎 عدة ملفات (PDF/صور)
+                <input
+                  type="file"
+                  accept="application/pdf,image/*"
+                  multiple
+                  className="hidden-input"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files || []);
+                    if (files.length) {
+                      setPoas((p) => [...p, ...files.map((file) => ({ ...emptyPoa(String(values.name || '')), file }))]);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+
+            {poas.map((poa, index) => (
+              <div key={poa.id} className="poa-draft">
+                <div className="module-head">
+                  <strong>توكيل {index + 1}</strong>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="حذف التوكيل"
+                    onClick={() => setPoas((p) => p.filter((x) => x.id !== poa.id))}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+                <div className="form-grid">
+                  <label>
+                    رقم التوكيل (اختياري — يُولّد تلقائيًا)
+                    <input
+                      value={poa.poa_number}
+                      onChange={(e) => setPoas((p) => p.map((x) => (x.id === poa.id ? { ...x, poa_number: e.target.value } : x)))}
+                    />
+                  </label>
+                  <label>
+                    تاريخ التوكيل
+                    <input
+                      type="date"
+                      value={poa.issued_at}
+                      onChange={(e) => setPoas((p) => p.map((x) => (x.id === poa.id ? { ...x, issued_at: e.target.value } : x)))}
+                    />
+                  </label>
+                  <label>
+                    الجهة الموثقة
+                    <input
+                      value={poa.court_name}
+                      onChange={(e) => setPoas((p) => p.map((x) => (x.id === poa.id ? { ...x, court_name: e.target.value } : x)))}
+                      placeholder="المحكمة / قلم التوثيق"
+                    />
+                  </label>
+                  <label>
+                    رقم القيد
+                    <input
+                      value={poa.court_reg_no}
+                      onChange={(e) => setPoas((p) => p.map((x) => (x.id === poa.id ? { ...x, court_reg_no: e.target.value } : x)))}
+                    />
+                  </label>
+                  <label className="span-2">
+                    الموكلون في التوكيل
+                    <input
+                      value={poa.clients_names}
+                      onChange={(e) => setPoas((p) => p.map((x) => (x.id === poa.id ? { ...x, clients_names: e.target.value } : x)))}
+                    />
+                  </label>
+                  <label className="span-2">
+                    ملف التوكيل
+                    <span className="muted small">
+                      {poa.file ? poa.file.name : 'لم يُرفع ملف — يمكنك الحفظ وإضافة الملف لاحقًا من ملف الموكل.'}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            ))}
+
+            <h4 className="form-section">بعد حفظ الموكل</h4>
+            <div className="stack-sm">
+              <label className="checkbox-line">
+                <input
+                  type="radio"
+                  name="after-save"
+                  checked={afterSave === 'case'}
+                  onChange={() => setAfterSave('case')}
+                />
+                فتح قضية جديدة لهذا الموكل الآن (يُملأ اسمه تلقائيًا)
+              </label>
+              <label className="checkbox-line">
+                <input
+                  type="radio"
+                  name="after-save"
+                  checked={afterSave === 'client'}
+                  onChange={() => setAfterSave('client')}
+                />
+                حفظ الموكل فقط دون قضية
+              </label>
+            </div>
+          </>
+        )}
 
         <h4 className="form-section">ملاحظات</h4>
         <div className="form-grid">

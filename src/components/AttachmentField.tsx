@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, fileUrl, fmtDate } from '../lib/api';
+import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
+import { uploadFiles } from '../lib/upload-files';
+import { driveMirrorSupported, onDriveMirrorStatus, retryDriveMirror, type DriveMirrorEntry } from '../lib/drive-mirror';
 import FilePreview, { previewKind } from './FilePreview';
 
 export type PickedFile = {
@@ -38,31 +40,40 @@ export function AttachmentField({
   withMeta?: boolean;
 }) {
   const [category, setCategory] = useState(categories[0] || 'أخرى');
-  const [uploading, setUploading] = useState(0);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState('');
+  const [driveStatuses, setDriveStatuses] = useState<Record<string, DriveMirrorEntry>>({});
+
+  useEffect(() => {
+    if (!driveMirrorSupported()) return;
+    const unsub = onDriveMirrorStatus((entry) => {
+      setDriveStatuses((prev) => ({ ...prev, [entry.key]: entry }));
+    });
+    return unsub;
+  }, []);
   const multiRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
 
   const addFiles = async (list: FileList | null) => {
     if (!list || !list.length) return;
-    const picked = Array.from(list).slice(0, 20);
     setError('');
-    const added: PickedFile[] = [];
-    for (const file of picked) {
-      if (file.size > MAX_MB * 1024 * 1024) {
-        setError(`«${file.name}» أكبر من ${MAX_MB} ميجابايت — اضغطه أو قسّمه ثم أعد الرفع.`);
-        continue;
-      }
-      setUploading((n) => n + 1);
-      try {
-        const res = await api.upload(file);
-        added.push({ key: res.key, name: file.name, mime: res.mime, size: res.size, category });
-      } catch (e: any) {
-        setError(e.message);
-      } finally {
-        setUploading((n) => Math.max(0, n - 1));
-      }
+    const selected = Array.from(list).slice(0, 20);
+    const accepted = selected.filter((file) => file.size <= MAX_MB * 1024 * 1024);
+    if (accepted.length < selected.length) {
+      setError(`بعض الملفات أكبر من ${MAX_MB} ميجابايت — اضغطها أو قسّمها ثم أعد الرفع.`);
     }
+    if (!accepted.length) return;
+    setProgress({ done: 0, total: accepted.length });
+    const outcomes = await uploadFiles(accepted, {
+      concurrency: 2,
+      onProgress: (done, total) => setProgress({ done, total }),
+    });
+    const added: PickedFile[] = outcomes
+      .filter((o) => o.ok)
+      .map((o: any) => ({ key: o.file.key, name: o.file.name, mime: o.file.mime, size: o.file.size, category }));
+    const failed = outcomes.filter((o) => !o.ok);
+    if (failed.length) setError(failed.map((o) => (o.ok ? '' : o.error)).filter(Boolean).join(' · '));
+    setProgress({ done: 0, total: 0 });
     if (added.length) onChange([...files, ...added]);
   };
 
@@ -113,7 +124,11 @@ export function AttachmentField({
           e.target.value = '';
         }}
       />
-      {uploading > 0 && <div className="muted small">جارٍ رفع {uploading} ملف…</div>}
+      {progress.total > 0 && (
+        <div className="muted small">
+          جارٍ ضغط الصور ورفع الملفات {progress.done}/{progress.total}…
+        </div>
+      )}
       {error && <div className="alert">{error}</div>}
       {files.length > 0 && (
         <ul className="attach-list">
@@ -125,6 +140,26 @@ export function AttachmentField({
               <a className="link small" href={fileUrl(f.key)} target="_blank" rel="noreferrer">
                 فتح
               </a>
+              {driveMirrorSupported() && (
+                <span className="muted small" title="حالة نسخ الملف إلى Google Drive">
+                  {driveStatuses[f.key]?.status === 'done' && '✓ Drive'}
+                  {driveStatuses[f.key]?.status === 'pending' && '… Drive'}
+                  {driveStatuses[f.key]?.status === 'failed' && (
+                    <>
+                      ✗ Drive
+                      <button
+                        type="button"
+                        className="btn ghost small"
+                        onClick={() => retryDriveMirror(f.key).catch(() => undefined)}
+                      >
+                        إعادة
+                      </button>
+                    </>
+                  )}
+                  {driveStatuses[f.key]?.status === 'skipped' && '— Drive'}
+                  {!driveStatuses[f.key] && ''}
+                </span>
+              )}
               <button
                 type="button"
                 className="btn danger small"
@@ -160,6 +195,17 @@ export function AttachmentField({
   );
 }
 
+const ROLE_NAMES: Record<string, string> = {
+  admin: 'مدير المكتب',
+  lawyer: 'محامٍ',
+  trainee: 'متدرب',
+  clerk: 'أمين سر',
+  accountant: 'محاسب',
+  divider: 'عدل قسمة',
+  surveyor: 'مهندس مساح',
+  appraiser: 'مهندس مثمّن',
+};
+
 /** عرض مستندات قضية أو موكل مع المعاينة الداخلية */
 export function AttachmentsDialog({
   title,
@@ -173,6 +219,16 @@ export function AttachmentsDialog({
   const [items, setItems] = useState<any[] | null>(null);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<any | null>(null);
+  const [driveStatuses, setDriveStatuses] = useState<Record<string, DriveMirrorEntry>>({});
+  const caseId = useMemo(() => /\/cases\/([^/]+)\/attachments/.exec(endpoint)?.[1] || '', [endpoint]);
+
+  useEffect(() => {
+    if (!driveMirrorSupported()) return;
+    const unsub = onDriveMirrorStatus((entry) => {
+      setDriveStatuses((prev) => ({ ...prev, [entry.key]: entry }));
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -208,6 +264,17 @@ export function AttachmentsDialog({
         <header className="module-head">
           <h3>{title}</h3>
           <div className="module-tools">
+            {caseId && (
+              <a
+                className="btn ghost small"
+                href={printUrl(`/cases/${caseId}/attachments/print`)}
+                target="_blank"
+                rel="noreferrer"
+                title="كشف محتويات مرقم بصفة الطرف والترتيب التسلسلي"
+              >
+                🖨 كشف المحتويات
+              </a>
+            )}
             <button className="btn small" onClick={onClose}>
               إغلاق
             </button>
@@ -238,6 +305,12 @@ export function AttachmentsDialog({
                     </span>
                   )}
                   {r.description && <span className="muted small attach-desc">{r.description}</span>}
+                  {r.uploaded_by_name && (
+                    <span className="muted small">
+                      رُفع بواسطة: {r.uploaded_by_name}
+                      {r.uploaded_by_role ? ` — ${ROLE_NAMES[r.uploaded_by_role] || r.uploaded_by_role}` : ''}
+                    </span>
+                  )}
                   {r.archive_no && (
                     <span className="pill" title="أُرشف تلقائيًا في ملف القضية">
                       {r.archive_no}
@@ -246,6 +319,24 @@ export function AttachmentsDialog({
                   )}
                   <span className="muted small">{fmtDate(r.created_at)}</span>
                   <span className="muted small">{sizeText(Number(r.size) || 0)}</span>
+                  {driveMirrorSupported() && (
+                    <span className="muted small">
+                      {driveStatuses[r.file_key]?.status === 'done' && '✓ Drive'}
+                      {driveStatuses[r.file_key]?.status === 'pending' && '… Drive'}
+                      {driveStatuses[r.file_key]?.status === 'failed' && (
+                        <>
+                          ✗ Drive
+                          <button
+                            type="button"
+                            className="btn ghost small"
+                            onClick={() => retryDriveMirror(r.file_key).catch(() => undefined)}
+                          >
+                            إعادة
+                          </button>
+                        </>
+                      )}
+                    </span>
+                  )}
                   <button className="btn ghost small" onClick={() => setPreview(r)}>
                     {previewKind(r.mime, r.file_name) === 'image' ? 'معاينة' : 'عرض'}
                   </button>

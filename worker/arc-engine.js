@@ -11,6 +11,7 @@
  * - المخرجات المطبوعة تأخذ اسم المكتب وشعاره وترويسته من إعدادات المكتب.
  */
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
+import { arabicTagged, maxSerial, searchVariants, yearPatterns } from './arabic-number.js';
 import {
   ARCHIVE_KINDS,
   ARCHIVE_KIND_LABELS,
@@ -311,14 +312,10 @@ async function fileBytes(env, key) {
   return new Uint8Array(obj.arrayBuffer ? await obj.arrayBuffer() : await new Response(obj.body).arrayBuffer());
 }
 
-async function nextArchiveNo(env, kind, year) {
-  const prefix = kind === 'ساري' ? `CAS-${year}-` : kind === 'مرجع' ? `REF-${year}-` : `ARC-${year}-`;
-  const row = await env.DB.prepare(
-    `SELECT MAX(CAST(substr(archive_no, ${prefix.length + 1}) AS INTEGER)) AS n FROM arc_cases WHERE archive_no LIKE ?`
-  )
-    .bind(`${prefix}%`)
-    .first();
-  return `${prefix}${String(Number(row?.n || 0) + 1).padStart(3, '0')}`;
+export async function nextArchiveNo(env, kind, year = new Date().getFullYear()) {
+  // رقم حافظة عربي تسلسلي سنوي: ح-٢٠٢٦-٠٠٠١ بلا حروف لاتينية
+  const next = (await maxSerial(env, 'arc_cases', 'archive_no', yearPatterns(year))) + 1;
+  return arabicTagged('ح', year, next, 4);
 }
 
 const canRead = (perms) => Boolean(perms?.modules?.includes('archive'));
@@ -1519,8 +1516,9 @@ export async function handleArcRoutes(ctx) {
       params.push(category);
     }
     if (q) {
-      clauses.push('(search_text LIKE ? OR archive_no LIKE ?)');
-      params.push(`%${normalizeArabic(q)}%`, `%${q}%`);
+      const groups = searchVariants(q).map(() => '(search_text LIKE ? OR archive_no LIKE ?)');
+      clauses.push('(' + groups.join(' OR ') + ')');
+      for (const variant of searchVariants(q)) params.push(`%${normalizeArabic(variant)}%`, `%${variant}%`);
     }
     const rows = await env.DB.prepare(
       `SELECT * FROM arc_cases ${clauses.length ? 'WHERE ' + clauses.join(' AND ') : ''} ORDER BY updated_at DESC LIMIT 300`

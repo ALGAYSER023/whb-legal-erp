@@ -8,6 +8,7 @@ import { initConnection, isNativeApp } from './lib/connection';
 import { installAccessLinkHandler } from './lib/api';
 import { installLocalEngine } from './lib/local-engine/boot';
 import { ensureAppMode } from './lib/app-mode';
+import { startCloudSync } from './lib/cloud-sync';
 import './styles.css';
 
 bootstrapLanguage();
@@ -55,4 +56,7 @@ initConnection().finally(() => {
       </BrowserRouter>
     </React.StrictMode>
   );
+
+  /* المزامنة لا تؤخر أول شاشة: تبدأ بعد 4 ثوانٍ وتفشل بهدوء بلا إنترنت. */
+  window.setTimeout(() => void startCloudSync(), 4000);
 });

@@ -12,7 +12,7 @@ import {
   normalizeOffice,
 } from '../shared/letterhead-theme.js';
 import { htmlToWordBody, docxResponse } from '../worker/draft-docx.js';
-import { PdfDoc } from '../worker/pdf-draft.js';
+import { PdfDoc, assemblePdf, drawOfficeMark, loadFont } from '../worker/pdf-draft.js';
 import { minuteLetterheadOffice, normalizeMinuteLetterhead } from '../shared/minute-letterheads.js';
 import { draftBodyValue, MAX_DRAFT_BODY } from '../worker/drafts-extra.js';
 
@@ -42,6 +42,34 @@ test('الأكليشة: الترويسة تحمل الاسمين والتخصص�
   assert.doesNotMatch(html, /وَهْب|WHB\s*Lex/i);
 });
 
+const TINY_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+async function pdfWithMark(office) {
+  const doc = new PdfDoc(loadFont());
+  await drawOfficeMark(doc, office, 300, 800, 34);
+  return Buffer.from(assemblePdf(doc, { office, title: 'اختبار الشعار' })).toString('latin1');
+}
+
+test('PDF: شعار المكتب المرفوع يُرسم ولا يجلبه شعار العدالة', async () => {
+  const pdf = await pdfWithMark({ name: 'مكتب الاختبار', mark: 'logo', logo: TINY_PNG });
+  assert.match(pdf, /\/Subtype \/Image/, 'الصورة مضمّنة');
+  assert.match(pdf, /\/Im1 Do/, 'الصورة مرسومة');
+  assert.ok(!pdf.includes('0.769 0.086 0.11 rg'), 'لا يُرسم شعار العدالة بدلًا من الشعار المرفوع');
+});
+
+test('PDF: بلا شعار مرفوع يرجع للشعار الافتراضي حتى مع خيار المكتب فقط', async () => {
+  const pdf = await pdfWithMark({ name: 'مكتب الاختبار', mark: 'logo', logo: '' });
+  assert.match(pdf, /0.769 0.086 0.11 rg/, 'شعار العدالة الافتراضي');
+  assert.ok(!pdf.includes('/Subtype /Image'), 'لا صورة');
+});
+
+test('PDF: «الشعاران» يرسم شعار العدالة وشعار المكتب معًا', async () => {
+  const pdf = await pdfWithMark({ name: 'مكتب الاختبار', mark: 'both', logo: TINY_PNG });
+  assert.match(pdf, /0.769 0.086 0.11 rg/, 'شعار العدالة');
+  assert.match(pdf, /\/Im1 Do/, 'شعار المكتب');
+});
+
 test('ترويسة المحضر: الخيارات الخمسة تغيّر الجهة أعلى الورقة', () => {
   const base = {
     name: 'مكتب النور للمحاماة',
@@ -50,7 +78,7 @@ test('ترويسة المحضر: الخيارات الخمسة تغيّر الج
     address: 'صنعاء',
     phone: '777000111',
     email: 'info@noor-law.ye',
-    logoSrc: 'data:image/png;base64,AA',
+    logoSrc: TINY_PNG,
   };
   assert.equal(minuteLetterheadOffice(base, 'office').name, 'مكتب النور للمحاماة');
   assert.equal(minuteLetterheadOffice(base, 'lawyer').name, 'سامي أحمد');

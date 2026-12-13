@@ -1,0 +1,17 @@
+# وسيط المزامنة السحابي — WHB Lex Cloud Sync Hub
+# النشر:
+#   npx wrangler d1 create whb-sync
+#   ضع database_id أدناه، ثم:
+#   npx wrangler secret put HUB_ADMIN_SECRET
+#   npx wrangler deploy
+name = "whb-sync-hub"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "whb-sync"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+ALLOWED_ORIGINS = "*"

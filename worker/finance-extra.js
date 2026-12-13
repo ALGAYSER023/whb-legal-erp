@@ -8,6 +8,7 @@
  */
 
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, htmlResponse } from './letterhead.js';
+import { arabicTagged } from './arabic-number.js';
 
 const ok = (data) => Response.json(data);
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -185,13 +186,10 @@ export async function handleFinanceRoutes(ctx) {
       let invoice = null;
       let lastError = null;
       for (let attempt = 0; attempt < 5 && !invoice; attempt += 1) {
-        const last = await env.DB.prepare(
-          'SELECT seq FROM finance_invoices WHERE invoice_number LIKE ? ORDER BY seq DESC LIMIT 1'
-        )
-          .bind(`INV-${year}-%`)
-          .first();
+        const last = await env.DB.prepare('SELECT MAX(seq) AS seq FROM finance_invoices').first();
         const seq = num(last?.seq) + 1;
-        const invoiceNumber = `INV-${year}-${String(seq).padStart(4, '0')}`;
+        // رقم فاتورة عربي بلا حروف لاتينية: ف-٢٠٢٦-٠٠٠١
+        const invoiceNumber = arabicTagged('ف', year, seq, 4);
         const id = crypto.randomUUID();
         const now = new Date().toISOString();
         try {

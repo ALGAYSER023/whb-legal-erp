@@ -69,7 +69,14 @@ export type DesktopDriveFolderBridge = {
   }>;
 };
 
+export type DesktopSecureStorageBridge = {
+  get: (key: string) => Promise<{ value: string | null; error?: string }>;
+  set: (key: string, value: string) => Promise<{ ok?: boolean; error?: string }>;
+  remove: (key: string) => Promise<{ ok?: boolean; error?: string }>;
+};
+
 export type DesktopBridge = {
+  secureStorage?: DesktopSecureStorageBridge;
   exportPdf?: (url: string, filename: string) => Promise<{ ok: boolean; path?: string; error?: string; canceled?: boolean }>;
   windowControls?: DesktopWindowControls;
   drive?: DesktopDriveBridge;

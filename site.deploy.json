@@ -1,10 +1,12 @@
 {
-  "entrypoint": "worker/index.js",
+  "entrypoint": "dist-worker/worker.js",
   "compatibilityDate": "2026-11-01",
   "modules": [
-    { "name": "worker/index.js", "type": "esm", "path": "./worker/index.js" },
-    { "name": "worker/schema.js", "type": "esm", "path": "./worker/schema.js" },
-    { "name": "shared/modules.js", "type": "esm", "path": "./shared/modules.js" }
+    {
+      "name": "dist-worker/worker.js",
+      "type": "esm",
+      "path": "./dist-worker/worker.js"
+    }
   ],
   "assetsDirectory": "./dist",
   "spa": true

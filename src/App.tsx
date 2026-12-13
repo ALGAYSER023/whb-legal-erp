@@ -2,9 +2,26 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Route, Routes, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { api } from './lib/api';
+import { fetchNewsUnread, startBackgroundSync } from './lib/background-sync';
 import { NAV, ROLE_LABELS, navForProfession } from '../shared/modules.js';
 import { professionInfo } from '../shared/professions.js';
-import { ArrowLeft, ArrowRight, Building2, ChevronDown, ChevronLeft, DatabaseBackup, Home, Menu, Users, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Archive,
+  Building2,
+  CalendarDays,
+  ChevronDown,
+  ChevronLeft,
+  DatabaseBackup,
+  FolderOpen,
+  Home,
+  Menu,
+  MoreHorizontal,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
 import NavIcon from './components/NavIcon';
 import DesktopTitlebar from './components/DesktopTitlebar';
 import Breadcrumbs from './components/Breadcrumbs';
@@ -17,6 +34,7 @@ import OfficeLinks from './components/OfficeLinks';
 import LanguageSwitch from './components/LanguageSwitch';
 import { useI18n } from './lib/i18n';
 import { DocumentViewerProvider } from './lib/document-viewer';
+import { startAutoDriveBackup } from './lib/auto-drive-backup';
 import { BRAND } from '../shared/brand.js';
 import Login from './pages/Login';
 import FieldPortal from './pages/FieldPortal';
@@ -28,9 +46,10 @@ import HearingsPage from './pages/HearingsPage';
 import FinancePage from './pages/FinancePage';
 import Setup from './pages/Setup';
 import Activate from './pages/Activate';
-import Connect from './pages/Connect';
 import InviteLanding from './pages/InviteLanding';
+import MobileStart from './pages/MobileStart';
 import ClientPage from './pages/ClientPage';
+import ClientPortal from './pages/ClientPortal';
 import { handleInviteUrl } from './lib/invite';
 import { appModeLabel, readAppMode } from './lib/app-mode';
 
@@ -48,8 +67,10 @@ const MobileApp = lazy(() => import('./pages/MobileApp'));
 const Settings = lazy(() => import('./pages/Settings'));
 const DraftsPage = lazy(() => import('./pages/DraftsPage'));
 const LegalLibraryPage = lazy(() => import('./pages/LegalLibraryPage'));
+const LegalNewsPage = lazy(() => import('./pages/LegalNewsPage'));
 const NotaryPage = lazy(() => import('./pages/NotaryPage'));
 const BackupPage = lazy(() => import('./pages/BackupPage'));
+const StoragePage = lazy(() => import('./pages/StoragePage'));
 const AuditPage = lazy(() => import('./pages/AuditPage'));
 const ReportsPage = lazy(() => import('./pages/ReportsPage'));
 
@@ -63,27 +84,17 @@ function RouteFallback() {
 import { getServerUrl, isNativeApp } from './lib/connection';
 import { isElectronDesktop } from './lib/desktop';
 
-const PERM_OF: Record<string, string> = {
-  '/': 'read',
-  '/cases': 'cases',
-  '/hearings': 'hearings',
-  '/clients': 'clients',
-  '/documents': 'documents',
-  '/drafts': 'documents',
-  '/archive': 'archive',
-  '/finance': 'finance',
-  '/reports': 'finance',
-  '/minutes': 'read',
-  '/arbitration': 'arbitration',
-  '/arbitration/legacy': 'arbitration',
-  '/estates': 'estates',
-  '/estates/legacy': 'estates',
-  '/notary': 'notary',
-  '/library': 'library',
-  '/mobile': 'read',
-  '/audit': 'settings',
-  '/settings': 'settings',
-};
+/* صلاحية مسار سطح المكتب: تُشتق من قائمة NAV (مصدر واحد للحقيقة) بدل جدول مكرّر */
+const PERM_BY_PATH = new Map<string, string>(
+  NAV.flatMap((item: any) => [
+    [String(item.path), String(item.perm || 'read')],
+    ...(item.children || []).map((child: any) => [String(child.path), String(child.perm || 'read')]),
+  ])
+);
+function permForPath(pathname: string): string {
+  const base = '/' + (pathname.split('/')[1] || '');
+  return PERM_BY_PATH.get(base) || 'read';
+}
 
 function Shell({ children }: { children: React.ReactNode }) {
   const { user, perms, logout, settings } = useAuth();
@@ -92,18 +103,46 @@ function Shell({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [secretariatOpen, setSecretariatOpen] = useState(true);
+  const [newsUnread, setNewsUnread] = useState(0);
+
+  useEffect(() => {
+    startBackgroundSync();
+    const load = () => fetchNewsUnread().then(setNewsUnread);
+    load();
+    window.addEventListener('whb:news-updated', load);
+    const timer = window.setInterval(load, 300000);
+    return () => {
+      window.removeEventListener('whb:news-updated', load);
+      window.clearInterval(timer);
+    };
+  }, []);
   const profession = professionInfo(settings?.profession);
   const visibleNav = navForProfession(profession.id);
   const allowed = (path: string) => {
-    const perm = PERM_OF[path] ?? 'read';
+    const perm = permForPath(path);
     if (perm === 'read') return true;
     if (perm === 'settings') return user?.role === 'admin';
-    return Boolean(perms?.modules.includes(perm));
+    return Boolean(perms?.modules?.includes(perm));
   };
+  /* حماية المسارات على سطح المكتب: لا يفتح عضو الفريق رابطًا خارج صلاحياته */
+  useEffect(() => {
+    if (user && perms && !allowed(location.pathname)) navigate('/', { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, perms, user?.role]);
   const allowedItem = (item: any) =>
     item.children ? item.children.some((child: any) => allowed(child.path)) : allowed(item.path);
   const active = (path: string) =>
     location.pathname === path || (path !== '/' && location.pathname.startsWith(`${path}/`));
+
+  const primaryTabs = [
+    { path: '/', label: 'الرئيسية', icon: Home },
+    { path: '/cases', label: 'القضايا', icon: FolderOpen },
+    { path: '/hearings', label: 'الجلسات', icon: CalendarDays },
+    { path: '/finance', label: 'المالية', icon: Wallet },
+    { path: '/archive', label: 'الأرشيف', icon: Archive },
+  ]
+    .filter((tab) => allowed(tab.path))
+    .slice(0, 4);
 
   const desktop = isElectronDesktop();
 
@@ -189,6 +228,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               >
                 <NavIcon name={item.icon} />
                 <span>{item.label}</span>
+                {item.path === '/news' && newsUnread > 0 && <span className="nav-badge">{newsUnread}</span>}
               </button>
             )
           )}
@@ -261,6 +301,35 @@ function Shell({ children }: { children: React.ReactNode }) {
           {children}
         </div>
       </main>
+      <nav className="mobile-bottom-nav" aria-label="التنقل السريع">
+        {primaryTabs.map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.path}
+              type="button"
+              className={`mobile-bottom-item${active(tab.path) ? ' active' : ''}`}
+              onClick={() => {
+                setOpen(false);
+                navigate(tab.path);
+              }}
+              aria-current={active(tab.path) ? 'page' : undefined}
+            >
+              <Icon size={19} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={`mobile-bottom-item${open ? ' active' : ''}`}
+          onClick={() => setOpen(true)}
+          aria-label="كل الأقسام"
+        >
+          <MoreHorizontal size={20} />
+          <span>المزيد</span>
+        </button>
+      </nav>
       </div>
     </div>
     </AppLockGate>
@@ -275,19 +344,45 @@ function NativeShell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const { t, language } = useI18n();
   const [drawer, setDrawer] = useState(false);
+  const [newsUnread, setNewsUnread] = useState(0);
   const appMode = readAppMode();
+
+  useEffect(() => {
+    startBackgroundSync();
+    const load = () => fetchNewsUnread().then(setNewsUnread);
+    load();
+    window.addEventListener('whb:news-updated', load);
+    const timer = window.setInterval(load, 300000);
+    return () => {
+      window.removeEventListener('whb:news-updated', load);
+      window.clearInterval(timer);
+    };
+  }, []);
   const standalone = appMode === 'standalone';
   const modeLabel = t(appModeLabel(appMode));
-  /* القائمة تتبع الصفة المهنية في كل الأوضاع: محاماة، أمين شرعي، محكّم أو مكتب شامل. */
-  const visibleNav = navForProfession(professionInfo(settings?.profession).id);
+  /* المدير يرى كل الوحدات؛ وبقية الأدوار ترى وحدات صفة المكتب وصلاحياتها فقط. */
+  const visibleNav =
+    user?.role === 'admin' ? NAV : navForProfession(professionInfo(settings?.profession).id);
   const allowed = (path: string) => {
-    if (path === '/' || path === '/mobile') return true;
-    if (path === '/settings') return user?.role === 'admin';
-    const item = NAV.find((entry: any) => entry.path === path);
-    const perm = item?.perm || 'read';
+    const perm = permForPath(path);
     if (perm === 'read') return true;
-    return Boolean(perms?.modules.includes(perm));
+    if (perm === 'settings') return user?.role === 'admin';
+    return Boolean(perms?.modules?.includes(perm));
   };
+  /* حماية المسارات: لا يفتح عضو الفريق رابطًا خارج صلاحياته حتى بكتابته يدويًا */
+  useEffect(() => {
+    if (!allowed(location.pathname)) navigate('/mobile', { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, perms, user?.role]);
+  const primaryTabs = [
+    { path: '/mobile', label: 'الرئيسية', icon: Home },
+    { path: '/cases', label: 'القضايا', icon: FolderOpen },
+    { path: '/hearings', label: 'الجلسات', icon: CalendarDays },
+    { path: '/finance', label: 'المالية', icon: Wallet },
+    { path: '/archive', label: 'الأرشيف', icon: Archive },
+  ]
+    .filter((tab) => allowed(tab.path))
+    .slice(0, 4);
   const allowedItem = (item: any) =>
     item.children ? item.children.some((child: any) => allowed(child.path)) : allowed(item.path);
   const active = (path: string) =>
@@ -338,11 +433,6 @@ function NativeShell({ children }: { children: React.ReactNode }) {
         </span>
         <div className="native-actions">
           <LanguageSwitch compact />
-          {!standalone && (
-            <button type="button" className="btn ghost small" onClick={() => navigate('/connect')}>
-              {t('الاتصال')}
-            </button>
-          )}
           <button type="button" className="btn ghost small" onClick={() => logout()}> {t('خروج')} </button>
         </div>
         {user?.full_name && <span className="native-user muted small" data-no-translate>{user.full_name}</span>}
@@ -357,6 +447,14 @@ function NativeShell({ children }: { children: React.ReactNode }) {
                 <X size={16} />
               </button>
             </div>
+            <button
+              type="button"
+              className={`native-nav-item${active('/storage') ? ' active' : ''}`}
+              onClick={() => go('/storage')}
+            >
+              <DatabaseBackup size={18} />
+              <span>{t('التخزين والنسخ الاحتياطي')}</span>
+            </button>
             {standalone && (
               <button
                 type="button"
@@ -392,6 +490,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
                 >
                   <NavIcon name={item.icon} size={18} />
                   <span>{t(item.label)}</span>
+                  {item.path === '/news' && newsUnread > 0 && <span className="nav-badge">{newsUnread}</span>}
                 </button>
               )
             )}
@@ -399,24 +498,46 @@ function NativeShell({ children }: { children: React.ReactNode }) {
               <button type="button" className="btn ghost small" onClick={() => { setDrawer(false); navigate('/activate'); }}>
                 {license?.trial ? t('تفعيل النسخة') : t('الترخيص')}
               </button>
-              {standalone ? (
+              {standalone && (
                 <p className="native-mode-note">
-                  {t('وضع المكتب المستقل — لا اتصال بخادم خارجي.')}
+                  {t('وضع المكتب المستقل — كل البيانات على هذا الجهاز.')}
                 </p>
-              ) : (
-                <button type="button" className="btn ghost small" onClick={() => { setDrawer(false); navigate('/connect'); }}>
-                  {t('الاتصال بخادم المكتب')}
-                </button>
               )}
             </div>
           </aside>
         </div>
       )}
-      <main className="native-content">
+      <main className="native-content native-content-with-nav">
         <LicenseNotice />
         <TrialActivationModal />
         {children}
       </main>
+      <nav className="native-bottom" aria-label={t('التنقل السريع')}>
+        {primaryTabs.map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.path}
+              type="button"
+              className={`native-bottom-item${active(tab.path) ? ' active' : ''}`}
+              onClick={() => go(tab.path)}
+              aria-current={active(tab.path) ? 'page' : undefined}
+            >
+              <Icon size={19} />
+              <span>{t(tab.label)}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={`native-bottom-item${drawer ? ' active' : ''}`}
+          onClick={() => setDrawer(true)}
+          aria-label={t('كل الأقسام')}
+        >
+          <MoreHorizontal size={20} />
+          <span>{t('المزيد')}</span>
+        </button>
+      </nav>
       <footer className="native-office">
         <OfficeLinks />
       </footer>
@@ -428,10 +549,19 @@ function NativeShell({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const { user, loading, needsSetup, license } = useAuth();
+  const subjectId = user?.id;
   const location = useLocation();
+
+  /* نسخة احتياطية مشفرة تلقائية إلى Drive إذا اختار المستخدم ذلك في التخزين */
+  useEffect(() => {
+    if (!subjectId) return undefined;
+    return startAutoDriveBackup();
+  }, [subjectId]);
 
   /* روابط الدعوة العميقة: whblex://login?server=…&invite=… من واتساب (أندرويد). */
   useEffect(() => {
+    /* روابط الدعوة لم تعد جزءًا من تطبيق الجوال؛ تبقى للمتصفح فقط. */
+    if (isNativeApp()) return undefined;
     const onDeepLink = (event: Event) => {
       const url = (event as CustomEvent<{ url?: string }>).detail?.url;
       if (url) handleInviteUrl(url).catch(() => undefined);
@@ -447,7 +577,7 @@ export default function App() {
 
   if (loading) return <div className="splash">جارٍ التحميل…</div>;
 
-  if (location.pathname === '/invite') return <InviteLanding />;
+  if (location.pathname === '/invite' && !isNativeApp()) return <InviteLanding />;
 
   /* تطبيق أندرويد المستقل: يبدأ من /mobile، ويطلب ربط الخادم قبل أي شيء */
   if (isNativeApp()) {
@@ -460,14 +590,14 @@ export default function App() {
     ) {
       return <Activate status={license} />;
     }
-    if (needsSetup) return <Setup />;
+    /* أول تشغيل: شاشة بداية بخيارين — مكتب مستقل أو عضو فريق. */
+    if (needsSetup) return <MobileStart needsSetup />;
     if (!user) {
       return (
         <Suspense fallback={<RouteFallback />}>
           <Routes>
-            <Route path="/connect" element={<Connect />} />
             <Route path="/field" element={<AppLockGate><FieldPortal /></AppLockGate>} />
-            <Route path="*" element={<Login />} />
+            <Route path="*" element={<MobileStart />} />
           </Routes>
         </Suspense>
       );
@@ -475,12 +605,12 @@ export default function App() {
     return (
       <Suspense fallback={<RouteFallback />}>
       <Routes>
-        <Route path="/connect" element={<Connect />} />
         <Route path="/field" element={<AppLockGate><FieldPortal /></AppLockGate>} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="/" element={<NativeShell><Dashboard /></NativeShell>} />
         <Route path="/clients" element={<NativeShell><ModulePage moduleKey="clients" /></NativeShell>} />
         <Route path="/clients/:id" element={<NativeShell><ClientPage /></NativeShell>} />
+        <Route path="/client-portal/:id" element={<NativeShell><ClientPortal /></NativeShell>} />
         <Route path="/cases" element={<NativeShell><CasesPage /></NativeShell>} />
         <Route path="/hearings" element={<NativeShell><HearingsPage /></NativeShell>} />
         <Route path="/arbitration" element={<NativeShell><ArbitrationWorkspace /></NativeShell>} />
@@ -489,12 +619,14 @@ export default function App() {
         <Route path="/notary" element={<NativeShell><NotaryPage /></NativeShell>} />
         <Route path="/archive" element={<NativeShell><ArchiveWorkspace /></NativeShell>} />
         <Route path="/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
+        <Route path="/news" element={<NativeShell><LegalNewsPage /></NativeShell>} />
         <Route path="/finance" element={<NativeShell><FinancePage /></NativeShell>} />
         <Route path="/reports" element={<NativeShell><ReportsPage /></NativeShell>} />
         <Route path="/documents" element={<NativeShell><ModulePage moduleKey="documents" /></NativeShell>} />
         <Route path="/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
         <Route path="/mobile" element={<NativeShell><MobileApp /></NativeShell>} />
         <Route path="/backup" element={<NativeShell><BackupPage /></NativeShell>} />
+        <Route path="/storage" element={<NativeShell><StoragePage /></NativeShell>} />
         <Route path="/mobile/library" element={<NativeShell><LegalLibraryPage /></NativeShell>} />
         <Route path="/mobile/drafts" element={<NativeShell><DraftsPage /></NativeShell>} />
         <Route path="/audit" element={<NativeShell><AuditPage /></NativeShell>} />
@@ -522,8 +654,10 @@ export default function App() {
         <Route path="/hearings" element={<HearingsPage />} />
         <Route path="/clients" element={<ModulePage moduleKey="clients" />} />
         <Route path="/clients/:id" element={<ClientPage />} />
+        <Route path="/client-portal/:id" element={<ClientPortal />} />
         <Route path="/archive" element={<ArchiveWorkspace />} />
         <Route path="/library" element={<LegalLibraryPage />} />
+        <Route path="/news" element={<LegalNewsPage />} />
         <Route path="/finance" element={<FinancePage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/arbitration" element={<ArbitrationWorkspace />} />
@@ -537,6 +671,7 @@ export default function App() {
         <Route path="/mobile" element={<MobileApp />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/storage" element={<StoragePage />} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

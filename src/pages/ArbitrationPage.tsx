@@ -565,7 +565,7 @@ function AgreementTab({ id, agreement, canEdit, run }: any) {
                       api.put(`/arbitration/${id}/agreement`, {
                         ...form,
                         signed_key: uploaded.key,
-                        signed_name: file.name,
+                        signed_name: uploaded.name,
                       }),
                     'أُرفقت الاتفاقية الموقعة.'
                   );
@@ -658,7 +658,7 @@ function AwardTab({ id, award, canEdit, run }: any) {
                 try {
                   const uploaded = await api.upload(file);
                   await run(
-                    () => api.put(`/arbitration/${id}/award`, { ...form, award_key: uploaded.key, award_name: file.name, status: form.status }),
+                    () => api.put(`/arbitration/${id}/award`, { ...form, award_key: uploaded.key, award_name: uploaded.name, status: form.status }),
                     'أُرفقت نسخة الحكم.'
                   );
                 } catch (err: any) {
@@ -713,9 +713,9 @@ function DocsTab({ id, docs, canEdit, canDelete, run }: any) {
                     () =>
                       api.post(`/arbitration/${id}/docs`, {
                         category,
-                        title: title || file.name,
+                        title: title || uploaded.name.replace(/\.[^.]+$/, ''),
                         file_key: uploaded.key,
-                        file_name: file.name,
+                        file_name: uploaded.name,
                         mime: uploaded.mime,
                         size: uploaded.size,
                       }),

@@ -139,7 +139,7 @@ test('الأرشيف الذكي: القيود، البصمة، القفل، ال
     ],
   });
   assert.equal(created.status, 201, JSON.stringify(created.data));
-  assert.equal(created.data.archive_no, 'ARC-1998-001');
+  assert.equal(created.data.archive_no, 'ح-١٩٩٨-٠٠٠١');
   assert.equal(created.data.documents.length, 1);
   const doc = created.data.documents[0];
   assert.match(doc.sha256, /^[0-9a-f]{64}$/);
@@ -157,7 +157,7 @@ test('الأرشيف الذكي: القيود، البصمة، القفل، ال
     opponents: [{ name: 'محمد', role: 'مدعى عليه' }],
     files: [{ file_key: 'uploads/1998/deed-2.pdf', doc_kind: 'بصيرة ملكية', ocr_text: 'بصيرة أخرى' }],
   });
-  assert.equal(second.data.archive_no, 'ARC-1998-002');
+  assert.equal(second.data.archive_no, 'ح-١٩٩٨-٠٠٠٢');
 
   /* 3) البحث الفائق: بالاسم الملقّب «وهيب»، وبالكلمة المشتقة، ورقم الصفحة */
   const fuzzy = await call('GET', '/api/arc/search?q=وهيب');
@@ -180,7 +180,7 @@ test('الأرشيف الذكي: القيود، البصمة، القفل، ال
   assert.equal(similar.status, 200);
   assert.ok(similar.data.items.length >= 1);
   assert.ok(similar.data.items[0].insert_text.length > 10);
-  assert.ok(similar.data.items[0].citation.includes('ARC-1998'));
+  assert.ok(similar.data.items[0].citation.includes('ح-١٩٩٨'));
 
   /* 5) المستند مقفل: تعديل النص للغير مرفوض، ومدير المكتب يمرر */
   const blocked = await call('PATCH', `/api/arc/docs/${doc.id}`, { ocr_text: 'تعديل' });
@@ -205,7 +205,7 @@ test('الأرشيف الذكي: القيود، البصمة، القفل، ال
   const cover = await call('GET', `/api/arc/cases/${created.data.id}/cover`);
   assert.equal(cover.status, 200);
   assert.match(cover.data, /مكتب الاختبار للاستشارات القانونية/);
-  assert.match(cover.data, /ARC-1998-001/);
+  assert.match(cover.data, /ح-١٩٩٨-٠٠٠١/);
 
   /* 9) الطباعة المائية تحمل اسم المكتب في العلامة */
   putFile('uploads/1998/print.pdf', '%PDF-1.4 print');
@@ -266,7 +266,7 @@ test('الأرشيف الذكي: مجلد تلقائي للقضية القائم
 
   const synced = await call('POST', '/api/arc/sync/case/case-1');
   assert.equal(synced.status, 200, JSON.stringify(synced.data));
-  assert.match(synced.data.archive_no, /^CAS-2026-\d{3}$/);
+  assert.match(synced.data.archive_no, /^ح-٢٠٢٦-[٠-٩]{4}$/);
   assert.equal(synced.data.linked, 2);
   assert.equal(synced.data.case.documents.length, 2);
   assert.ok(synced.data.case.documents.some((d) => d.doc_kind === 'محضر جلسة'));
@@ -322,7 +322,7 @@ test('الأرشيف الذكي: مجلد تلقائي لملف القسمة/ا�
     .run();
 
   const est = await syncEstateToArchive(env, LAWYER, 'est-1');
-  assert.match(est.archive_no, /^CAS-2026-\d{3}$/);
+  assert.match(est.archive_no, /^ح-٢٠٢٦-[٠-٩]{4}$/);
   assert.equal(est.linked, 3, JSON.stringify(est));
   const estCase = await call('GET', `/api/arc/cases/${est.arc_id}`);
   assert.equal(estCase.status, 200);
@@ -395,7 +395,7 @@ test('الأرشيف الذكي: مجلد تلقائي لملف التحكيم �
     .run();
 
   const arb = await syncArbToArchive(env, LAWYER, 'arb-1');
-  assert.match(arb.archive_no, /^CAS-2026-\d{3}$/);
+  assert.match(arb.archive_no, /^ح-٢٠٢٦-[٠-٩]{4}$/);
   assert.equal(arb.linked, 3, JSON.stringify(arb));
   const arbCase = await call('GET', `/api/arc/cases/${arb.arc_id}`);
   assert.equal(arbCase.data.category, 'تحكيم');
@@ -438,7 +438,7 @@ test('الأرشيف الذكي: ملفات الواجهتين القديمتي�
     .bind('ed-1', 'est-old-1', 'بصيرة', 'بصيرة ملكية قديمة', 'uploads/legacy/est-deed.pdf', 'est-deed.pdf', 'application/pdf', 24, now)
     .run();
   const legacyEst = await syncLegacyEstateToArchive(env, LAWYER, 'est-old-1');
-  assert.match(legacyEst.archive_no, /^CAS-2026-\d{3}$/);
+  assert.match(legacyEst.archive_no, /^ح-٢٠٢٦-[٠-٩]{4}$/);
   assert.equal(legacyEst.linked, 1);
   const legacyEstCase = await call('GET', `/api/arc/cases/${legacyEst.arc_id}`);
   assert.equal(legacyEstCase.data.category, 'قسمة وتركات');
@@ -472,7 +472,7 @@ test('الأرشيف الذكي: ملفات الواجهتين القديمتي�
     )
     .run();
   const legacyArb = await syncLegacyArbToArchive(env, LAWYER, 'arb-old-1');
-  assert.match(legacyArb.archive_no, /^CAS-2024-\d{3}$/);
+  assert.match(legacyArb.archive_no, /^ح-٢٠٢٤-[٠-٩]{4}$/);
   assert.equal(legacyArb.linked, 3);
   const legacyArbCase = await call('GET', `/api/arc/cases/${legacyArb.arc_id}`);
   assert.equal(legacyArbCase.data.category, 'تحكيم');
@@ -494,7 +494,7 @@ test('الأرشيف الذكي: ملفات الواجهتين القديمتي�
   assert.ok(backfill.folders >= 1, JSON.stringify(backfill));
   assert.equal(backfill.failed, 0, JSON.stringify(backfill));
   const backfilled = await call('GET', '/api/arc/cases?q=عبيد');
-  assert.ok(backfilled.data.some((c) => /^CAS-2026-\d{3}$/.test(c.archive_no)), 'لم يُنشأ مجلد للملف القديم');
+  assert.ok(backfilled.data.some((c) => /^ح-٢٠٢٦-[٠-٩]{4}$/.test(c.archive_no)), 'لم يُنشأ مجلد للملف القديم');
   const again = await backfillArchive(env, { force: true, user: ADMIN });
   assert.equal(again.folders, 0, JSON.stringify(again));
   assert.equal(again.linked, 0, JSON.stringify(again));

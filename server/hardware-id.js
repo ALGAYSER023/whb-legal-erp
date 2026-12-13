@@ -46,7 +46,8 @@ function readFileText(file) {
 function command(args, commandName = 'powershell') {
   try {
     return execFileSync(commandName, args, {
-      timeout: 5000,
+      /* استعلام العتاد يجب ألا يؤخر الإقلاع — البصمة تُحفظ بعد أول حساب */
+      timeout: 2000,
       stdio: ['ignore', 'pipe', 'ignore'],
       windowsHide: true,
     })
@@ -114,6 +115,33 @@ function formatId(digestHex) {
   return `WHB-${hex.match(/.{4}/g).join('-')}`;
 }
 
+const CACHE_FILE = '.hardware-id-cache.json';
+
+/** بصمة محفوظة من تشغيل سابق: تُرجع فورًا بدل استعلام العتاد (PowerShell/webkit بطيء) */
+function readCachedId(dataDir) {
+  if (!dataDir) return '';
+  try {
+    const payload = JSON.parse(fs.readFileSync(path.join(dataDir, CACHE_FILE), 'utf8'));
+    return isHardwareId(payload?.id) ? String(payload.id).toUpperCase() : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeCachedId(dataDir, id) {
+  if (!dataDir) return;
+  try {
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(dataDir, CACHE_FILE),
+      JSON.stringify({ id, at: new Date().toISOString() }),
+      { mode: 0o600 }
+    );
+  } catch {
+    /* الكاش تحسين سرعة فقط — لا يُفشل التشغيل */
+  }
+}
+
 function fallbackId(dataDir) {
   // لا مصدر عتاد متاح (حاوية/نظام وهمي): نولّد بصمة ونحفظها بصلاحية مقيدة.
   const file = path.join(dataDir || process.cwd(), '.hardware-id');
@@ -146,6 +174,11 @@ export function getHardwareId(options = {}) {
     cached = { id: override, sources: { board: false, cpu: false, mac: false, fallback: false, override: true } };
     return cached;
   }
+  const cachedId = options.force ? '' : readCachedId(options.dataDir);
+  if (cachedId) {
+    cached = { id: cachedId, sources: { board: false, cpu: false, mac: false, fallback: false, cached: true } };
+    return cached;
+  }
   const parts = platformParts().filter(Boolean);
   const macs = macAddresses();
   const material = [...parts.map((p) => `id=${p}`), ...macs.map((m) => `mac=${m}`)].join('\n');
@@ -166,6 +199,7 @@ export function getHardwareId(options = {}) {
       fallback,
     },
   };
+  writeCachedId(options.dataDir, id);
   return cached;
 }
 

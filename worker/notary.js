@@ -4,6 +4,7 @@
  * ويُطبع بترويسة المكتب/الأمين الشرعي من إعدادات المكتب.
  */
 import { readOffice, letterheadDocumentHtml, esc } from './letterhead.js';
+import { arabicTagged, maxSerial, searchVariants, yearPatterns } from './arabic-number.js';
 import { trialGate } from './trial.js';
 import { recognizeStoredFile } from './arc-engine.js';
 import {
@@ -76,13 +77,8 @@ function clean(body = {}) {
 
 async function nextNumber(env) {
   const year = new Date().getFullYear();
-  const row = await env.DB.prepare(
-    "SELECT doc_number FROM notary_docs WHERE doc_number LIKE ? ORDER BY doc_number DESC LIMIT 1"
-  )
-    .bind(`DOC-${year}-%`)
-    .first();
-  const last = Number(String(row?.doc_number || '').split('-').pop()) || 0;
-  return `DOC-${year}-${String(last + 1).padStart(4, '0')}`;
+  const last = await maxSerial(env, 'notary_docs', 'doc_number', yearPatterns(year));
+  return arabicTagged('و', year, last + 1, 4);
 }
 
 function canRead(perms) {
@@ -103,12 +99,21 @@ async function list(env, url) {
     binds.push(category);
   }
   if (q) {
+    const variants = searchVariants(q);
     where.push(
-      `(doc_number LIKE ? OR registry_no LIKE ? OR doc_type LIKE ? OR party_a_name LIKE ? OR party_b_name LIKE ?
+      '(' +
+        variants
+          .map(
+            () => `(doc_number LIKE ? OR registry_no LIKE ? OR doc_type LIKE ? OR party_a_name LIKE ? OR party_b_name LIKE ?
         OR husband_name LIKE ? OR wife_name LIKE ? OR property_desc LIKE ? OR witnesses LIKE ? OR ocr_text LIKE ?)`
+          )
+          .join(' OR ') +
+        ')'
     );
-    const like = `%${q}%`;
-    for (let i = 0; i < 10; i += 1) binds.push(like);
+    for (const variant of variants) {
+      const like = `%${variant}%`;
+      for (let i = 0; i < 10; i += 1) binds.push(like);
+    }
   }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 200);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
+import { api, fileUrl, fmtDate, openWaitingWindow, printUrl } from '../lib/api';
 import { isNativeApp } from '../lib/connection';
 import { useAuth } from '../lib/auth';
 import {
@@ -128,8 +128,8 @@ export default function NotaryPage() {
         payload = {
           ...payload,
           file_key: uploaded.key,
-          file_name: file.name,
-          file_mime: uploaded.mime || file.type,
+          file_name: uploaded.name,
+          file_mime: uploaded.mime,
           file_size: uploaded.size || file.size,
         };
       }
@@ -157,25 +157,14 @@ export default function NotaryPage() {
   };
 
   const openPrint = async (path: string) => {
-    /* في تطبيق الجوال لا نفتح نافذة about:blank: أندرويد يرسلها إلى المتصفح
-       على صفحة بيضاء. نفتح رابط الطباعة نفسه في متصفح الجهاز. */
+    setError('');
+    /* في تطبيق الجوال نفتح رابط الطباعة مباشرة في متصفح الجهاز. */
     if (isNativeApp()) {
-      setError('');
       window.open(printUrl(path), '_blank', 'noopener');
       return;
     }
-    const win = window.open('', '_blank');
-    setError('');
+    const win = openWaitingWindow('جارٍ تجهيز المحرر…');
     try {
-      if (win) {
-        try {
-          win.document.title = 'جارٍ تجهيز المحرر…';
-          win.document.body.innerHTML =
-            '<p style="font-family:sans-serif;padding:2rem;text-align:center">جارٍ تجهيز المحرر…</p>';
-        } catch {
-          /* نافذة لا تقبل الكتابة — يُكتب فيها المحرر بعد الجلب */
-        }
-      }
       const html = await api.html(path);
       if (!win) {
         setError('اسمح بفتح النوافذ المنبثقة لطباعة المحرر.');

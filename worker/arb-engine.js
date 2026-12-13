@@ -14,10 +14,15 @@ import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlR
 import { minutesPrintHtml, minuteDateText } from '../shared/minutes-print.js';
 import { signatureManifest } from '../shared/minute-integrity.js';
 import { normalizeMinutePages } from '../shared/minute-pages.js';
-import { minuteLetterheadOffice, normalizeMinuteLetterhead } from '../shared/minute-letterheads.js';
+import {
+  minuteLetterheadOffice,
+  normalizeMinuteLetterhead,
+  isOfficialMinuteLetterhead,
+} from '../shared/minute-letterheads.js';
 import { runInsertBatch } from './batch.js';
 import { deleteOrphanUploads } from './uploads.js';
 import { archiveSignedMinute } from './minute-archive.js';
+import { notifyUpload } from './upload-notify.js';
 import { fileStoredProblem } from './upload-files.js';
 import { BRAND } from '../shared/brand.js';
 import { trialGate } from './trial.js';
@@ -90,9 +95,14 @@ export function formatMinuteNo(caseNo, seq) {
 
 /** ARB-2026-001-MIN1-CL-01 */
 export function formatExhibitCode(caseNo, sessionSeq, side, seq) {
-  const s = String(side).toUpperCase() === 'RE' ? 'RE' : 'CL';
+  const upper = String(side).toUpperCase();
+  const s = upper === 'RE' ? 'RE' : upper === 'CO' ? 'CO' : 'CL';
   return `${caseNo}-MIN${Number(sessionSeq) || 1}-${s}-${String(seq).padStart(2, '0')}`;
 }
+
+/** رقم الحافظة: 1 للمدعي/الطرف الأول، 2 للمدعى عليه/الطرف الثاني، 3 للمحكمة */
+export const EXHIBIT_FOLDER = { CL: 1, RE: 2, CO: 3 };
+export const FOLDER_LABELS = { 1: 'المدعي / الطرف الأول', 2: 'المدعى عليه / الطرف الثاني', 3: 'المحكمة' };
 
 export function annulmentDeadline(deliveredAt) {
   return deliveredAt ? addDays(deliveredAt, ANNULMENT_DAYS) : null;
@@ -169,6 +179,10 @@ const ARB_TABLES = [
     session_seq INTEGER NOT NULL DEFAULT 1,
     ref_code TEXT NOT NULL UNIQUE,
     side TEXT NOT NULL DEFAULT 'CL',
+    /* حافظة المستند: 1 = مدعي/طرف أول، 2 = مدعى عليه/طرف ثانٍ، 3 = المحكمة */
+    folder_no INTEGER,
+    /* رقم المستند المتسلسل داخل الحافظة على مستوى القضية كلها */
+    folder_seq INTEGER,
     doc_seq INTEGER NOT NULL DEFAULT 1,
     title TEXT NOT NULL,
     description TEXT,
@@ -235,6 +249,7 @@ const ARB_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_arb_assign_session ON arb_session_assignments(session_id)',
   'CREATE INDEX IF NOT EXISTS idx_arb_exhibits_case ON arb_exhibits(case_id, session_seq)',
   'CREATE INDEX IF NOT EXISTS idx_arb_exhibits_session ON arb_exhibits(session_id)',
+  'CREATE INDEX IF NOT EXISTS idx_arb_exhibits_folder ON arb_exhibits(case_id, folder_no, folder_seq)',
   'CREATE INDEX IF NOT EXISTS idx_arb_awards_case ON arb_awards(case_id)',
 ];
 
@@ -315,7 +330,13 @@ export async function ensureArbSchema(env) {
     ['arb_sessions', 'minutes_paper_only', 'INTEGER NOT NULL DEFAULT 0'],
     /* ترويسة المحضر المختارة تُحفظ مع الجلسة فتُعاد نفسها عند إعادة الطباعة */
     ['arb_sessions', 'minute_letterhead', 'TEXT'],
+    /* بيانات القالب الرسمي (المحكمة/القاضي/الأعضاء) تُحفظ مع الجلسة فتُعاد كما هي */
+    ['arb_sessions', 'minute_court', 'TEXT'],
+    ['arb_sessions', 'minute_judge', 'TEXT'],
+    ['arb_sessions', 'minute_members', 'TEXT'],
     ['arb_cases', 'arbitrators_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['arb_exhibits', 'folder_no', 'INTEGER'],
+    ['arb_exhibits', 'folder_seq', 'INTEGER'],
   ];
   for (const [table, column, def] of additions) {
     try {
@@ -327,6 +348,22 @@ export async function ensureArbSchema(env) {
     } catch {
       /* ignore */
     }
+  }
+  /* ترحيل الحوافظ القديمة: رقم الحافظة من جهة التقديم، ثم ترقيم المستندات
+     داخل كل حافظة حسب ترتيب الإنشاء. آمن للتكرار. */
+  try {
+    await env.DB.prepare(
+      "UPDATE arb_exhibits SET folder_no = CASE side WHEN 'RE' THEN 2 WHEN 'CO' THEN 3 ELSE 1 END WHERE folder_no IS NULL"
+    ).run();
+    await env.DB.prepare(
+      `UPDATE arb_exhibits SET folder_seq = (
+         SELECT COUNT(*) FROM arb_exhibits x
+          WHERE x.case_id = arb_exhibits.case_id AND x.folder_no = arb_exhibits.folder_no
+            AND (x.created_at < arb_exhibits.created_at OR (x.created_at = arb_exhibits.created_at AND x.id <= arb_exhibits.id))
+       ) WHERE folder_seq IS NULL`
+    ).run();
+  } catch {
+    /* قاعدة قديمة بلا أعمدة — تُضاف في الدورة التالية */
   }
 }
 
@@ -457,7 +494,7 @@ async function loadCase(env, caseId) {
       .all()
       .then((r) => r.results || []),
     env.DB.prepare('SELECT * FROM arb_sessions WHERE case_id = ? ORDER BY seq ASC').bind(caseId).all().then((r) => r.results || []),
-    env.DB.prepare('SELECT * FROM arb_exhibits WHERE case_id = ? ORDER BY session_seq ASC, side ASC, doc_seq ASC')
+    env.DB.prepare('SELECT * FROM arb_exhibits WHERE case_id = ? ORDER BY folder_no ASC, folder_seq ASC, session_seq ASC, doc_seq ASC')
       .bind(caseId)
       .all()
       .then((r) => r.results || []),
@@ -593,6 +630,68 @@ async function printCaseCover(env, data) {
   });
 }
 
+/**
+ * كشف محتويات حافظة المستندات — ورقة رسمية مرقمة تُقدَّم للمحكمة.
+ * يجمع المستندات في حافظة القضية (مدعي/مدعى عليه/محكمة) بترقيم متسلسل.
+ */
+async function printExhibitsIndex(env, data, { side = '' } = {}) {
+  const office = await arbOffice(env);
+  const c = data.case;
+  const all = data.exhibits || [];
+  const chosen = ['CL', 'RE', 'CO'].filter((s) => !side || s === side);
+  const sections = chosen
+    .map((s) => {
+      const folder = EXHIBIT_FOLDER[s];
+      const rows = all.filter((x) => Number(x.folder_no || EXHIBIT_FOLDER[x.side] || 1) === folder);
+      const table = rows.length
+        ? `<table class="kv ex-table"><thead><tr>
+             <th>م</th><th>رقم المستند</th><th>عنوان المستند</th><th>النوع</th>
+             <th>المحضر / الورقة</th><th>تاريخ التقديم</th><th>ملاحظات</th>
+           </tr></thead><tbody>${rows
+             .map(
+               (x, i) => `<tr>
+                 <td>${i + 1}</td>
+                 <td>${esc(x.folder_seq || x.doc_seq || i + 1)}</td>
+                 <td>${esc(x.title || '')}</td>
+                 <td>${esc(x.doc_type || '—')}</td>
+                 <td>${esc([`جلسة ${x.session_seq || 1}`, x.minute_page ? `ورقة ${x.minute_page}` : ''].filter(Boolean).join(' — '))}</td>
+                 <td>${esc(x.submitted_at || '')}</td>
+                 <td>${esc(x.description || '')}</td>
+               </tr>`
+             )
+             .join('')}</tbody></table>`
+        : '<p class="muted">— لا مستندات في هذه الحافظة —</p>';
+      return `<div class="arb-section">
+        <h3>حافظة رقم ${folder} — ${esc(FOLDER_LABELS[folder])} <span style="font-weight:400">(${rows.length} مستند)</span></h3>
+        ${table}
+      </div>`;
+    })
+    .join('');
+
+  const body = `
+    <p>بيان بمحتويات حوافظ المستندات المقدَّمة في ملف التحكيم رقم <b>${esc(c.case_no)}</b> بشأن: ${esc(c.subject)}.</p>
+    <table class="kv">
+      <tr><th>رقم ملف التحكيم</th><td>${esc(c.case_no)}</td></tr>
+      <tr><th>الأطراف</th><td>${esc((data.parties || []).map((p) => `${p.name}${p.representative ? ` (${p.representative})` : ''}`).join(' — ') || '—')}</td></tr>
+      <tr><th>إجمالي المستندات</th><td>${esc(String(side ? all.filter((x) => (x.folder_no || EXHIBIT_FOLDER[x.side] || 1) === EXHIBIT_FOLDER[side]).length : all.length))}</td></tr>
+    </table>
+    ${sections}
+    <div class="sig-grid">
+      <div>أمين السر / معدّ الكشف</div>
+      <div>توقيع وختم المكتب</div>
+    </div>`;
+
+  return arbSheet({
+    office,
+    kind: 'كشف محتويات حافظة المستندات',
+    title: 'كشف محتويات حافظة المستندات',
+    ref: side ? `${c.case_no} — حافظة ${EXHIBIT_FOLDER[side]}` : c.case_no,
+    date: today(),
+    bodyHtml: body,
+    extraCss: '.ex-table th { width: auto !important; white-space: nowrap; } .ex-table td { font-size: 11.5px; } .ex-table tr { break-inside: avoid; }',
+  });
+}
+
 function partyTable(parties) {
   if (!parties?.length) return '<p class="muted">— لم تُسجَّل أطراف —</p>';
   return `<table class="kv"><thead><tr><th>الطرف</th><th>الاسم</th><th>الهوية/السجل</th><th>العنوان</th><th>المحامي/الوكيل</th></tr></thead><tbody>
@@ -673,18 +772,43 @@ async function printMinutesTemplate(env, data, session, { pages = 3, letterhead 
   const partyLine = (p) => esc([p?.name, p?.representative].filter(Boolean).join(' — ') || '—');
   const claimant = parties.find((p) => p?.side === 'CL') || parties[0];
   const respondent = parties.find((p) => p !== claimant);
-  /* صدر المحضر بنص نموذج المحكمة: جلسة علنية، ثم الرئاسة والحضور وأمين السر */
-  const leadHtml = [
-    `بالجلسة المنعقدة علناً لدى المحكم في يوم ${esc(minuteDateText(sessionDate))}${
-      session.session_time ? ` الساعة ${esc(session.session_time)}` : ''
-    }`,
-    president ? `برئاسة المحكم ${esc([president.name, president.role].filter(Boolean).join(' — '))}` : '',
-    ...others.map((a) => `وحضور ${esc(a.role || 'المحكم')} ${esc(a.name)}`),
-    secretary ? `وحضور أمين سر الجلسة ${esc(secretary)}` : '',
-  ]
-    .filter(Boolean)
-    .map((line) => `<div>${line}</div>`)
-    .join('');
+  /* القالب الرسمي: بيانات المحكمة تُقرأ من الجلسة، وتُرجع للهيئة عند غيابها */
+  const official = isOfficialMinuteLetterhead(letterhead);
+  const court = String(session.minute_court || '').trim();
+  const decisionHtml = official
+    ? String(session.decisions || '')
+        .split(/\r?\n+/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => `<p>${esc(line)}</p>`)
+        .join('')
+    : '';
+  const judge = String(session.minute_judge || '').trim() || president?.name || '';
+  const members = String(session.minute_members || '').trim() || others.map((a) => a.name).join('، ');
+  const clerk = secretary;
+  /* صدر المحضر بنص نموذج المحكمة: يوم الجلسة والموافق، ثم الرئاسة والعضوية وأمين السر */
+  const leadHtml = official
+    ? [
+        `محضر جلسة يوم ${esc(minuteDateText(sessionDate))} الموافق ${esc(sessionDate)}`,
+        judge ? `برئاسة القاضي ${esc(judge)}` : '',
+        members ? `وعضوية ${esc(members)}` : '',
+        clerk ? `وأمين السر ${esc(clerk)}` : '',
+        session.place ? `المنعقدة في ${esc(session.place)}` : '',
+      ]
+        .filter(Boolean)
+        .map((line) => `<div>${line}</div>`)
+        .join('')
+    : [
+        `بالجلسة المنعقدة علناً لدى المحكم في يوم ${esc(minuteDateText(sessionDate))}${
+          session.session_time ? ` الساعة ${esc(session.session_time)}` : ''
+        }`,
+        president ? `برئاسة المحكم ${esc([president.name, president.role].filter(Boolean).join(' — '))}` : '',
+        ...others.map((a) => `وحضور ${esc(a.role || 'المحكم')} ${esc(a.name)}`),
+        secretary ? `وحضور أمين سر الجلسة ${esc(secretary)}` : '',
+      ]
+        .filter(Boolean)
+        .map((line) => `<div>${line}</div>`)
+        .join('');
   /* ترتيب نموذج التحكيم: رقم القضية، ثم المرفوعة من، ثم «ضد» وسطًا، ثم «بشأن» */
   const caseHtml = `<div>قضية التحكيم رقم <b dir="ltr">${esc(c.case_no)}</b></div>` +
     `<div>المرفوعة من <b>${partyLine(claimant)}</b></div>` +
@@ -693,6 +817,8 @@ async function printMinutesTemplate(env, data, session, { pages = 3, letterhead 
 
   return minutesPrintHtml({
     office,
+    official,
+    judicial: { court },
     kind: 'محضر جلسة تحكيم',
     title: `محضر جلسة رقم ${session.seq}`,
     ref: session.minute_no,
@@ -700,6 +826,7 @@ async function printMinutesTemplate(env, data, session, { pages = 3, letterhead 
     leadHtml,
     caseHtml,
     presented: true,
+    decisionHtml,
     infoRows: [
       ['مكان انعقاد الجلسة', session.place || ''],
       ['رقم المحضر المتسلسل', session.minute_no],
@@ -1143,6 +1270,11 @@ export async function handleArbRoutes(ctx) {
     if (kind === 'award-final') return htmlResponse(await printAwardFinal(env, data));
     if (kind === 'delivery') return htmlResponse(await printDelivery(env, data));
     if (kind === 'deposit') return htmlResponse(await printDeposit(env, data));
+    if (kind === 'exhibits') {
+      const requested = String(new URL(request.url).searchParams.get('side') || '').toUpperCase();
+      const side = requested === 'CL' || requested === 'RE' || requested === 'CO' ? requested : '';
+      return htmlResponse(await printExhibitsIndex(env, data, { side }));
+    }
     return fail('نوع الطباعة غير معروف', 404);
   }
 
@@ -1300,8 +1432,9 @@ export async function handleArbRoutes(ctx) {
       await env.DB.prepare(
         `INSERT INTO arb_sessions
           (id, case_id, seq, minute_no, session_date, session_time, place, attendees, decisions, tags, status,
-           minute_letterhead, created_by, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+           minute_letterhead, minute_court, minute_judge, minute_members,
+           created_by, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
         .bind(
           id,
@@ -1316,6 +1449,9 @@ export async function handleArbRoutes(ctx) {
           text(body.tags, 1000),
           'draft',
           normalizeMinuteLetterhead(body.minute_letterhead ?? body.letterhead),
+          text(body.minute_court, 200),
+          text(body.minute_judge, 200),
+          text(body.minute_members, 500),
           user.id,
           now,
           now
@@ -1368,6 +1504,13 @@ export async function handleArbRoutes(ctx) {
         });
         if (!sealed.ok) return fail(sealed.error, sealed.status);
         await auditArb(env, user, caseId, 'أرشفة محضر جلسة', `${session.minute_no} — مقفل للقراءة فقط${sealed.note}`);
+        if (user.role === 'clerk') {
+          await notifyUpload(env, user, {
+            title: `محضر تحكيم مؤرشف: ${session.minute_no}`,
+            detail: `ملف ${row.case_no || ''} — جلسة ${session.session_date || ''}`,
+            extraUserIds: [row.created_by],
+          });
+        }
         return ok(await loadCase(env, caseId));
       }
 
@@ -1395,6 +1538,17 @@ export async function handleArbRoutes(ctx) {
         if ('minute_letterhead' in body || 'letterhead' in body) {
           patch.push('minute_letterhead = ?');
           params.push(normalizeMinuteLetterhead(body.minute_letterhead ?? body.letterhead));
+        }
+        /* بيانات القالب الرسمي تُعدّل مع المسودة فقط */
+        for (const [key, column, max] of [
+          ['minute_court', 'minute_court', 200],
+          ['minute_judge', 'minute_judge', 200],
+          ['minute_members', 'minute_members', 500],
+        ]) {
+          if (key in body) {
+            patch.push(`${column} = ?`);
+            params.push(text(body[key], max));
+          }
         }
         if (!patch.length) return fail('لا تغييرات في الطلب', 400);
         patch.push('updated_at = ?');
@@ -1449,7 +1603,9 @@ export async function handleArbRoutes(ctx) {
       if (session.status === 'archived_locked' && !isAdmin(user)) {
         return fail('جلسة هذا المستند مؤرشفة ومقفلة — الإضافة لمدير المكتب فقط', 423);
       }
-      const side = String(body.side || '').toUpperCase() === 'RE' ? 'RE' : 'CL';
+      const rawSide = String(body.side || '').toUpperCase();
+      const side = rawSide === 'RE' ? 'RE' : rawSide === 'CO' ? 'CO' : 'CL';
+      const folderNo = EXHIBIT_FOLDER[side];
       const docType = EXHIBIT_TYPES.includes(String(body.doc_type)) ? String(body.doc_type) : 'مذكرة';
       /* رفع جماعي: ملفات متعددة في طلب واحد، تُرقَّم بالتسلسل داخل الجلسة والطرف */
       const source = Array.isArray(body.items) && body.items.length ? body.items.slice(0, 30) : [body];
@@ -1459,6 +1615,13 @@ export async function handleArbRoutes(ctx) {
         .bind(sessionId, side)
         .first();
       let docSeq = Number(count?.n || 0);
+      /* رقم متسلسل داخل حافظة القضية كلها، لا داخل الجلسة وحدها */
+      const folderCount = await env.DB.prepare(
+        'SELECT COALESCE(MAX(folder_seq), 0) AS n FROM arb_exhibits WHERE case_id = ? AND folder_no = ?'
+      )
+        .bind(caseId, folderNo)
+        .first();
+      let folderSeq = Number(folderCount?.n || 0);
       /* إعادة الطلب بعد انقطاع: لا نُدرج ملفًا مرتبطًا بالجلسة والطرف مسبقًا */
       const incomingKeys = [...new Set(source.map((item) => text(item?.file_key, 500)).filter(Boolean))];
       const priorCodes = new Map();
@@ -1488,11 +1651,14 @@ export async function handleArbRoutes(ctx) {
         const problem = await fileStoredProblem(env, item?.file_key, true);
         if (problem) return fail(`${title}: ${problem}`, 400);
         docSeq += 1;
+        folderSeq += 1;
         rowsToInsert.push({
           id: uid(),
           title,
           refCode: formatExhibitCode(row.case_no, session.seq, side, docSeq),
           docSeq,
+          folderNo,
+          folderSeq,
           description: text(item?.description ?? body.description, 3000),
           docType: EXHIBIT_TYPES.includes(String(item?.doc_type)) ? String(item.doc_type) : docType,
           minutePage: text(item?.minute_page ?? body.minute_page, 40),
@@ -1507,9 +1673,9 @@ export async function handleArbRoutes(ctx) {
       const statements = rowsToInsert.map((r) =>
         env.DB.prepare(
           `INSERT INTO arb_exhibits
-            (id, case_id, session_id, session_seq, ref_code, side, doc_seq, title, description, doc_type,
+            (id, case_id, session_id, session_seq, ref_code, side, folder_no, folder_seq, doc_seq, title, description, doc_type,
              minute_page, file_key, file_name, mime, size, locked, submitted_at, created_by, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
         ).bind(
           r.id,
           caseId,
@@ -1517,6 +1683,8 @@ export async function handleArbRoutes(ctx) {
           session.seq,
           r.refCode,
           side,
+          r.folderNo,
+          r.folderSeq,
           r.docSeq,
           r.title,
           r.description,

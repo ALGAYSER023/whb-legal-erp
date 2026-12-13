@@ -9,8 +9,18 @@
  */
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { normalizeArabic, stemArabic, tokensOf, queryTokens, searchArchive } from './arc-engine.js';
-import { LIB_CATEGORIES, LIB_CATEGORY_NAMES, DEADLINE_RULES, LIB_SOURCES, JUDICIAL_SERVICES } from '../shared/legal-library.js';
+import {
+  LIB_SECTIONS,
+  LIB_CATEGORIES,
+  LIB_CATEGORY_NAMES,
+  LIB_SECTION_NAMES,
+  LEGACY_CATEGORY_MAP,
+  DEADLINE_RULES,
+  LIB_SOURCES,
+  JUDICIAL_SERVICES,
+} from '../shared/legal-library.js';
 import { SEED_DOCUMENTS, SEED_ARTICLES, LIB_SEED_VERSION } from './library-seed.js';
+import { expandQuery, autoKeywords } from './legal-synonyms.js';
 
 const ok = (data, status = 200) => Response.json(data, { status });
 const fail = (message, status = 400) => Response.json({ error: message }, { status });
@@ -21,6 +31,16 @@ const text = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
 const bodyStem = (value) => tokensOf(value).map(stemArabic).join(' ');
 
 /* ==================== المخطط ==================== */
+async function ensureColumn(env, table, column, definition) {
+  const cols = await env.DB.prepare(`PRAGMA table_info(${table})`).all();
+  if ((cols.results || []).some((c) => c.name === column)) return;
+  try {
+    await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+  } catch {
+    /* العمود موجود أو المحرك لا يدعم التعديل */
+  }
+}
+
 export async function ensureLibSchema(env) {
   const statements = [
     `CREATE TABLE IF NOT EXISTS lib_categories (
@@ -28,6 +48,7 @@ export async function ensureLibSchema(env) {
       key TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
       icon TEXT,
+      section_key TEXT NOT NULL DEFAULT '',
       sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     )`,
@@ -47,6 +68,7 @@ export async function ensureLibSchema(env) {
       chars INTEGER NOT NULL DEFAULT 0,
       article_count INTEGER NOT NULL DEFAULT 0,
       origin TEXT NOT NULL DEFAULT 'seed',
+      is_builtin INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )`,
@@ -59,6 +81,7 @@ export async function ensureLibSchema(env) {
       body TEXT NOT NULL,
       norm TEXT NOT NULL DEFAULT '',
       keywords TEXT,
+      chapter TEXT,
       origin TEXT NOT NULL DEFAULT 'seed',
       sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
@@ -87,6 +110,15 @@ export async function ensureLibSchema(env) {
   ];
   for (const sql of statements) await env.DB.prepare(sql).run();
 
+  /* ترقية قواعد المكتبات القائمة إلى الشجرة الهرمية */
+  await ensureColumn(env, 'lib_categories', 'section_key', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn(env, 'lib_documents', 'is_builtin', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn(env, 'lib_articles', 'chapter', 'TEXT');
+  for (const [oldKey, newKey] of Object.entries(LEGACY_CATEGORY_MAP)) {
+    await env.DB.prepare('UPDATE lib_documents SET category_key = ? WHERE category_key = ?').bind(newKey, oldKey).run();
+    await env.DB.prepare('UPDATE lib_articles SET category_key = ? WHERE category_key = ?').bind(newKey, oldKey).run();
+  }
+
   /* فهرس البحث: جدول مستقل لأن norm يُحسب بالتجريد في JS قبل الإدخال */
   try {
     await env.DB.prepare(
@@ -98,12 +130,19 @@ export async function ensureLibSchema(env) {
 
   for (const [i, c] of LIB_CATEGORIES.entries()) {
     await env.DB.prepare(
-      `INSERT INTO lib_categories (id, key, name, icon, sort_order, created_at) VALUES (?,?,?,?,?,?)
-       ON CONFLICT(key) DO UPDATE SET name = excluded.name, icon = excluded.icon, sort_order = excluded.sort_order`
+      `INSERT INTO lib_categories (id, key, name, icon, section_key, sort_order, created_at) VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT(key) DO UPDATE SET name = excluded.name, icon = excluded.icon, section_key = excluded.section_key, sort_order = excluded.sort_order`
     )
-      .bind(`cat-${c.key}`, c.key, c.name, c.icon, i, stamp())
+      .bind(`cat-${c.key}`, c.key, c.name, c.icon, c.section, i, stamp())
       .run();
   }
+  /* إزالة تصنيفات الطبقة القديمة بعد ترحيل مستنداتها */
+  const newKeys = LIB_CATEGORIES.map((c) => c.key);
+  await env.DB.prepare(
+    `DELETE FROM lib_categories WHERE key NOT IN (${newKeys.map(() => '?').join(',')})`
+  )
+    .bind(...newKeys)
+    .run();
 
   const marker = await env.DB.prepare('SELECT version FROM lib_meta WHERE key = ?').bind('seed_version').first().catch(() => null);
   if (!marker || marker.version !== LIB_SEED_VERSION) await seedLibrary(env);
@@ -136,12 +175,13 @@ export async function seedLibrary(env) {
     const id = existing?.id || uid();
     docIds.set(doc.key, id);
     if (!existing) addedDocs += 1;
+    const categoryKey = LEGACY_CATEGORY_MAP[doc.category] || doc.category;
     await env.DB.prepare(
-      `INSERT INTO lib_documents (id, category_key, kind, title, source, edition, year, doc_key, origin, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)
-       ON CONFLICT(doc_key) DO UPDATE SET title = excluded.title, edition = excluded.edition, category_key = excluded.category_key, updated_at = excluded.updated_at`
+      `INSERT INTO lib_documents (id, category_key, kind, title, source, edition, year, doc_key, origin, is_builtin, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(doc_key) DO UPDATE SET title = excluded.title, edition = excluded.edition, category_key = excluded.category_key, is_builtin = 1, updated_at = excluded.updated_at`
     )
-      .bind(id, doc.category, doc.kind, doc.title, doc.source_org, doc.edition, doc.year || null, `seed:${doc.key}`, 'seed', now, now)
+      .bind(id, categoryKey, doc.kind, doc.title, doc.source_org, doc.edition, doc.year || null, `seed:${doc.key}`, 'seed', 1, now, now)
       .run();
   }
 
@@ -158,12 +198,14 @@ export async function seedLibrary(env) {
       continue;
     }
     const id = uid();
-    const norm = bodyStem(`${a.title} ${a.text} ${a.keywords} ${doc?.title || ''}`);
+    const keys = `${a.keywords || ''} ${autoKeywords(`${a.title} ${a.text}`)}`.trim().slice(0, 900);
+    const norm = bodyStem(`${a.title} ${a.text} ${keys} ${doc?.title || ''}`);
+    const categoryKey = LEGACY_CATEGORY_MAP[doc?.category] || doc?.category || 'laws-constitution';
     await env.DB.prepare(
-      `INSERT INTO lib_articles (id, doc_id, category_key, number, title, body, norm, keywords, origin, sort_order, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+      `INSERT INTO lib_articles (id, doc_id, category_key, number, title, body, norm, keywords, chapter, origin, sort_order, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
     )
-      .bind(id, docId, doc.category, a.number, a.title, a.text, norm, a.keywords, 'seed', order, now, now)
+      .bind(id, docId, categoryKey, a.number, a.title, a.text, norm, keys, a.chapter || null, 'seed', order, now, now)
       .run();
     await indexArticleRow(env, id, norm);
     addedArticles += 1;
@@ -190,25 +232,28 @@ async function refreshDocCounts(env) {
   ).run();
 }
 
-export async function upsertArticle(env, { docId, categoryKey, number, title, body, keywords = '', origin = 'sync', sortOrder = 0 }) {
+export async function upsertArticle(env, { docId, categoryKey, number, title, body, keywords = '', chapter = null, origin = 'sync', sortOrder = 0 }) {
+  /* توليد الكلمات المفتاحية والمرادفات تلقائيًا عند الحقن بلا كلمات */
+  const keys = String(keywords || '').trim() || autoKeywords(`${title || ''} ${body || ''}`);
+  keywords = keys;
   const norm = bodyStem(`${title} ${body} ${keywords}`);
   const existing = await env.DB.prepare('SELECT id FROM lib_articles WHERE doc_id = ? AND number = ?').bind(docId, number).first();
   const now = stamp();
   if (existing) {
     await env.DB.prepare(
-      'UPDATE lib_articles SET title = ?, body = ?, norm = ?, keywords = ?, category_key = ?, updated_at = ? WHERE id = ?'
+      'UPDATE lib_articles SET title = ?, body = ?, norm = ?, keywords = ?, chapter = COALESCE(?, chapter), category_key = ?, updated_at = ? WHERE id = ?'
     )
-      .bind(title, body, norm, keywords, categoryKey, now, existing.id)
+      .bind(title, body, norm, keywords, chapter, categoryKey, now, existing.id)
       .run();
     await indexArticleRow(env, existing.id, norm);
     return { id: existing.id, updated: true };
   }
   const id = uid();
   await env.DB.prepare(
-    `INSERT INTO lib_articles (id, doc_id, category_key, number, title, body, norm, keywords, origin, sort_order, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+    `INSERT INTO lib_articles (id, doc_id, category_key, number, title, body, norm, keywords, chapter, origin, sort_order, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
   )
-    .bind(id, docId, categoryKey, number, title, body, norm, keywords, origin, sortOrder, now, now)
+    .bind(id, docId, categoryKey, number, title, body, norm, keywords, chapter, origin, sortOrder, now, now)
     .run();
   await indexArticleRow(env, id, norm);
   return { id, updated: false };
@@ -222,6 +267,7 @@ export async function upsertDocument(env, doc) {
     await env.DB.prepare(
       `UPDATE lib_documents SET title = ?, category_key = ?, kind = ?, source = ?, source_url = COALESCE(?, source_url),
          file_key = COALESCE(?, file_key), file_name = COALESCE(?, file_name), mime = COALESCE(?, mime),
+         is_builtin = CASE WHEN ? = 1 THEN 1 ELSE is_builtin END,
          chars = chars + ?, updated_at = ? WHERE id = ?`
     )
       .bind(
@@ -233,6 +279,7 @@ export async function upsertDocument(env, doc) {
         doc.fileKey || null,
         doc.fileName || null,
         doc.mime || null,
+        doc.isBuiltin ? 1 : 0,
         Number(doc.chars || 0),
         now,
         existing.id
@@ -242,8 +289,8 @@ export async function upsertDocument(env, doc) {
   }
   const id = uid();
   await env.DB.prepare(
-    `INSERT INTO lib_documents (id, category_key, kind, title, source, edition, year, source_url, doc_key, file_key, file_name, mime, chars, origin, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    `INSERT INTO lib_documents (id, category_key, kind, title, source, edition, year, source_url, doc_key, file_key, file_name, mime, chars, origin, is_builtin, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   )
     .bind(
       id,
@@ -260,6 +307,7 @@ export async function upsertDocument(env, doc) {
       doc.mime || null,
       Number(doc.chars || 0),
       doc.origin || 'sync',
+      doc.isBuiltin ? 1 : 0,
       now,
       now
     )
@@ -270,33 +318,92 @@ export async function upsertDocument(env, doc) {
 /* ==================== الشجرة والبحث ==================== */
 export async function libraryTree(env) {
   const [catRows, docRows] = await Promise.all([
-    env.DB.prepare('SELECT key, name, icon, sort_order FROM lib_categories ORDER BY sort_order').all(),
+    env.DB.prepare('SELECT key, name, icon, section_key, sort_order FROM lib_categories ORDER BY sort_order').all(),
     env.DB.prepare(
-      `SELECT d.id, d.category_key, d.title, d.kind, d.year, d.source, d.edition, d.article_count, d.origin
+      `SELECT d.id, d.category_key, d.title, d.kind, d.year, d.source, d.edition, d.article_count, d.origin, d.is_builtin
          FROM lib_documents d ORDER BY d.category_key, d.year DESC, d.title`
     ).all(),
   ]);
   const docs = docRows.results || [];
+  const categories = (catRows.results || []).map((c) => ({
+    ...c,
+    count: docs.filter((d) => d.category_key === c.key).reduce((n, d) => n + Number(d.article_count || 0), 0),
+    documents: docs.filter((d) => d.category_key === c.key),
+  }));
+  const sectionRows = LIB_SECTIONS.map((section) => {
+    const branches = section.branches.map((branch) => {
+      const row = categories.find((c) => c.key === branch.key) || { documents: [], count: 0 };
+      return {
+        ...branch,
+        section_key: section.key,
+        icon: section.icon,
+        count: row.count || 0,
+        documents: row.documents || [],
+      };
+    });
+    return {
+      ...section,
+      count: branches.reduce((n, b) => n + b.count, 0),
+      documents: branches.reduce((n, b) => n + b.documents.length, 0),
+      branches,
+    };
+  });
+  /* فرع مخزّن بلا تعريف في الشجرة لا يُفقد */
+  const known = new Set(LIB_CATEGORIES.map((c) => c.key));
+  for (const c of categories) {
+    if (known.has(c.key)) continue;
+    sectionRows.push({ key: c.section_key || 'other', name: LIB_SECTION_NAMES[c.section_key] || 'فروع أخرى', icon: c.icon || '📁', count: c.count, documents: c.documents.length, branches: [{ ...c, section_key: c.section_key || 'other' }] });
+  }
   return {
-    categories: (catRows.results || []).map((c) => ({
-      ...c,
-      count: docs.filter((d) => d.category_key === c.key).reduce((n, d) => n + Number(d.article_count || 0), 0),
-      documents: docs.filter((d) => d.category_key === c.key),
-    })),
+    sections: sectionRows,
+    categories,
     documents: docs.length,
     articles: docs.reduce((n, d) => n + Number(d.article_count || 0), 0),
+    builtin: docs.filter((d) => Number(d.is_builtin) === 1).length,
   };
+}
+
+/* مجموعات العرض الخمس: القانون، السوابق، المراجع، الإجراءات والمدد، الصيغ */
+export const LIB_GROUPS = [
+  { key: 'laws', title: 'نصوص المواد القانونية واللوائح ذات الصلة' },
+  { key: 'precedents', title: 'السوابق وأحكام ومبادئ المحكمة العليا وتعليقات الشراح' },
+  { key: 'references', title: 'المراجع القانونية وكتب الفقه الإسلامي' },
+  { key: 'procedure', title: 'شرح الدعوى وإجراءاتها والمدد القانونية' },
+  { key: 'forms', title: 'صيغ العقود والنماذج والعرائض الجاهزة' },
+];
+
+const GROUP_BY_SECTION = {
+  laws: 'laws',
+  precedents: 'precedents',
+  references: 'references',
+  procedure: 'procedure',
+  claims: 'procedure',
+  deadlines: 'procedure',
+  forms: 'forms',
+  glossary: 'references',
+};
+
+export function groupOfBranch(branchKey) {
+  const section = sectionOfBranch(branchKey);
+  return GROUP_BY_SECTION[section] || 'laws';
 }
 
 export async function searchLibrary(env, rawQuery, { category = '', docId = '', limit = 20, offset = 0 } = {}) {
   const started = Date.now();
   const tokens = queryTokens(rawQuery);
-  if (!tokens.length) return { query: rawQuery, total: 0, ms: Date.now() - started, results: [] };
+  if (!tokens.length) return { query: rawQuery, total: 0, ms: Date.now() - started, results: [], groups: [] };
+
+  /* توسيع الاستعلام بالمرادفات القانونية والفقهية والعامية */
+  const expanded = expandQuery(tokens.map((t) => t.word)).map((e) => ({
+    ...e,
+    stem: stemArabic(normalizeArabic(e.word)),
+  }));
+  const terms = [...new Map(expanded.map((e) => [e.stem, e])).values()];
   const ids = [];
   try {
-    const match = tokens.map((t) => `"${t.stem.replace(/"/g, '')}"*`).join(' OR ');
+    const match = terms.map((t) => `"${t.stem.replace(/"/g, '')}"*`).join(' OR ');
     const rows = await env.DB.prepare(
-      `SELECT article_id, bm25(lib_articles_fts) AS rank FROM lib_articles_fts WHERE norm MATCH ? ORDER BY rank LIMIT 400`
+      `SELECT article_id, bm25(lib_articles_fts) AS rank FROM lib_articles_fts WHERE norm MATCH ? ORDER BY rank LIMIT 500`
     )
       .bind(match)
       .all();
@@ -304,14 +411,18 @@ export async function searchLibrary(env, rawQuery, { category = '', docId = '', 
   } catch {
     /* بلا FTS5 */
   }
-  if (!ids.length) {
-    const like = `%${normalizeArabic(rawQuery)}%`;
-    const rows = await env.DB.prepare('SELECT id FROM lib_articles WHERE norm LIKE ? LIMIT 400').bind(like).all();
+  if (!ids.length && terms.length) {
+    /* احتياطي (بلا FTS5): بحث OR بالجذور */
+    const syn = terms.slice(0, 12);
+    const where = syn.map(() => 'norm LIKE ?').join(' OR ');
+    const rows = await env.DB.prepare(`SELECT id FROM lib_articles WHERE ${where} LIMIT 400`)
+      .bind(...syn.map((t) => `%${t.stem}%`))
+      .all();
     for (const r of rows.results || []) ids.push(r.id);
   }
   const unique = [...new Set(ids)];
   const filtered = [];
-  for (let i = 0; i < unique.length && filtered.length < 300; i += 60) {
+  for (let i = 0; i < unique.length && filtered.length < 400; i += 60) {
     const chunk = unique.slice(i, i + 60);
     const rows = await env.DB.prepare(
       `SELECT a.id, a.doc_id, a.number, a.title, a.body, a.keywords, a.category_key,
@@ -328,22 +439,42 @@ export async function searchLibrary(env, rawQuery, { category = '', docId = '', 
     }
   }
   const scored = filtered
-    .map((row) => ({ row, score: matchScore(row, tokens) }))
+    .map((row) => ({ row, score: matchScore(row, terms) }))
+    .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score);
   const total = scored.length;
-  const results = scored.slice(offset, offset + limit).map(({ row }) => shapeArticle(row, tokens));
-  return { query: rawQuery, tokens: tokens.map((t) => t.stem), total, ms: Date.now() - started, results };
+  const shaped = scored.map(({ row }) => shapeArticle(row, terms));
+  const results = shaped.slice(offset, offset + limit);
+
+  /* تجميع النتائج حسب موضوع الدعوى */
+  const groups = LIB_GROUPS.map((group) => {
+    const items = shaped.filter((r) => r.group === group.key);
+    return { ...group, count: items.length, results: items.slice(0, 12) };
+  }).filter((g) => g.count > 0);
+
+  return {
+    query: rawQuery,
+    tokens: tokens.map((t) => t.stem),
+    expanded: [...new Set(expanded.filter((e) => e.source === 'synonym').map((e) => e.word))].slice(0, 30),
+    total,
+    ms: Date.now() - started,
+    results,
+    groups,
+  };
 }
 
-function matchScore(row, tokens) {
+function matchScore(row, terms) {
   const hay = normalizeArabic(`${row.title || ''} ${row.body || ''} ${row.keywords || ''}`);
+  const keys = normalizeArabic(row.keywords || '');
   let score = 0;
-  for (const t of tokens) {
-    if (hay.includes(t.stem)) score += 3;
-    else if (hay.includes(t.word)) score += 2;
-    else if (hay.split(' ').some((w) => similarityLite(w, t.stem))) score += 1;
+  for (const t of terms) {
+    const weight = Number(t.weight) || 1;
+    if (keys.includes(t.stem)) score += 2.2 * weight;
+    if (hay.includes(t.stem)) score += 1.5 * weight;
+    else if (hay.includes(t.norm)) score += 1.1 * weight;
+    else if (hay.split(' ').some((w) => similarityLite(w, t.stem))) score += 0.5 * weight;
   }
-  return score;
+  return Math.round(score * 100) / 100;
 }
 
 function similarityLite(a, b) {
@@ -374,6 +505,7 @@ function shapeArticle(row, tokens) {
   let snippet = esc(slice);
   if (re) snippet = snippet.replace(re, '<mark>$1</mark>');
   if (!snippet.includes('<mark>') && row.title) snippet = `<mark>${esc(row.title)}</mark> — ${esc(slice)}`;
+  const group = groupOfBranch(row.category_key);
   return {
     id: row.id,
     doc_id: row.doc_id,
@@ -382,10 +514,15 @@ function shapeArticle(row, tokens) {
     year: row.year,
     category_key: row.category_key,
     category: LIB_CATEGORY_NAMES[row.category_key] || row.category_key,
+    group,
+    group_title: LIB_GROUPS.find((g) => g.key === group)?.title || '',
+    keywords: row.keywords || '',
     number: row.number,
     title: row.title,
     snippet: `${start > 0 && at >= 0 ? '…' : ''}${snippet}${at >= 0 && start + 280 < body.length ? '…' : ''}`,
     citation: citationOf(row),
+    // نص المادة كاملًا للإدراج المباشر في موضع المؤشر
+    text: body.slice(0, 2000),
   };
 }
 
@@ -444,6 +581,19 @@ export async function loadArticle(env, id, user) {
 }
 
 /* ==================== المفضلة ==================== */
+/** تعديل الكلمات المفتاحية لمادة — للمحرر أو المدير، مع إعادة فهرسة النص */
+export async function updateArticleKeywords(env, id, keywords) {
+  const row = await env.DB.prepare('SELECT id, title, body FROM lib_articles WHERE id = ?').bind(id).first();
+  if (!row) return null;
+  const clean = text(keywords, 1200);
+  const norm = bodyStem(`${row.title || ''} ${row.body || ''} ${clean}`);
+  await env.DB.prepare('UPDATE lib_articles SET keywords = ?, norm = ?, updated_at = ? WHERE id = ?')
+    .bind(clean, norm, stamp(), id)
+    .run();
+  await indexArticleRow(env, id, norm);
+  return { id, keywords: clean };
+}
+
 export async function toggleFavorite(env, userId, articleId, on) {
   if (on) {
     await env.DB.prepare('INSERT OR IGNORE INTO lib_favorites (user_id, article_id, created_at) VALUES (?,?,?)')
@@ -508,12 +658,37 @@ export function calcDeadline({ date, rule, days, skipFriday = true }) {
 }
 
 /* ==================== المزامنة ==================== */
+/** مصادر المكتبة من جدول قابل للتعديل، مع الرجوع للثوابت عند غياب الجدول */
+export async function librarySourcesFromDb(env) {
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT key, name, url, categories, note, enabled FROM lib_sources WHERE section = 'library' ORDER BY sort_order, name"
+    ).all();
+    const list = (rows.results || [])
+      .filter((r) => Number(r.enabled) !== 0)
+      .map((r) => {
+        let categories = [];
+        try {
+          categories = JSON.parse(r.categories || '[]');
+        } catch {
+          categories = [];
+        }
+        return { key: r.key, name: r.name, url: r.url, categories, note: r.note || '' };
+      });
+    if (list.length) return list;
+  } catch {
+    /* الجدول لم يُنشأ بعد */
+  }
+  return LIB_SOURCES;
+}
+
 export async function librarySyncStatus(env) {
   const rows = await env.DB.prepare('SELECT * FROM lib_sync_log ORDER BY started_at DESC LIMIT 40').all();
   const last = new Map();
   for (const row of rows.results || []) if (!last.has(row.source_key)) last.set(row.source_key, row);
+  const sources = await librarySourcesFromDb(env);
   return {
-    sources: LIB_SOURCES.map((s) => ({
+    sources: sources.map((s) => ({
       ...s,
       last: last.get(s.key) || null,
     })),
@@ -531,7 +706,8 @@ async function logSync(env, sourceKey, patch) {
 }
 
 export async function runLibrarySync(env, user, { sourceKey = '' } = {}) {
-  const targets = sourceKey ? LIB_SOURCES.filter((s) => s.key === sourceKey) : LIB_SOURCES;
+  const sources = await librarySourcesFromDb(env);
+  const targets = sourceKey ? sources.filter((s) => s.key === sourceKey) : sources;
   if (!targets.length) return { error: 'مصدر غير معروف' };
   const results = [];
   /* استيراد مؤجّل لأن محرك المزامنة يستخدم دوال التخزين في هذا الملف */
@@ -559,30 +735,100 @@ export async function runLibrarySync(env, user, { sourceKey = '' } = {}) {
 }
 
 /* ==================== رفع الكتب وملفات PDF ==================== */
-export async function importLibraryFile(env, { bytes, fileName, mime, title, categoryKey, kind = 'كتاب', user }) {
+/** حل الفرع من القسم: يقبل مفتاح فرع صريحًا أو أول فرع في القسم */
+export function resolveBranchKey(sectionKey = '', branchKey = '') {
+  if (branchKey && LIB_CATEGORY_NAMES[branchKey]) return branchKey;
+  const mapped = LEGACY_CATEGORY_MAP[branchKey];
+  if (mapped) return mapped;
+  const section = LIB_SECTIONS.find((s) => s.key === sectionKey || s.branches.some((b) => b.key === sectionKey));
+  if (section) return section.branches[0].key;
+  return 'laws-constitution';
+}
+
+export function sectionOfBranch(branchKey = '') {
+  return LIB_SECTIONS.find((s) => s.branches.some((b) => b.key === branchKey))?.key || '';
+}
+
+/** استخراج نص ملف Word (.docx) — يقرأ word/document.xml من حزمة ZIP */
+export async function extractDocxText(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = (at) => view.getUint16(at, true);
+  const u32 = (at) => view.getUint32(at, true);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 66560); i -= 1) {
+    if (u32(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('ملف DOCX غير صالح');
+  const total = u16(eocd + 10);
+  let ptr = u32(eocd + 16);
+  for (let n = 0; n < total; n += 1) {
+    if (u32(ptr) !== 0x02014b50) break;
+    const method = u16(ptr + 10);
+    const compSize = u32(ptr + 20);
+    const nameLen = u16(ptr + 28);
+    const extraLen = u16(ptr + 30);
+    const commentLen = u16(ptr + 32);
+    const localOffset = u32(ptr + 42);
+    const name = new TextDecoder().decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+    if (name === 'word/document.xml') {
+      const localName = u16(localOffset + 26);
+      const localExtra = u16(localOffset + 28);
+      const start = localOffset + 30 + localName + localExtra;
+      const data = bytes.subarray(start, start + compSize);
+      const xml = method === 0 ? new TextDecoder().decode(data) : await inflateRaw(data);
+      return xml
+        .replace(/<w:tab\s*\/>/g, '\t')
+        .replace(/<w:br\s*\/>/g, '\n')
+        .replace(/<\/w:p>/g, '\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    }
+    ptr += 46 + nameLen + extraLen + commentLen;
+  }
+  throw new Error('لم يُعثر على نص داخل ملف DOCX');
+}
+
+async function inflateRaw(data) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('فك ضغط DOCX غير متاح في هذه البيئة');
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new TextDecoder().decode(await new Response(stream).arrayBuffer());
+}
+
+export async function importLibraryFile(env, { bytes, fileName, mime, title, categoryKey, sectionKey, kind = 'كتاب', isBuiltin = false, user }) {
   const isPdf = String(mime || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(fileName || '');
+  const isDocx = /\.docx$/i.test(fileName || '') || String(mime || '').includes('wordprocessingml');
   let body = '';
   if (isPdf) {
     const { extractPdfText } = await import('./library-sync.js');
     body = await extractPdfText(bytes);
-  }
+  } else if (isDocx) body = await extractDocxText(bytes);
   else body = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   body = String(body || '').replace(/\r\n/g, '\n').trim();
   if (!body) return { error: 'لم يُستخرج نص من الملف — قد يكون صورة ممسوحة تحتاج OCR' };
 
+  const branchKey = resolveBranchKey(sectionKey, categoryKey);
   const fileKey = `library/${new Date().toISOString().slice(0, 10)}/${uid()}-${(fileName || 'book').replace(/[^\w.\-\u0600-\u06FF]/g, '_')}`;
   await env.FILES.put(fileKey, bytes, { httpMetadata: { contentType: mime || 'application/pdf' } });
   const doc = await upsertDocument(env, {
     docKey: `upload:${fileKey}`,
-    title: title || (fileName || '').replace(/\.pdf$/i, '') || 'كتاب قانوني',
-    categoryKey: categoryKey || 'legislation',
+    title: title || (fileName || '').replace(/\.(pdf|docx?|txt)$/i, '') || 'كتاب قانوني',
+    categoryKey: branchKey,
     kind,
-    source: 'رفع يدوي — المكتب',
+    source: isBuiltin ? 'مكتبة أساسية مدمجة — إدارة التطوير' : 'رفع يدوي — المكتب',
     fileName,
     mime: mime || 'application/pdf',
     fileKey,
     chars: body.length,
     origin: 'upload',
+    isBuiltin,
   });
   const parts = splitIntoArticles(body, title || fileName || 'الكتاب');
   let added = 0;
@@ -590,10 +836,11 @@ export async function importLibraryFile(env, { bytes, fileName, mime, title, cat
   for (const [i, part] of parts.entries()) {
     const res = await upsertArticle(env, {
       docId: doc.id,
-      categoryKey: categoryKey || 'legislation',
+      categoryKey: branchKey,
       number: part.number || String(i + 1),
       title: part.title,
       body: part.body,
+      chapter: part.chapter || null,
       keywords: '',
       origin: 'upload',
       sortOrder: i,
@@ -602,7 +849,62 @@ export async function importLibraryFile(env, { bytes, fileName, mime, title, cat
     else added += 1;
   }
   await refreshDocCounts(env);
-  return { doc_id: doc.id, file_key: fileKey, articles: parts.length, added, updated };
+  return {
+    doc_id: doc.id,
+    file_key: fileKey,
+    file_name: fileName,
+    title: title || fileName,
+    section: sectionOfBranch(branchKey),
+    branch: branchKey,
+    is_builtin: isBuiltin ? 1 : 0,
+    articles: parts.length,
+    added,
+    updated,
+  };
+}
+
+/** رفع عدة ملفات دفعة واحدة إلى الفرع نفسه */
+export async function importLibraryBatch(env, { files = [], sectionKey = '', branchKey = '', kind = 'كتاب', isBuiltin = false, user }) {
+  const results = [];
+  for (const file of files) {
+    if (!file || typeof file === 'string') continue;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length > 60 * 1024 * 1024) {
+      results.push({ file_name: file.name, error: 'حجم الملف يتجاوز 60 ميغابايت' });
+      continue;
+    }
+    const res = await importLibraryFile(env, {
+      bytes,
+      fileName: file.name || 'book.pdf',
+      mime: file.type || 'application/pdf',
+      title: String(file.name || '').replace(/\.(pdf|docx?|txt)$/i, ''),
+      sectionKey,
+      categoryKey: branchKey,
+      kind,
+      isBuiltin,
+      user,
+    });
+    results.push(res?.error ? { file_name: file.name, error: res.error } : res);
+  }
+  return { results, imported: results.filter((r) => r.doc_id).length, failed: results.filter((r) => r.error).length };
+}
+
+/** أبواب وفصول الكتاب — لتقسيم العارض */
+export function chapterIndex(body) {
+  const rows = [];
+  const re = /(?:^|\n)[ \t]*((?:الباب|الفصل|القسم|الجزء)\s+[^\n]{1,100})/g;
+  let m;
+  while ((m = re.exec(String(body || '')))) rows.push({ index: m.index, title: m[1].trim().slice(0, 120) });
+  return rows;
+}
+
+function chapterAt(chapters, index) {
+  let title = null;
+  for (const c of chapters) {
+    if (c.index > index) break;
+    title = c.title;
+  }
+  return title;
 }
 
 /** تقسيم نص كتاب إلى مواد/أقسام قابلة للبحث */
@@ -610,6 +912,7 @@ export function splitIntoArticles(body, fallbackTitle = '') {
   const chunks = [];
   const re = /(?:^|\n)\s*(المادة|الماده|مادة|القاعدة|المبدأ|المبدا)\s*[\(\[]?\s*([\u0660-\u06690-9]{1,4})\s*[\)\]]?\s*[:.\-–]?/g;
   const marks = [];
+  const chapters = chapterIndex(body);
   let m;
   while ((m = re.exec(body))) marks.push({ index: m.index, head: `${m[1]} (${m[2]})`, number: m[2] });
   if (marks.length < 2) {
@@ -618,16 +921,55 @@ export function splitIntoArticles(body, fallbackTitle = '') {
       .map((p) => p.trim())
       .filter((p) => p.length > 40)
       .slice(0, 400)
-      .map((p, i) => ({ number: String(i + 1), title: firstLine(p, fallbackTitle), body: p }));
+      .map((p, i) => ({ number: String(i + 1), title: firstLine(p, fallbackTitle), body: p, chapter: chapterAt(chapters, body.indexOf(p)) }));
   }
   for (let i = 0; i < marks.length; i += 1) {
     const start = marks[i].index;
     const end = i + 1 < marks.length ? marks[i + 1].index : body.length;
     const chunk = body.slice(start, end).trim();
     if (chunk.length < 25) continue;
-    chunks.push({ number: marks[i].number, title: firstLine(chunk.replace(re, ''), `المادة ${marks[i].number}`), body: chunk });
+    chunks.push({
+      number: marks[i].number,
+      title: firstLine(chunk.replace(re, ''), `المادة ${marks[i].number}`),
+      body: chunk,
+      chapter: chapterAt(chapters, start) || null,
+    });
   }
   return chunks;
+}
+
+/** تصدير المكتبة الأساسية المدمجة كحزمة Seed لمكتب آخر أو لحزمة التثبيت */
+export async function exportLibrarySeed(env, { builtinOnly = false } = {}) {
+  const where = builtinOnly ? 'WHERE d.is_builtin = 1' : '';
+  const docs = await env.DB.prepare(`SELECT d.* FROM lib_documents d ${where} ORDER BY d.category_key, d.title`).all();
+  const ids = (docs.results || []).map((d) => d.id);
+  const articles = [];
+  for (let i = 0; i < ids.length; i += 80) {
+    const chunk = ids.slice(i, i + 80);
+    const rows = await env.DB.prepare(
+      `SELECT id, doc_id, category_key, number, title, body, keywords, chapter, origin, sort_order
+         FROM lib_articles WHERE doc_id IN (${chunk.map(() => '?').join(',')}) ORDER BY doc_id, sort_order`
+    )
+      .bind(...chunk)
+      .all();
+    articles.push(...(rows.results || []));
+  }
+  return {
+    format: 'whb-lex-library-seed',
+    version: LIB_SEED_VERSION,
+    exported_at: stamp(),
+    sections: LIB_SECTIONS,
+    documents: docs.results || [],
+    articles,
+    files: (docs.results || [])
+      .filter((d) => d.file_key)
+      .map((d) => ({ doc_id: d.id, file_key: d.file_key, file_name: d.file_name, mime: d.mime })),
+    counts: {
+      documents: (docs.results || []).length,
+      articles: articles.length,
+      files: (docs.results || []).filter((d) => d.file_key).length,
+    },
+  };
 }
 
 function firstLine(value, fallback) {
@@ -675,6 +1017,8 @@ export async function handleLibraryRoutes(ctx) {
 
   if (seg[2] === 'tree' && method === 'GET') return ok(await libraryTree(env));
 
+  if (seg[2] === 'sections' && method === 'GET') return ok({ sections: LIB_SECTIONS });
+
   if (seg[2] === 'search' && method === 'GET') {
     return ok(
       await searchLibrary(env, url.searchParams.get('q') || '', {
@@ -692,6 +1036,14 @@ export async function handleLibraryRoutes(ctx) {
     return ok(row);
   }
 
+  if (seg[2] === 'articles' && seg[3] && seg[4] === 'keywords' && method === 'POST') {
+    if (!canWrite(perms)) return fail('تعديل الكلمات المفتاحية من صلاحية المحررين', 403);
+    const body = await request.json().catch(() => ({}));
+    const res = await updateArticleKeywords(env, seg[3], body.keywords || '');
+    if (!res) return fail('المادة غير موجودة', 404);
+    return ok(res);
+  }
+
   if (seg[2] === 'articles' && seg[3] && seg[4] === 'print' && method === 'GET') {
     const row = await loadArticle(env, seg[3], user);
     if (!row) return fail('المادة غير موجودة', 404);
@@ -702,11 +1054,40 @@ export async function handleLibraryRoutes(ctx) {
     const doc = await env.DB.prepare('SELECT * FROM lib_documents WHERE id = ?').bind(seg[3]).first();
     if (!doc) return fail('المستند غير موجود', 404);
     const rows = await env.DB.prepare(
-      'SELECT id, number, title, body, category_key FROM lib_articles WHERE doc_id = ? ORDER BY sort_order LIMIT 500'
+      'SELECT id, number, title, body, category_key, chapter, keywords FROM lib_articles WHERE doc_id = ? ORDER BY sort_order LIMIT 500'
     )
       .bind(seg[3])
       .all();
-    return ok({ ...doc, articles: rows.results || [] });
+    return ok({
+      ...doc,
+      section: sectionOfBranch(doc.category_key),
+      category: LIB_CATEGORY_NAMES[doc.category_key] || doc.category_key,
+      articles: rows.results || [],
+    });
+  }
+
+  /* حذف مستند: المكتبة الأساسية المدمجة محمية من الحذف */
+  if (seg[2] === 'documents' && seg[3] && method === 'DELETE') {
+    if (!canWrite(perms)) return fail('حذف المستندات من صلاحية المحررين', 403);
+    const doc = await env.DB.prepare('SELECT id, is_builtin FROM lib_documents WHERE id = ?').bind(seg[3]).first();
+    if (!doc) return fail('المستند غير موجود', 404);
+    if (Number(doc.is_builtin) === 1) return fail('المكتبة الأساسية المدمجة لا تُحذف من العميل', 403);
+    await env.DB.prepare('DELETE FROM lib_articles WHERE doc_id = ?').bind(doc.id).run();
+    await env.DB.prepare('DELETE FROM lib_documents WHERE id = ?').bind(doc.id).run();
+    await refreshDocCounts(env);
+    return ok({ deleted: true });
+  }
+
+  /* تصدير المكتبة الأساسية المدمجة لحزمة التثبيت */
+  if (seg[2] === 'export' && seg[3] === 'seed' && method === 'GET') {
+    if (user.role !== 'admin') return fail('تصدير المكتبة الأساسية متاح لمدير المكتب فقط', 403);
+    const bundle = await exportLibrarySeed(env, { builtinOnly: url.searchParams.get('all') !== '1' });
+    return Response.json(bundle, {
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'content-disposition': `attachment; filename="whb-lex-library-seed-${new Date().toISOString().slice(0, 10)}.json"`,
+      },
+    });
   }
 
   if (seg[2] === 'favorites' && method === 'GET') return ok({ items: await listFavorites(env, user.id) });
@@ -734,7 +1115,7 @@ export async function handleLibraryRoutes(ctx) {
 
   if (seg[2] === 'suggest' && method === 'GET') {
     const q = url.searchParams.get('q') || '';
-    const found = await searchLibrary(env, q, { limit: 5 });
+    const found = await searchLibrary(env, q, { limit: 8 });
     /* المساعد يحتاج النص كاملًا للإدراج بضغطة واحدة، لا المقتطف فقط */
     const results = [];
     for (const item of found.results) {
@@ -742,7 +1123,7 @@ export async function handleLibraryRoutes(ctx) {
       results.push({ ...item, body: String(row?.body || '').slice(0, 600) });
     }
     const deadlineHints = DEADLINE_RULES.filter((r) => q && (r.label.includes(q) || q.includes(r.label))).slice(0, 3);
-    return ok({ results, deadlines: deadlineHints, ms: found.ms });
+    return ok({ results, deadlines: deadlineHints, expanded: found.expanded || [], groups: found.groups || [], ms: found.ms });
   }
 
   if (seg[2] === 'sync' && seg[3] === 'status' && method === 'GET') return ok(await librarySyncStatus(env));
@@ -758,17 +1139,32 @@ export async function handleLibraryRoutes(ctx) {
   if (seg[2] === 'upload' && method === 'POST') {
     if (!canWrite(perms)) return fail('رفع الكتب من صلاحية المحررين', 403);
     const form = await request.formData().catch(() => null);
-    const file = form?.get('file');
-    if (!file || typeof file === 'string') return fail('لم يُرفق ملف');
+    if (!form) return fail('لم يُرفق ملف');
+    const sectionKey = text(form.get('section'), 40);
+    const branchKey = text(form.get('branch'), 60) || text(form.get('category'), 60);
+    const kind = text(form.get('kind'), 40) || 'كتاب';
+    const isBuiltin = String(form.get('is_builtin') || '') === '1';
+    const batch = form.getAll('files').filter((f) => f && typeof f !== 'string');
+    const single = form.get('file');
+    if (!batch.length && single && typeof single !== 'string') batch.push(single);
+    if (!batch.length) return fail('لم يُرفق ملف');
+    const singleTitle = text(form.get('title'), 200);
+    if (batch.length > 1) {
+      const res = await importLibraryBatch(env, { files: batch, sectionKey, branchKey, kind, isBuiltin, user });
+      return ok(res, 201);
+    }
+    const file = batch[0];
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.length > 60 * 1024 * 1024) return fail('حجم الملف يتجاوز 60 ميغابايت', 413);
     const res = await importLibraryFile(env, {
       bytes,
       fileName: file.name || 'book.pdf',
       mime: file.type || 'application/pdf',
-      title: text(form.get('title'), 200),
-      categoryKey: text(form.get('category'), 40) || 'legislation',
-      kind: text(form.get('kind'), 40) || 'كتاب',
+      title: singleTitle,
+      sectionKey,
+      categoryKey: branchKey,
+      kind,
+      isBuiltin,
       user,
     });
     if (res?.error) return fail(res.error, 422);
@@ -781,7 +1177,13 @@ export async function handleLibraryRoutes(ctx) {
       env.DB.prepare('SELECT COUNT(*) AS n FROM lib_articles').first(),
       env.DB.prepare("SELECT COUNT(*) AS n FROM lib_documents WHERE origin <> 'seed'").first(),
     ]);
-    return ok({ documents: Number(docs?.n || 0), articles: Number(articles?.n || 0), synced: Number(synced?.n || 0) });
+    const builtin = await env.DB.prepare('SELECT COUNT(*) AS n FROM lib_documents WHERE is_builtin = 1').first();
+    return ok({
+      documents: Number(docs?.n || 0),
+      articles: Number(articles?.n || 0),
+      synced: Number(synced?.n || 0),
+      builtin: Number(builtin?.n || 0),
+    });
   }
 
   return null;

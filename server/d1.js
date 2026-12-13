@@ -50,10 +50,17 @@ export class LocalD1 {
   open() {
     fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
     const db = new Database(this.dbPath);
+    /* WAL: قراءة وكتابة متزامنة بلا تعطيل الواجهة، مع إعدادات سرعة محلية */
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = NORMAL');
     db.pragma('busy_timeout = 5000');
     db.pragma('foreign_keys = ON');
+    /* كاش وفهرسة مؤقتة في الذاكرة: استعلامات القوائم والبحث أسرع بلا قرص */
+    db.pragma('cache_size = -65536');
+    db.pragma('temp_store = MEMORY');
+    db.pragma('mmap_size = 268435456');
+    /* نقاط فحص دورية أقل: كتابة أسرع، وWAL لا ينمو بلا حد */
+    db.pragma('wal_autocheckpoint = 1000');
     // منع تكرار المشغّلات عند تحديث الصف داخل المشغّل نفسه
     db.pragma('recursive_triggers = OFF');
     this.db = db;

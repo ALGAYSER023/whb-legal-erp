@@ -135,6 +135,9 @@ async function pruneSafety(safetyRoot, keep = 2) {
 function validateDatabase(file) {
   const db = new Database(file, { readonly: true, fileMustExist: true });
   try {
+    /* قراءة متزامنة مع الخادم الحي: انتظار بدل فشل فوري عند قفل الكتابة */
+    db.pragma('busy_timeout = 5000');
+    db.pragma('journal_mode = WAL');
     const integrity = db.prepare('PRAGMA integrity_check').get();
     const result = Object.values(integrity || {})[0];
     if (String(result).toLowerCase() !== 'ok') throw new Error(`فحص سلامة القاعدة فشل: ${result}`);

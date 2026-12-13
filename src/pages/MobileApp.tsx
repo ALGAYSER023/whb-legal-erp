@@ -13,6 +13,9 @@ import MobileSmartUpload from '../components/MobileSmartUpload';
 import MobileFieldWorkspace from '../components/MobileFieldWorkspace';
 import AppLockSettings from '../components/AppLockSettings';
 import StandaloneBackup from '../components/StandaloneBackup';
+import StorageSettings from '../components/StorageSettings';
+import MobileSyncStatus from '../components/MobileSyncStatus';
+import LegalNewsFeed from '../components/LegalNewsFeed';
 import BrandLogo from '../components/BrandLogo';
 import { BRAND } from '../../shared/brand.js';
 import { ROLE_LABELS } from '../../shared/modules.js';
@@ -188,24 +191,38 @@ export default function MobileApp() {
       )}
       {pendingSync > 0 && (
         <div className="offline-bar sync-pending-bar">
-          {pendingSync} عنصر محفوظ محليًا بانتظار المزامنة — يُرسل تلقائيًا عند توفر الاتصال بخادم المكتب.
+          {pendingSync} عنصر محفوظ محليًا بانتظار المزامنة — يُرسل تلقائيًا عند توفر الإنترنت.
         </div>
       )}
       {error && isNativeApp() && (
         <div className="offline-bar">
-          وضع العمل الميداني دون إنترنت — صلاحيات دورك محفوظة على الجهاز، وكل ما تحفظه هنا يُرسل تلقائيًا عندما يعود
-          الاتصال بخادم المكتب.
+          وضع العمل الميداني دون إنترنت — صلاحيات دورك محفوظة على الجهاز، وكل ما تحفظه هنا يُرسل تلقائيًا عندما
+          يعود الإنترنت.
         </div>
       )}
 
       {role === 'admin' && (
         <section className="card mobile-staff-cta">
           <div>
-            <h3>حسابات المحامين والخبراء</h3>
+            <h3>إدارة المكتب من الجوال</h3>
             <p className="muted small">
-              أنشئ حسابًا لكل محامٍ أو أمين سر أو عدل قسمة أو مهندس مساح أو مهندس مثمّن، وحدّد الملفات المسندة إليه، ثم ولّد
-              كلمة مرور وأرسلها عبر واتساب.
+              كل ما تحتاجه لإدارة المكتب دون لابتوب: بيانات المكتب والترويسة، حسابات الفريق
+              والصلاحيات، الأمان، التخزين، والترخيص.
             </p>
+            <div className="row-actions wrap">
+              <button className="btn ghost small" onClick={() => navigate('/settings?tab=office')}>
+                بيانات المكتب
+              </button>
+              <button className="btn ghost small" onClick={() => navigate('/settings?tab=security')}>
+                الأمان
+              </button>
+              <button className="btn ghost small" onClick={() => navigate('/storage')}>
+                التخزين
+              </button>
+              <button className="btn ghost small" onClick={() => navigate('/activate')}>
+                الترخيص
+              </button>
+            </div>
           </div>
           <button className="btn primary small" onClick={() => navigate('/settings?tab=staff')}>
             إدارة الحسابات والصلاحيات
@@ -213,7 +230,11 @@ export default function MobileApp() {
         </section>
       )}
 
+      <StorageSettings compact />
+
       <StandaloneBackup />
+
+      <MobileSyncStatus />
 
       <AppLockSettings compact />
 
@@ -233,6 +254,8 @@ export default function MobileApp() {
           </button>
         </section>
       )}
+
+      <LegalNewsFeed compact />
 
       {error && <div className="alert">{error}</div>}
       {message && <div className="ok">{message}</div>}
@@ -287,6 +310,7 @@ export default function MobileApp() {
 
           {isTraineeView && (
             <>
+              <HearingsToday hearings={data.hearings} onRefresh={load} flash={flash} busy={busy} setBusy={setBusy} />
               <FieldTasks tasks={data.tasks} onRefresh={load} flash={flash} />
               <AttendanceCode hearings={data.hearings} onRefresh={load} flash={flash} />
             </>
@@ -488,6 +512,17 @@ function InstallCard() {
   );
 }
 
+const ROLE_NAMES: Record<string, string> = {
+  admin: 'مدير المكتب',
+  lawyer: 'محامٍ',
+  trainee: 'متدرب',
+  clerk: 'أمين سر',
+  accountant: 'محاسب',
+  divider: 'عدل قسمة',
+  surveyor: 'مهندس مساح',
+  appraiser: 'مهندس مثمّن',
+};
+
 /* ------------------------------ جلسات اليوم + المحاضر ------------------------------ */
 function HearingsToday({
   hearings,
@@ -519,6 +554,24 @@ function HearingsToday({
       setQr({ code: res.code, image, hearing });
     } catch (e: any) {
       flash(e.message);
+    }
+  };
+
+  const saveDecision = async (hearing: any) => {
+    const value = String(decision[hearing.id] || '').trim();
+    if (!value) {
+      flash('اكتب ما تم في الجلسة أولًا.');
+      return;
+    }
+    setBusy(hearing.id);
+    try {
+      await api.patch(`/hearings/${hearing.id}`, { decision: value, status: 'منعقدة' });
+      flash('حُفظ ما تم في الجلسة.');
+      onRefresh();
+    } catch (e: any) {
+      flash(e.message);
+    } finally {
+      setBusy('');
     }
   };
 
@@ -563,6 +616,14 @@ function HearingsToday({
             <p className="muted small">
               {h.subject} — {h.court || 'المحكمة'}
             </p>
+            {h.minutes_uploaded_at && (
+              <p className="muted small">
+                محضر مرفوع: {h.minutes_uploader_name || 'مستخدم'}
+                {h.minutes_uploader_role ? ` — ${ROLE_NAMES[h.minutes_uploader_role] || h.minutes_uploader_role}` : ''}
+                {' — '}
+                {fmtDate(h.minutes_uploaded_at)}
+              </p>
+            )}
             <input
               className="date-input"
               placeholder="ملخص القرار / ما تم في الجلسة"
@@ -591,6 +652,13 @@ function HearingsToday({
                   e.target.value = '';
                 }}
               />
+              <button
+                className="btn ghost small"
+                onClick={() => saveDecision(h)}
+                disabled={busy === h.id}
+              >
+                حفظ ما تم
+              </button>
               <button
                 className="btn ghost small"
                 onClick={() => fileRefs.current[h.id]?.click()}
@@ -863,7 +931,7 @@ function CaptureCard({
         category,
         case_id: caseId,
         file_key: up.key,
-        file_name: file.name,
+        file_name: up.name,
         mime: up.mime,
         size: up.size,
       });
@@ -1101,7 +1169,7 @@ function SessionPackageCard({ hearings, flash }: { hearings: any[]; flash: (t: s
       <div className="form-grid">
         <label>
           رقم القضية
-          <input value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="WHB-2026-00001" />
+          <input value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="٢٠٢٦/٠٠٠١" />
         </label>
         <label>
           تاريخ الجلسة القادمة

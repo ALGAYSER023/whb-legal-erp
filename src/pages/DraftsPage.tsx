@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, fileUrl, fmtDate, printUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
-import LegalAssistantPanel from '../components/LegalAssistantPanel';
+import DraftSourcesBar from '../components/DraftSourcesBar';
 import RichTextEditor, { type RichTextEditorHandle } from '../components/RichTextEditor';
 import { editorTemplates } from '../lib/draft-templates';
 
@@ -23,6 +23,7 @@ type DraftForm = {
   title: string;
   body: string;
   library_refs: UsedRef[];
+  letterhead_mode: 'office' | 'official' | 'blank';
   locked?: number;
   version?: number;
   approved_by_name?: string;
@@ -38,6 +39,7 @@ const EMPTY: DraftForm = {
   title: '',
   body: '',
   library_refs: [],
+  letterhead_mode: 'office',
 };
 
 const htmlEsc = (v: unknown) =>
@@ -200,6 +202,9 @@ export default function DraftsPage() {
       title: item.title || '',
       body: item.body || '',
       library_refs: Array.isArray(item.library_refs) ? item.library_refs : [],
+      letterhead_mode: ['office', 'official', 'blank'].includes(item.letterhead_mode)
+        ? item.letterhead_mode
+        : 'office',
       locked: Number(item.locked) || 0,
       version: Number(item.version) || 1,
       approved_by_name: item.approved_by_name || '',
@@ -325,9 +330,18 @@ export default function DraftsPage() {
     try {
       const res = await api.get(`/lib/articles/${row.id}`);
       const item = res.item || res.article || res;
-      const text = String(item.body || row.snippet || '').replace(/<[^>]+>/g, ' ').trim().slice(0, 700);
+      const text = String(item.body || item.text || row.text || row.snippet || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 1600);
+      const citation = row.citation || item.citation || [row.number, row.doc_title].filter(Boolean).join(' — ');
+      const law = row.law || item.law || item.doc_title || row.doc_title || '';
+      const head = [citation, law && !String(citation).includes(law) ? `(${law})` : '']
+        .filter(Boolean)
+        .join(' ');
       editorRef.current?.insertHtml(
-        `<blockquote><strong>${htmlEsc(row.citation || row.number || '')}</strong><br>«${htmlEsc(text)}»</blockquote>`
+        `<blockquote><p><strong>${htmlEsc(head)}</strong></p><p>«${htmlEsc(text)}»</p></blockquote><p><br></p>`
       );
       setLibOpen(false);
       setLibQuery('');
@@ -349,11 +363,10 @@ export default function DraftsPage() {
     }));
   };
 
-  /* إدراج سند قانوني من المكتبة في موضع المؤشر داخل المحرر */
-  const insertAtCursor = (raw: string) => {
-    const text = String(raw || '').trim();
-    if (!text) return;
-    editorRef.current?.insertHtml(`<p>${htmlEsc(text)}</p>`);
+  /* إدراج HTML جاهز (مادة/مبدأ) في موضع المؤشر داخل المحرر */
+  const insertHtmlAtCursor = (html: string) => {
+    if (!String(html || '').trim()) return;
+    editorRef.current?.insertHtml(html);
   };
 
   const removeReference = (id: string) =>
@@ -365,29 +378,70 @@ export default function DraftsPage() {
     setError('');
   };
 
+  /** يحفظ المسودة ويعيد معرّفها — تستخدمه أزرار الطباعة والتصدير */
+  const persist = async (): Promise<string | undefined> => {
+    if (locked) return form.id;
+    if (!form.title.trim()) throw new Error('اكتب عنوان المستند أولًا');
+    const payload = {
+      kind: form.kind,
+      case_id: form.case_id || null,
+      title: form.title.trim(),
+      body: form.body,
+      library_refs: form.library_refs,
+      letterhead_mode: form.letterhead_mode,
+    };
+    if (form.id) {
+      const updated = await api.put(`/drafts/${form.id}`, payload);
+      if (updated.item) applyItem(updated.item);
+      await load();
+      return form.id;
+    }
+    const created = await api.post('/drafts', payload);
+    if (created.item) applyItem(created.item);
+    await load();
+    return created.item?.id;
+  };
+
   const save = async () => {
     setBusy(true);
     setError('');
     setSaved('');
     try {
-      if (!form.title.trim()) throw new Error('اكتب عنوان المستند أولًا');
-      if (locked) throw new Error('المستند معتمد ومقفل — أنشئ نسخة جديدة للتعديل');
-      const payload = {
-        kind: form.kind,
-        case_id: form.case_id || null,
-        title: form.title.trim(),
-        body: form.body,
-        library_refs: form.library_refs,
-      };
-      if (form.id) {
-        const updated = await api.put(`/drafts/${form.id}`, payload);
-        if (updated.item) applyItem(updated.item);
-      } else {
-        const created = await api.post('/drafts', payload);
-        if (created.item) applyItem(created.item);
-      }
-      await load();
-      setSaved(form.id ? 'حُفظ التعديل.' : 'حُفظ المستند وأصبح جاهزًا للاعتماد والطباعة بترويسة المكتب.');
+      const savedId = await persist();
+      setSaved(
+        savedId
+          ? 'حُفظ المستند وأصبح جاهزًا للاعتماد والطباعة، ورُبط بملف القضية وأرشيف الموكل.'
+          : 'حُفظ المستند.'
+      );
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** الطباعة تحفظ أولًا إن كانت المسودة جديدة أو معدّلة، فلا يبقى الزر معطلًا */
+  const printDraft = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const id = await persist();
+      if (!id) throw new Error('تعذّر حفظ المستند قبل الطباعة');
+      window.open(printUrl(`/drafts/${id}/print`), '_blank', 'noopener');
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportDocx = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const id = await persist();
+      if (!id) throw new Error('تعذّر حفظ المستند قبل التصدير');
+      window.location.href = printUrl(`/drafts/${id}/docx`);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -633,7 +687,7 @@ export default function DraftsPage() {
             <input
               value={smartQuery}
               onChange={(e) => setSmartQuery(e.target.value)}
-              placeholder="مثال: أحمد — أو CLT-0001 — أو WHB-2026-0001"
+              placeholder="مثال: أحمد — أو م-٠٠٠١ — أو ٢٠٢٦/٠٠٠١"
               autoComplete="off"
             />
           </label>
@@ -704,6 +758,32 @@ export default function DraftsPage() {
           </label>
           <div className="span-2 draft-editor">
             <div className="draft-editor-text">
+              <div className="draft-letterhead-row">
+                <label>
+                  شكل الإخراج عند الطباعة
+                  <select
+                    disabled={locked}
+                    value={form.letterhead_mode}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        letterhead_mode: e.target.value as DraftForm['letterhead_mode'],
+                      }))
+                    }
+                  >
+                    <option value="office">ترويسة مكتب المحاماة</option>
+                    <option value="official">الترويسة الرسمية — وزارة العدل / المحكمة</option>
+                    <option value="blank">صفحة بيضاء بلا ترويسة (ورق مطبوع مسبقًا)</option>
+                  </select>
+                </label>
+                <span className="muted small">
+                  يُطبّق الشكل على المعاينة والطباعة وتصدير Word معًا.
+                </span>
+              </div>
+              <DraftSourcesBar
+                seed={`${form.title} ${form.kind} ${selectedCase?.type || ''} ${selectedCase?.case_subject || selectedCase?.subject || ''}`}
+                onInsertHtml={insertHtmlAtCursor}
+              />
               <RichTextEditor
                 ref={editorRef}
                 value={form.body}
@@ -712,6 +792,8 @@ export default function DraftsPage() {
                 office={sheetOffice}
                 font={office.font}
                 reference={selectedCase?.case_number || ''}
+                court={selectedCase?.court || ''}
+                letterheadMode={form.letterhead_mode}
                 onOpenLibrary={locked ? undefined : () => setLibOpen(true)}
                 templates={editorTemplates({
                   court: selectedCase?.court,
@@ -723,11 +805,12 @@ export default function DraftsPage() {
                   officeName: office.office_name,
                 })}
               />
+              <p className="muted small">
+                {locked
+                  ? 'المستند معتمد ومقفل — أنشئ نسخة جديدة للتعديل.'
+                  : 'الإدراج يذهب إلى موضع المؤشر داخل النص مباشرة. احفظ قبل الطباعة إن ظهرت المسودة جديدة.'}
+              </p>
             </div>
-            <LegalAssistantPanel
-              context={`${form.title} ${form.kind} ${form.body.replace(/<[^>]+>/g, ' ').slice(-1200)}`}
-              onInsert={insertAtCursor}
-            />
           </div>
           {form.library_refs.length > 0 && (
             <div className="span-2 used-refs">
@@ -837,23 +920,21 @@ export default function DraftsPage() {
           <button
             type="button"
             className="btn gold"
-            disabled={!form.id}
-            onClick={() => form.id && window.open(printUrl(`/drafts/${form.id}/print`), '_blank', 'noopener')}
-            title={
-              form.id
-                ? 'يولّد الخادم نسخة PDF على ترويسة المكتب — تُعرض للطباعة أو الحفظ بلا صفحة HTML'
-                : 'احفظ المستند أولًا'
-            }
+            onClick={printDraft}
+            disabled={busy}
+            title="يحفظ المستند ثم يولّد PDF بالترويسة المختارة للطباعة أو الحفظ"
           >
             طباعة / PDF
           </button>
-          {form.id && (
-            <>
-              <a className="btn" href={printUrl(`/drafts/${form.id}/docx`)} title="ملف Word قابل للتحرير مع الترويسة والتذييل">
-                تصدير Word (.docx)
-              </a>
-            </>
-          )}
+          <button
+            type="button"
+            className="btn"
+            onClick={exportDocx}
+            disabled={busy}
+            title="يحفظ المستند ثم يصدّره Word (.docx) بالترويسة المختارة"
+          >
+            تصدير Word (.docx)
+          </button>
         </footer>
         {!locked && form.id && !canApprove && (
           <p className="muted small">اعتماد المستند متاح للمحامي أو مدير المكتب. يمكنك حفظه كمسودة وإرساله للمراجعة.</p>

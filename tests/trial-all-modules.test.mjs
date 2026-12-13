@@ -215,7 +215,7 @@ test('حد الثمانية يمنع المعاملة التاسعة في الت
     assert.equal(notaryList.data.counts.deed, 2, 'سجل التوثيق السابق لم يُحذف');
     assert.deepEqual(
       notaryList.data.items.map((item) => item.doc_number).sort(),
-      ['DOC-2026-0001', 'DOC-2026-0002'],
+      ['و-٢٠٢٦-٠٠٠١', 'و-٢٠٢٦-٠٠٠٢'],
       'ترقيم المحررات السابقة بقي كما هو'
     );
   } finally {

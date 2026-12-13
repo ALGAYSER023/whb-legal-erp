@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, fileUrl, printUrl } from '../lib/api';
+import { api, fileUrl } from '../lib/api';
 import { MINUTE_PAGE_OPTIONS, minutePagesLabel } from '../../shared/minute-pages.js';
+import { normalizeMinuteLetterhead } from '../../shared/minute-letterheads.js';
+import MinuteLetterheadSelect from '../components/MinuteLetterheadSelect';
+import MinutePrintPreview from '../components/MinutePrintPreview';
 import { useI18n } from '../lib/i18n';
 
 type MinuteRow = {
@@ -35,6 +38,9 @@ export default function MinutesCenter() {
   const [counts, setCounts] = useState({ total: 0, draft: 0, archived: 0 });
   const [pages, setPages] = useState(3);
   const [filter, setFilter] = useState<'all' | 'arb' | 'est'>('all');
+  const [letterhead, setLetterhead] = useState('office');
+  const [savedDefault, setSavedDefault] = useState(false);
+  const [preview, setPreview] = useState<MinuteRow | null>(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -53,12 +59,29 @@ export default function MinutesCenter() {
     load();
   }, [load]);
 
+  /* القالب المفضل للمكتب يظهر جاهزًا قبل التوليد، ويمكن تغييره لهذه الطباعة */
+  useEffect(() => {
+    api
+      .get('/settings/minute-default')
+      .then((res: any) => setLetterhead(normalizeMinuteLetterhead(res?.letterhead)))
+      .catch(() => undefined);
+  }, []);
+
+  const saveDefaultTemplate = async () => {
+    setError('');
+    try {
+      await api.patch('/settings/minute-default', { letterhead });
+      setSavedDefault(true);
+    } catch (e: any) {
+      setError(e?.message || 'تعذّر حفظ القالب الافتراضي');
+    }
+  };
+
   const visible = (rows || []).filter((row) => filter === 'all' || row.module === filter);
-  /* الترويسة محفوظة مع كل جلسة، فالرابط لا يفرض ترويسة أخرى. */
-  const printHref = (row: MinuteRow) =>
-    printUrl(
-      `/${row.module === 'arb' ? 'arb' : 'est'}/cases/${row.case_id}/print/minutes?session=${row.session_id}&pages=${pages}`
-    );
+  /* القالب المختار هنا يتجاوز قالب الجلسة المحفوظ لهذه الطباعة وحدها. */
+  const printPath = (row: MinuteRow) =>
+    `/${row.module === 'arb' ? 'arb' : 'est'}/cases/${row.case_id}/print/minutes?session=${row.session_id}&pages=${pages}&letterhead=${encodeURIComponent(letterhead)}`;
+
 
   return (
     <div className="stack">
@@ -101,6 +124,20 @@ export default function MinutesCenter() {
           </button>
         </div>
 
+        <div className="minute-template-bar">
+          <MinuteLetterheadSelect
+            value={letterhead}
+            onChange={(value) => {
+              setLetterhead(value);
+              setSavedDefault(false);
+            }}
+          />
+          <button className="btn ghost small" onClick={saveDefaultTemplate}>
+            ★ حفظ كافتراضي
+          </button>
+          {savedDefault && <span className="pill ok">تم الحفظ</span>}
+        </div>
+
         <p className="muted small">
           مسودات: {counts.draft} · مؤرشفة ومقفلة: {counts.archived}
         </p>
@@ -113,6 +150,7 @@ export default function MinutesCenter() {
         )}
 
         {visible.length > 0 && (
+          <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
@@ -148,9 +186,13 @@ export default function MinutesCenter() {
                     </td>
                     <td>
                       <div className="row-actions">
-                        <a className="btn gold small" href={printHref(row)} target="_blank" rel="noreferrer">
+                        <button
+                          className="btn gold small"
+                          onClick={() => setPreview(row)}
+                          title="معاينة المحضر ثم الطباعة أو PDF أو المشاركة"
+                        >
                           🖨 توليد وطباعة المحضر
-                        </a>
+                        </button>
                         {row.minutes_file_key && (
                           <a className="btn ghost small" href={fileUrl(row.minutes_file_key)} target="_blank" rel="noreferrer">
                             عرض الموقّع
@@ -163,8 +205,16 @@ export default function MinutesCenter() {
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
+      {preview && (
+        <MinutePrintPreview
+          path={printPath(preview)}
+          title={`محضر الجلسة ${preview.minute_no}`}
+          onClose={() => setPreview(null)}
+        />
+      )}
     </div>
   );
 }

@@ -80,6 +80,7 @@ test('الدوال النقية: الترقيم والمهل', async () => {
   assert.equal(formatMinuteNo('ARB-2026-001', 2), 'ARB-2026-001-MIN-2');
   assert.equal(formatExhibitCode('ARB-2026-001', 1, 'CL', 1), 'ARB-2026-001-MIN1-CL-01');
   assert.equal(formatExhibitCode('ARB-2026-001', 3, 'RE', 12), 'ARB-2026-001-MIN3-RE-12');
+  assert.equal(formatExhibitCode('ARB-2026-001', 2, 'CO', 4), 'ARB-2026-001-MIN2-CO-04');
   assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
   assert.equal(addMonths('2026-11-30', 6), '2027-05-30');
   assert.equal(annulmentDeadline('2026-03-01'), '2026-03-31');
@@ -251,6 +252,18 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.deepEqual(replay.data.created_codes, ['ARB-2026-001-MIN1-RE-01', 'ARB-2026-001-MIN1-RE-02']);
   assert.equal(replay.data.exhibits.filter((x) => x.side === 'RE').length, 2);
 
+  /* --- الحوافظ: ترقيم كل حافظة مستقل على مستوى القضية --- */
+  const clDocs = replay.data.exhibits.filter((x) => x.side === 'CL');
+  assert.deepEqual(clDocs.map((x) => x.folder_no), [1, 1]);
+  assert.deepEqual(clDocs.map((x) => x.folder_seq), [1, 2]);
+  const reDocs = replay.data.exhibits.filter((x) => x.side === 'RE');
+  assert.deepEqual(reDocs.map((x) => x.folder_no), [2, 2]);
+  assert.deepEqual(reDocs.map((x) => x.folder_seq), [1, 2]);
+  const indexCl = await call('GET', `/api/arb/cases/${caseId}/print/exhibits?side=CL`);
+  assert.equal(indexCl.status, 200);
+  assert.match(indexCl.data, /كشف محتويات حافظة المستندات/);
+  assert.match(indexCl.data, /حافظة رقم 1/);
+
   /* --- القفل التسلسلي: لا جلسة ثانية قبل أرشفة الأولى --- */
   const blocked = await call('POST', `/api/arb/cases/${caseId}/sessions`, { session_date: '2026-03-01' });
   assert.equal(blocked.status, 409);
@@ -301,10 +314,49 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   const s2 = await call('POST', `/api/arb/cases/${caseId}/sessions`, {
     session_date: '2026-03-10',
     letterhead: 'ministry',
+    minute_court: 'استئناف صنعاء',
+    minute_judge: 'أحمد الحكيمي',
   });
   assert.equal(s2.status, 201);
   const session2 = s2.data.sessions[1];
   assert.equal(session2.minute_no, 'ARB-2026-001-MIN-2');
+  assert.equal(session2.minute_court, 'استئناف صنعاء');
+
+  /* مستند للمحكمة في جلسة ثانية: يبقى في حافظة 3 بترقيم جديد */
+  const courtDoc = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
+    session_id: session2.id,
+    side: 'CO',
+    items: [{ title: 'تقرير الخبرة', file_key: 'uploads/2026/03/expert.pdf', file_name: 'expert.pdf', mime: 'application/pdf', size: 1000 }],
+  });
+  assert.equal(courtDoc.status, 201);
+  const coRow = courtDoc.data.exhibits.find((x) => x.file_key === 'uploads/2026/03/expert.pdf');
+  assert.equal(coRow.folder_no, 3);
+  assert.equal(coRow.folder_seq, 1);
+
+  /* مستند مدعٍ جديد في جلسة ثانية: الترقيم داخل الحافظة يستمر 3 لا يعود إلى 1 */
+  const clThird = await call('POST', `/api/arb/cases/${caseId}/exhibits`, {
+    session_id: session2.id,
+    side: 'CL',
+    items: [{ title: 'مذكرة رد', file_key: 'uploads/2026/03/reply.pdf', file_name: 'reply.pdf', mime: 'application/pdf', size: 900 }],
+  });
+  const clThirdRow = clThird.data.exhibits.find((x) => x.file_key === 'uploads/2026/03/reply.pdf');
+  assert.equal(clThirdRow.folder_seq, 3);
+  assert.equal(clThirdRow.ref_code, 'ARB-2026-001-MIN2-CL-01');
+  const indexAll = await call('GET', `/api/arb/cases/${caseId}/print/exhibits`);
+  assert.match(indexAll.data, /حافظة رقم 3/);
+  assert.match(indexAll.data, /تقرير الخبرة/);
+
+  /* القالب الرسمي للمحكمة: الترويسة والبيانات المحفوظة تظهر في الطباعة */
+  const courtPrint = await call(
+    'GET',
+    `/api/arb/cases/${caseId}/print/minutes?session=${session2.id}&pages=1&letterhead=court`
+  );
+  assert.equal(courtPrint.status, 200);
+  assert.match(courtPrint.data, /الجمهورية اليمنية/);
+  assert.match(courtPrint.data, /وزارة العدل/);
+  assert.match(courtPrint.data, /محكمة استئناف صنعاء/);
+  assert.match(courtPrint.data, /برئاسة القاضي أحمد الحكيمي/);
+  assert.doesNotMatch(courtPrint.data, /777000111/);
 
   /* الترويسة تُحفظ مع الجلسة: الطباعة الأولى ثم إعادة الطباعة بلا خيار في الرابط */
   assert.equal(session2.minute_letterhead, 'ministry');
@@ -338,7 +390,7 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.equal(generated.status, 200);
   assert.equal(generated.data.case.status, 'محجوز للحكم');
   assert.equal(generated.data.award.snapshot.sessions.length, 2);
-  assert.equal(generated.data.award.snapshot.counts.exhibits, 4);
+  assert.equal(generated.data.award.snapshot.counts.exhibits, 6);
 
   const issueEmpty = await call('POST', `/api/arb/cases/${caseId}/award/issue`);
   assert.equal(issueEmpty.status, 400);
@@ -429,7 +481,8 @@ test('منظومة التحكيم: من فتح الملف إلى إيداع ال
   assert.match(minutePrint.data, /window\.print\(\)/);
   assert.match(minutePrint.data, /توقيعات الأطراف المحتكمة/);
   assert.match(minutePrint.data, /توقيع أمين السر/);
-  assert.match(minutePrint.data, /الصفحة/);
+  assert.match(minutePrint.data, /رقم الصفحة \( \.\.\.\.\.\. \)/);
+  assert.doesNotMatch(minutePrint.data, /class="pn"/);
   assert.equal((minutePrint.data.match(/class="min-qr"/g) || []).length, 2);
 
   /* ترويسة المحضر قابلة للاختيار: هذا الاختبار يمر بأخذ الخيار من الرابط */

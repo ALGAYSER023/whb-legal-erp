@@ -24,6 +24,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BackupFilesPlugin.class);
         registerPlugin(SecureStoragePlugin.class);
         registerPlugin(DriveBackupPlugin.class);
+        registerPlugin(PrintDocumentPlugin.class);
         super.onCreate(savedInstanceState);
         pendingLink = inviteLink(getIntent());
         if (pendingLink != null) scheduleDeliver(pendingLink);

@@ -495,7 +495,7 @@ function HeirsTab({ estateId, heirs, farz, concentration, school, canEdit, canDe
                       () =>
                         api.post(`/estates/${estateId}/concentration/sign`, {
                           file_key: uploaded.key,
-                          file_name: file.name,
+                          file_name: uploaded.name,
                           mime: uploaded.mime,
                           size: uploaded.size,
                         }),
@@ -951,9 +951,9 @@ function DocumentsTab({ estateId, documents, sessions, parcels, canEdit, canDele
       const parcelId = linkTo.startsWith('p:') ? linkTo.slice(2) : null;
       await api.post(`/estates/${estateId}/documents`, {
         category,
-        title: title.trim() || file.name,
+        title: title.trim() || uploaded.name.replace(/\.[^.]+$/, ''),
         file_key: uploaded.key,
-        file_name: file.name,
+        file_name: uploaded.name,
         mime: uploaded.mime,
         size: uploaded.size,
         session_id: sessionId,

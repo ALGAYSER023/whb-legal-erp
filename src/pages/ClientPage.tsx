@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { api, fileUrl, fmtDate, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import ClientPoas from '../components/ClientPoas';
+import ClientArchive from '../components/ClientArchive';
 import ClientStatement from '../components/ClientStatement';
 
 export default function ClientPage() {
@@ -45,9 +46,14 @@ export default function ClientPage() {
         <button className="btn ghost small" onClick={() => navigate('/clients')}>
           ← كل الموكلين
         </button>
-        <span className="muted small" dir="ltr">
-          {client.code}
-        </span>
+        <div className="row-actions">
+          <button className="btn ghost small" onClick={() => navigate(`/client-portal/${client.id}`)}>
+            بوابة موكل (قراءة فقط)
+          </button>
+          <span className="muted small" dir="ltr">
+            {client.code}
+          </span>
+        </div>
       </div>
 
       <section className="page-intro">
@@ -121,6 +127,8 @@ export default function ClientPage() {
       </section>
 
       {canViewStatement && <ClientStatement clientId={client.id} clientName={client.name} />}
+
+      <ClientArchive clientId={client.id} />
 
       <ClientPoas clientId={client.id} onChanged={() => api.get(`/clients/${client.id}/full`).then(setData).catch(() => {})} />
 

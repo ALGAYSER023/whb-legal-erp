@@ -4,8 +4,8 @@
  * يعمل عند توفر الإنترنت فقط، ويكتب النتيجة في SQLite المحلي ليعمل البحث
  * بلا إنترنت لاحقًا. كل مصدر مستقل: فشله لا يُسقط المزامنة، ويُسجَّل السبب.
  */
-import { upsertArticle, upsertDocument } from './library-engine.js';
-import { LIB_CATEGORY_NAMES } from '../shared/legal-library.js';
+import { upsertArticle, upsertDocument, resolveBranchKey } from './library-engine.js';
+import { LIB_CATEGORY_NAMES, LEGACY_CATEGORY_MAP } from '../shared/legal-library.js';
 
 const UA = 'WHB-Lex-Library-Sync/1.0 (+offline legal library)';
 const MAX_PAGES_PER_SOURCE = 6;
@@ -254,7 +254,8 @@ export async function syncLibrarySource(env, source) {
     if (/خبر|أخبار|تفقد|اجتماع|فيديو|صور|زيارة|افتتاح|تهنئة|تعزية/.test(title)) continue;
     const parsedArticles = parseLawText(bodyText, title);
     if (!parsedArticles.length) continue;
-    const categoryKey = guessCategory(`${title} ${bodyText.slice(0, 4000)}`, source.categories);
+    const guessed = guessCategory(`${title} ${bodyText.slice(0, 4000)}`, source.categories);
+    const categoryKey = resolveBranchKey('', LEGACY_CATEGORY_MAP[guessed] || guessed);
     const doc = await upsertDocument(env, {
       docKey: `sync:${target.url}`,
       title,

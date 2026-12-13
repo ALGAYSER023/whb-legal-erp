@@ -15,6 +15,7 @@ import { LocalD1 } from '../server/d1.js';
 const ORIGIN = 'http://localhost';
 const PASSWORD = 'TestPass2026!';
 const YEAR = new Date().getFullYear();
+const ar = (v) => String(v).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
 
 function memoryFiles() {
   const map = new Map();
@@ -106,7 +107,7 @@ test('الترقيم: القضية والوكالة متسلسلان من أعل
 
   const firstPreview = await api(env, 'GET', '/api/cases/number-preview', { token: state.token });
   assert.equal(firstPreview.status, 200, firstPreview.text);
-  assert.equal(firstPreview.data.case_number, `WHB-${YEAR}-0001`);
+  assert.equal(firstPreview.data.case_number, `${ar(YEAR)}/٠٠٠١`);
 
   const created = await api(env, 'POST', '/api/cases', {
     token: state.token,
@@ -123,8 +124,8 @@ test('الترقيم: القضية والوكالة متسلسلان من أعل
   });
   assert.equal(created.status, 201, created.text);
   state.caseId = created.data.item.id;
-  assert.equal(created.data.item.case_number, `WHB-${YEAR}-0001`);
-  assert.equal(created.data.item.poa_number, `POA-${YEAR}-0001`);
+  assert.equal(created.data.item.case_number, `${ar(YEAR)}/٠٠٠١`);
+  assert.equal(created.data.item.poa_number, `${ar(YEAR)}/٠٠٠١`);
   assert.equal(created.data.item.court, 'محكمة صنعاء الابتدائية');
 
   const second = await api(env, 'POST', '/api/cases', {
@@ -140,8 +141,8 @@ test('الترقيم: القضية والوكالة متسلسلان من أعل
     },
   });
   assert.equal(second.status, 201, second.text);
-  assert.equal(second.data.item.case_number, `WHB-${YEAR}-0002`);
-  assert.equal(second.data.item.poa_number, `POA-${YEAR}-0002`);
+  assert.equal(second.data.item.case_number, `${ar(YEAR)}/٠٠٠٢`);
+  assert.equal(second.data.item.poa_number, `${ar(YEAR)}/٠٠٠٢`);
 
   const specialized = await api(env, 'POST', '/api/cases', {
     token: state.token,
@@ -159,7 +160,7 @@ test('الترقيم: القضية والوكالة متسلسلان من أعل
   assert.equal(specialized.status, 201, specialized.text);
   assert.equal(specialized.data.item.court_type, 'متخصصة');
   assert.equal(specialized.data.item.court_specialized, 'المحكمة التجارية الابتدائية');
-  assert.equal(specialized.data.item.case_number, `WHB-${YEAR}-0003`);
+  assert.equal(specialized.data.item.case_number, `${ar(YEAR)}/٠٠٠٣`);
 
   // رقم أعلى في الأرشيف القديم يجب أن يُحترم في التسلسل
   const now = new Date().toISOString();
@@ -167,10 +168,18 @@ test('الترقيم: القضية والوكالة متسلسلان من أعل
     `INSERT INTO archive_documents (id, title, year, type, barcode, added_at, created_at, updated_at, court_case_no)
      VALUES (?, ?, ?, 'قضية منتهية', ?, ?, ?, ?, ?)`
   )
-    .bind('arc-legacy-1', 'قضية قديمة', YEAR, `WHB-ARC-${YEAR}-9001`, now, now, now, `WHB-${YEAR}-0041`)
+    .bind('arc-legacy-1', 'قضية قديمة', YEAR, `ح-${ar(YEAR)}-٩٠٠١`, now, now, now, `${ar(YEAR)}/٠٠٤١`)
     .run();
   const afterArchive = await api(env, 'GET', '/api/cases/number-preview', { token: state.token });
-  assert.equal(afterArchive.data.case_number, `WHB-${YEAR}-0042`);
+  assert.equal(afterArchive.data.case_number, `${ar(YEAR)}/٠٠٤٢`);
+
+  // البحث بالرقم العربي أو اللاتيني يعيد القضية نفسها
+  const arabicSearch = await api(env, 'GET', `/api/cases?q=${encodeURIComponent(`${ar(YEAR)}/٠٠٠١`)}`, { token: state.token });
+  assert.equal(arabicSearch.status, 200, arabicSearch.text);
+  assert.ok(arabicSearch.data.items.some((row) => row.id === state.caseId));
+  const latinSearch = await api(env, 'GET', `/api/cases?q=${encodeURIComponent(`${YEAR}/0001`)}`, { token: state.token });
+  assert.equal(latinSearch.status, 200, latinSearch.text);
+  assert.ok(latinSearch.data.items.some((row) => row.id === state.caseId));
 });
 
 test('الدليل القضائي: محاكم ونيابات المحافظات من قاعدة البيانات المحلية', async () => {

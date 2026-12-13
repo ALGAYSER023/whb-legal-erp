@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, fileUrl, fmtDate, uiLocale } from '../lib/api';
 import { MODULES } from '../../shared/modules.js';
 import { useAuth } from '../lib/auth';
@@ -8,6 +9,17 @@ import { AttachmentField, AttachmentsDialog, type PickedFile } from './Attachmen
 import CaseForm from './CaseForm';
 import CaseFeesDialog from './CaseFeesDialog';
 import ClientForm from './ClientForm';
+
+const STAFF_ROLE: Record<string, string> = {
+  admin: 'مدير المكتب',
+  lawyer: 'محامٍ',
+  trainee: 'متدرب',
+  clerk: 'أمين سر',
+  accountant: 'محاسب',
+  divider: 'عدل قسمة',
+  surveyor: 'مهندس مساح',
+  appraiser: 'مهندس مثمّن',
+};
 
 type Props = {
   moduleKey: string;
@@ -118,6 +130,15 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
   const [pages, setPages] = useState(1);
   const PAGE_SIZE = 50;
   const [editing, setEditing] = useState<any | null>(null);
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  /* فتح قضية جديدة تلقائيًا بعد حفظ موكل: /cases?new=1&client=… */
+  useEffect(() => {
+    if (moduleKey !== 'cases') return;
+    if (searchParams.get('new') !== '1') return;
+    setEditing({ client_id: searchParams.get('client') || '' });
+    navigate('/cases', { replace: true });
+  }, [moduleKey, searchParams, navigate]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<any | null>(null);
@@ -195,6 +216,26 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
       onChanged?.();
     } catch (e: any) {
       setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /* رفع محضر الجلسة من اللابتوب أو الجوال — للمحامي والمتدرب والسكرتير */
+  const uploadHearingMinutes = async (row: any, file: File) => {
+    if (file.size > 25 * 1024 * 1024) {
+      setError('الحد الأقصى للمحضر 25 ميجابايت — اضغط الملف أو صوّر صفحاته.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      await api.postForm(`/hearings/${row.id}/minutes`, form);
+      await load();
+    } catch (e: any) {
+      setError(e?.message || 'تعذر رفع المحضر');
     } finally {
       setBusy(false);
     }
@@ -300,6 +341,42 @@ export default function ModulePanel({ moduleKey, title, fixed = {}, compact, onC
                     <button className="btn ghost small" onClick={() => setDocsFor(row)}>
                       مستندات
                     </button>
+                  )}
+                  {moduleKey === 'hearings' && (
+                    <>
+                      {row.minutes_key && (
+                        <span
+                          className="pill"
+                          title={
+                            row.minutes_uploader_name
+                              ? `رُفع بواسطة: ${row.minutes_uploader_name}${row.minutes_uploader_role ? ` — ${STAFF_ROLE[row.minutes_uploader_role] || row.minutes_uploader_role}` : ''} — ${row.minutes_uploaded_at || ''}`
+                              : 'محضر مرفوع'
+                          }
+                        >
+                          محضر ✓
+                        </span>
+                      )}
+                      <label className="btn ghost small poa-camera-btn" title="صوّر المحضر أو ارفع ملفه">
+                        {row.minutes_key ? 'استبدال المحضر' : 'رفع المحضر'}
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf"
+                          capture="environment"
+                          className="hidden-input"
+                          disabled={busy}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) uploadHearingMinutes(row, f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {row.minutes_key && (
+                        <a className="link small" href={fileUrl(row.minutes_key)} target="_blank" rel="noreferrer">
+                          المحضر
+                        </a>
+                      )}
+                    </>
                   )}
                   {row.file_key && (
                     <button className="btn ghost small" onClick={() => setPreview(row)}>
@@ -566,10 +643,10 @@ function FormDialog({
       setValues((s) => ({
         ...s,
         file_key: res.key,
-        file_name: file.name,
+        file_name: res.name,
         mime: res.mime,
         size: res.size,
-        title: s.title || file.name.replace(/\.[^.]+$/, ''),
+        title: s.title || res.name.replace(/\.[^.]+$/, ''),
       }));
     } catch (e: any) {
       setError(e.message);

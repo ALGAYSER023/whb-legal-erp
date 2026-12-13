@@ -4,22 +4,125 @@
  * في مكان واحد حتى لا تتباعد بين شاشة المكتبة ومحرك المزامنة.
  */
 
-export const LIB_CATEGORIES = [
-  { key: 'procedure', name: 'الدستور والقوانين الإجرائية', icon: '§' },
-  { key: 'civil', name: 'القانون المدني والأحوال الشخصية', icon: '⚖' },
-  { key: 'penal', name: 'القوانين العقابية', icon: '⚔' },
-  { key: 'commercial', name: 'القوانين التجارية والمالية', icon: '₤' },
-  { key: 'legislation', name: 'مجموعة التشريعات اليمنية الكاملة', icon: '📚' },
-  { key: 'rules', name: 'القواعد القضائية للمحكمة العليا', icon: '🏛' },
-  { key: 'fiqh', name: 'الفقه القضائي وتعليقات أحكام المحكمة العليا', icon: '✍' },
-  { key: 'publications', name: 'إصدارات ومنشورات المحكمة العليا', icon: '📰' },
-  { key: 'deadlines', name: 'إجراءات التقاضي والمواعيد والمدد القانونية', icon: '⏳' },
-  { key: 'guides', name: 'شروحات الدعاوى بأنواعها', icon: '🧭' },
-  { key: 'glossary', name: 'المعجم القانوني', icon: '🔤' },
-  { key: 'forms', name: 'صيغ العقود والنماذج والاستمارات', icon: '📝' },
+/**
+ * الشجرة الهرمية للمكتبة: ثمانية أقسام رئيسية، ولكل قسم فروعه التخصصية.
+ * تُخزَّن المستندات والمواد على مستوى الفرع (branch)، ويُجمَّع الفهرس تحت القسم.
+ */
+export const LIB_SECTIONS = [
+  {
+    key: 'laws',
+    name: 'القوانين والتشريعات واللوائح التنفيذية والتنظيمية',
+    icon: '📜',
+    branches: [
+      { key: 'laws-constitution', name: 'الدستور والقوانين الدستورية' },
+      { key: 'laws-private', name: 'القوانين الخاصة: المدني والأحوال الشخصية والتجاري والعمل' },
+      { key: 'laws-criminal', name: 'القوانين الجزائية والإجراءات' },
+      { key: 'laws-public', name: 'قوانين السلطة العامة والقوانين الإدارية والخدمة المدنية' },
+      { key: 'laws-procedure', name: 'قوانين المرافعات والإثبات والتنفيذ والتحكيم' },
+      { key: 'laws-regulations', name: 'اللوائح التنفيذية والقرارات التنظيمية' },
+    ],
+  },
+  {
+    key: 'precedents',
+    name: 'السوابق والمبادئ والقواعد القضائية (أحكام المحكمة العليا)',
+    icon: '🏛',
+    branches: [
+      { key: 'precedents-civil', name: 'مبادئ الدائرة المدنية' },
+      { key: 'precedents-criminal', name: 'مبادئ الدائرة الجزائية/الجنائية' },
+      { key: 'precedents-personal', name: 'مبادئ دائرة الأحوال الشخصية' },
+      { key: 'precedents-commercial', name: 'مبادئ الدائرة التجارية' },
+      { key: 'precedents-admin', name: 'مبادئ الدائرة الإدارية والأموال العامة' },
+      { key: 'precedents-execution', name: 'مبادئ التنفيذ والقضاء المستعجل' },
+      { key: 'precedents-shuja', name: 'تعليقات وأبحاث د. عبدالمؤمن شجاع الدين على أحكام المحكمة العليا' },
+    ],
+  },
+  {
+    key: 'references',
+    name: 'المراجع القانونية والأبحاث وكتب الفقه والتشريع الإسلامي',
+    icon: '📚',
+    branches: [
+      { key: 'refs-civil', name: 'مراجع القضاء المدني والعقود والملكية' },
+      { key: 'refs-criminal', name: 'مراجع القضاء الجنائي' },
+      { key: 'refs-personal', name: 'مراجع الأحوال الشخصية والمواريث' },
+      { key: 'refs-commercial', name: 'مراجع القضاء التجاري والتحكيم' },
+      { key: 'refs-admin', name: 'مراجع القضاء الإداري' },
+      { key: 'refs-fiqh', name: 'كتب الفقه الإسلامي وأصول الفقه والقواعد الفقهية' },
+    ],
+  },
+  {
+    key: 'procedure',
+    name: 'إجراءات التقاضي والتنفيذ',
+    icon: '🧾',
+    branches: [
+      { key: 'proc-filing', name: 'إجراءات رفع الدعوى وقيدها' },
+      { key: 'proc-notice', name: 'الإعلان القضائي' },
+      { key: 'proc-petitions', name: 'الأوامر على العرائض' },
+      { key: 'proc-defenses', name: 'الدفوع الشكلية والموضوعية' },
+      { key: 'proc-appeals', name: 'طرق الطعن: الاستئناف والنقض والتماس إعادة النظر' },
+      { key: 'proc-execution', name: 'إجراءات التنفيذ الجبري والحجز التحفظي' },
+    ],
+  },
+  {
+    key: 'claims',
+    name: 'الدعاوى القضائية وأدلتها وشروحاتها',
+    icon: '⚖',
+    branches: [
+      { key: 'claims-civil', name: 'الدعاوى المدنية والعقارية' },
+      { key: 'claims-commercial', name: 'الدعاوى التجارية والأوراق التجارية' },
+      { key: 'claims-personal', name: 'دعاوى الأحوال الشخصية والتركات' },
+      { key: 'claims-criminal', name: 'الدعاوى الجزائية' },
+      { key: 'claims-urgent', name: 'الدعاوى المستعجلة والوقتية' },
+      { key: 'claims-labor', name: 'الدعاوى العمالية' },
+    ],
+  },
+  {
+    key: 'forms',
+    name: 'صيغ العقود والنماذج والاستمارات القانونية',
+    icon: '📝',
+    branches: [
+      { key: 'forms-property', name: 'عقود البيع والإيجار والملكية' },
+      { key: 'forms-companies', name: 'عقود الشركات والشراكة والمقاولة' },
+      { key: 'forms-powers', name: 'الوكالات والرهن والكفالة والتنازلات' },
+      { key: 'forms-pleadings', name: 'نماذج صحف الدعاوى والمذكرات والإنذارات' },
+    ],
+  },
+  {
+    key: 'deadlines',
+    name: 'دليل المدد والمواعيد القانونية',
+    icon: '⏳',
+    branches: [{ key: 'deadlines-index', name: 'فهرس مدد الطعن والتقادم والإعلان والتنفيذ في القانون اليمني' }],
+  },
+  {
+    key: 'glossary',
+    name: 'المعجم القانوني والأسئلة الشائعة',
+    icon: '🔤',
+    branches: [{ key: 'glossary-terms', name: 'تعريف المصطلحات القانونية والشرعية والقواعد الأصولية' }],
+  },
 ];
 
+/** قائمة مسطحة بكل الفروع — وحدة التخزين والتصفية */
+export const LIB_CATEGORIES = LIB_SECTIONS.flatMap((section) =>
+  section.branches.map((branch) => ({ ...branch, section: section.key, section_name: section.name, icon: section.icon }))
+);
+
 export const LIB_CATEGORY_NAMES = Object.fromEntries(LIB_CATEGORIES.map((c) => [c.key, c.name]));
+export const LIB_SECTION_NAMES = Object.fromEntries(LIB_SECTIONS.map((s) => [s.key, s.name]));
+
+/** خريطة ترحيل تصنيفات المكتبة القديمة إلى الفروع الجديدة */
+export const LEGACY_CATEGORY_MAP = {
+  procedure: 'laws-procedure',
+  civil: 'laws-private',
+  penal: 'laws-criminal',
+  commercial: 'laws-private',
+  legislation: 'laws-constitution',
+  rules: 'precedents-civil',
+  fiqh: 'refs-fiqh',
+  publications: 'precedents-shuja',
+  deadlines: 'deadlines-index',
+  guides: 'claims-civil',
+  glossary: 'glossary-terms',
+  forms: 'forms-property',
+};
 
 /** المصادر الثمانية المعتمدة — الروابط كما هي في المواصفات */
 export const LIB_SOURCES = [

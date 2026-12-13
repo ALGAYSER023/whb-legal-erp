@@ -67,7 +67,7 @@ export default function MobileEstatesSecretariat() {
       const up = await api.upload(file);
       await api.post(`/est/cases/${selected.id}/sessions/${session.id}/archive`, {
         file_key: up.key,
-        file_name: file.name,
+        file_name: up.name,
       });
       await reload(selected.id);
       flash(`أُرشف محضر ${session.minute_no} وقُفل للقراءة فقط — يمكن الآن جدولة الجلسة التالية.`);
@@ -75,6 +75,22 @@ export default function MobileEstatesSecretariat() {
       setError(e.message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** بيانات الترويسة الرسمية (المحكمة/القاضي/الأعضاء) تُحفظ مع المسودة */
+  const saveSessionOfficialData = async (
+    session: any,
+    data: { minute_court: string; minute_judge: string; minute_members: string }
+  ) => {
+    if (!selected) return;
+    setError('');
+    try {
+      await api.patch(`/est/cases/${selected.id}/sessions/${session.id}`, data);
+      await reload(selected.id);
+      flash('حُفظت بيانات الترويسة الرسمية');
+    } catch (e: any) {
+      setError(e?.message || 'تعذّر حفظ بيانات الترويسة');
     }
   };
 
@@ -207,6 +223,7 @@ export default function MobileEstatesSecretariat() {
             printUrl(`/est/cases/${selected.id}/print/minutes?session=${s.id}&pages=${pages}&letterhead=${s.minute_letterhead || letterhead}`)
           }
           updateLetterhead={saveSessionLetterhead}
+          updateOfficialData={saveSessionOfficialData}
           dateText={(s) => fmtDate(s.session_date)}
           emptyText="لا جلسات بعد — أنشئ أول جلسة من الأعلى ويُفتح محضرها للطباعة."
           signedLabel="عرض الموقّع"

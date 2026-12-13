@@ -32,6 +32,10 @@ let initialized = false;
 
 export const isNativeApp = () => Capacitor.isNativePlatform();
 
+/** تطبيق سطح المكتب يعمل على الخادم المحلي المدمج — لا عنوان خارجي ولا نفق */
+export const isDesktopShell = () =>
+  typeof window !== 'undefined' && Boolean((window as any).whbDesktop?.windowControls);
+
 /** يوحّد عنوان الخادم: يقبل IP أو نطاقًا أو رابط tunnel وينتهي بأصل فقط */
 export function normalizeServer(raw: string): string {
   let value = String(raw || '').trim();
@@ -105,6 +109,10 @@ export async function initConnection(): Promise<void> {
       }
     }
     deviceToken = token;
+    if (isDesktopShell()) {
+      serverUrl = window.location.origin;
+      officeTunnelUrl = '';
+    }
   } catch {
     try {
       serverUrl =
@@ -145,13 +153,14 @@ async function persist(key: string, value: string) {
 }
 
 export async function saveServerUrl(value: string): Promise<string> {
-  serverUrl = normalizeServer(value);
+  /* سطح المكتب مقفول على الخادم المحلي المدمج */
+  serverUrl = isDesktopShell() ? window.location.origin : normalizeServer(value);
   await persist(SERVER_KEY, serverUrl);
   return serverUrl;
 }
 
 export async function saveOfficeTunnelUrl(value: string): Promise<string> {
-  officeTunnelUrl = normalizeServer(value);
+  officeTunnelUrl = isDesktopShell() ? '' : normalizeServer(value);
   await persist(TUNNEL_KEY, officeTunnelUrl);
   return officeTunnelUrl;
 }

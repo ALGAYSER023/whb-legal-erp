@@ -230,3 +230,19 @@ test('مستندات القضية تعرض جهة التقديم والترتي�
   const smart = list.data.items.find((r) => r.party === 'client');
   assert.ok(smart, 'party يجب أن يظهر في قائمة المرفقات');
 });
+
+test('كشف محتويات مستندات القضية العادية مرقم بصفة الطرف', async () => {
+  const { env } = state.main;
+  const res = await api(env, 'GET', `/api/cases/${state.caseId}/attachments/print`, { token: state.token });
+  assert.equal(res.status, 200, res.text);
+  assert.ok(res.text.includes('كشف محتويات مستندات القضية'), 'عنوان الكشف مفقود');
+  assert.ok(res.text.includes('حافظة رقم 1'), 'حافظة المدعي مفقودة');
+  assert.ok(res.text.includes('حافظة رقم 2'), 'حافظة المدعى عليه مفقودة');
+  assert.ok(res.text.includes(state.caseNumber) || res.text.includes('CASE'), 'رقم القضية غير ظاهر');
+  assert.ok(res.text.includes('اسم المكتب') || res.text.includes('مكتب الاختبار') || res.text.includes('letterhead'));
+
+  const one = await api(env, 'GET', `/api/cases/${state.caseId}/attachments/print?party=opponent`, { token: state.token });
+  assert.equal(one.status, 200);
+  assert.ok(one.text.includes('حافظة رقم 2'));
+  assert.ok(!one.text.includes('حافظة رقم 1'), 'تصفية الطرف لم تعمل');
+});

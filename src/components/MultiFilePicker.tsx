@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { api, fileUrl } from '../lib/api';
+import { fileUrl } from '../lib/api';
+import { uploadFiles } from '../lib/upload-files';
 
 /**
  * حقل رفع عدة مستندات دفعة واحدة (سكانر / PDF / صور).
@@ -26,29 +27,35 @@ export default function MultiFilePicker({
   disabled?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState('');
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [err, setErr] = useState('');
 
-  const titleOf = (name: string) => name.replace(/\.[^.]+$/, '').slice(0, 120) || 'مستند';
+  const busy = progress.total > 0 && progress.done < progress.total;
 
   const pick = async (list: FileList | null) => {
     if (!list?.length) return;
     setErr('');
-    const picked: PickedDoc[] = [];
-    for (const file of Array.from(list)) {
-      if (file.size > 25 * 1024 * 1024) {
-        setErr(`«${file.name}» أكبر من 25 ميجابايت — لم يُرفع`);
-        continue;
-      }
-      setBusy(file.name);
-      try {
-        const up = await api.upload(file);
-        picked.push({ ...up, name: file.name, title: titleOf(file.name) });
-      } catch (e: any) {
-        setErr(e?.message || `تعذر رفع «${file.name}»`);
-      }
+    const selected = Array.from(list).slice(0, 30);
+    const oversized = selected.filter((file) => file.size > 25 * 1024 * 1024);
+    const accepted = selected.filter((file) => file.size <= 25 * 1024 * 1024);
+    if (oversized.length) {
+      setErr(`${oversized.map((f) => `«${f.name}»`).join('، ')} أكبر من 25 ميجابايت — لم تُرفع`);
     }
-    setBusy('');
+    if (!accepted.length) return;
+
+    setProgress({ done: 0, total: accepted.length });
+    const outcomes = await uploadFiles(accepted, {
+      concurrency: 2,
+      onProgress: (done, total) => setProgress({ done, total }),
+    });
+    const picked: PickedDoc[] = outcomes
+      .filter((o) => o.ok)
+      .map((o: any) => ({ ...o.file, title: o.file.title }));
+    const failed = outcomes.filter((o) => !o.ok);
+    if (failed.length) {
+      setErr(failed.map((o) => (o.ok ? '' : o.error)).filter(Boolean).join(' · '));
+    }
+    setProgress({ done: 0, total: 0 });
     if (picked.length) onChange([...files, ...picked]);
   };
 
@@ -64,10 +71,14 @@ export default function MultiFilePicker({
           disabled={disabled || !!busy}
           onClick={() => inputRef.current?.click()}
         >
-          {busy ? `جارٍ رفع ${busy}…` : `📎 ${label}`}
+          {busy
+            ? `جارٍ الضغط والرفع ${progress.done}/${progress.total}…`
+            : `📎 ${label}`}
         </button>
         {files.length > 0 && (
-          <span className="small muted">تم رفع {files.length} ملفًا — راجع العناوين ثم أرشف.</span>
+          <span className="small muted">
+            {files.length} ملفًا محفوظًا — راجع العناوين ثم أرشف. تُضغط الصور تلقائيًا قبل الحفظ.
+          </span>
         )}
       </div>
       <input

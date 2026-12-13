@@ -429,7 +429,7 @@ public class DriveBackupPlugin extends Plugin {
             try {
                 String token = accessToken();
                 String query =
-                    "trashed = false and (name contains '.whbbackup' or name contains '.zip')";
+                    "trashed = false and (name contains '.whbbackup' or name contains '.zip' or name contains '.whbenc')";
                 String url = Uri.parse(API + "/files").buildUpon()
                     .appendQueryParameter("q", query)
                     .appendQueryParameter("fields", "files(id,name,size,createdTime,mimeType)")

@@ -62,7 +62,7 @@ export default function MobileSmartUpload({
         const up = await api.upload(file);
         added.push({
           key: up.key,
-          name: file.name,
+          name: up.name,
           mime: up.mime,
           size: up.size,
           title: '',

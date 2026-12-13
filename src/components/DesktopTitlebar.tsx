@@ -31,6 +31,14 @@ export default function DesktopTitlebar() {
       dir="ltr"
       onDoubleClick={() => controls.toggleMaximize()}
     >
+      <div className="desktop-drag-fill" aria-hidden="true" />
+      <div className="desktop-title" dir="rtl">
+        <BrandMark size={22} />
+        <span>{BRAND.nameAr}</span>
+        <span className="desktop-title-divider">|</span>
+        <span className="desktop-title-en">WHB Lex</span>
+        <span className="desktop-title-badge">سطح المكتب</span>
+      </div>
       <div className="desktop-window-controls" dir="ltr" onDoubleClick={(event) => event.stopPropagation()}>
         <button
           type="button"
@@ -59,14 +67,6 @@ export default function DesktopTitlebar() {
         >
           <X size={16} strokeWidth={2.2} />
         </button>
-      </div>
-      <div className="desktop-drag-fill" aria-hidden="true" />
-      <div className="desktop-title" dir="rtl">
-        <BrandMark size={22} />
-        <span>{BRAND.nameAr}</span>
-        <span className="desktop-title-divider">|</span>
-        <span className="desktop-title-en">WHB Lex</span>
-        <span className="desktop-title-badge">سطح المكتب</span>
       </div>
     </header>
   );

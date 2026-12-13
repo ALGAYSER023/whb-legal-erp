@@ -453,8 +453,26 @@ function paginateParties(sections) {
  * @param {string} opts.note        ملاحظة أسفل آخر صفحة
  * @param {number} opts.pages       عدد صفحات الكتابة والتوقيع المطلوب (تضاف صفحات الأطراف عند الحاجة)
  */
+/**
+ * ترويسة القالب الرسمي: الجمهورية اليمنية — وزارة العدل — المحكمة، وسط الورقة.
+ * لا تحمل شعارًا ولا بيانات مكتب، وتُطبع فوق اسم النموذج مباشرة.
+ */
+function officialHeaderHtml({ court = '', department = '' } = {}) {
+  const courtName = String(court || '').trim();
+  /* لا نكرر «محكمة» إن كتبها المستخدم في الاسم */
+  const courtLine = /^محكم/.test(courtName) ? courtName : courtName ? `محكمة ${courtName}` : '';
+  return `<header class="min-official-head" dir="rtl">
+    <div class="min-official-state">الجمهورية اليمنية</div>
+    <div class="min-official-ministry">وزارة العدل</div>
+    ${courtLine ? `<div class="min-official-court">${esc(courtLine)}</div>` : ''}
+    ${department ? `<div class="min-official-department">${esc(department)}</div>` : ''}
+  </header>`;
+}
+
 export async function minutesPrintHtml({
   office: officeInput,
+  official = false,
+  judicial = null,
   kind = 'محضر جلسة',
   title = 'نموذج محضر جلسة',
   ref = '',
@@ -470,11 +488,17 @@ export async function minutesPrintHtml({
   leadHtml = '',
   caseHtml = '',
   presented = false,
+  decisionHtml = '',
 }) {
   const office = normalizeOffice(officeInput);
   /* الورق المطبوع مسبقًا: لا تُطبع الترويسة، وتُترك المسافة العلوية بالملم فقط */
   const prePrinted = office.paperMode === 'preprinted';
-  const headerHtml = prePrinted ? '' : letterheadHeaderHtml(office);
+  /* القالب الرسمي يطبع ترويسة العدل/المحكمة بدل ترويسة المكتب */
+  const headerHtml = prePrinted
+    ? ''
+    : official
+      ? officialHeaderHtml(judicial || {})
+      : letterheadHeaderHtml(office);
   /*
    * المساحة العلوية المحجوزة في الوضع العادي = هامش الورقة 11ملم + ارتفاع الترويسة
    * (~47ملم). ما يزيد عليها في وضع الورق المطبوع مسبقًا يُخصم من ميزانيات
@@ -564,13 +588,14 @@ export async function minutesPrintHtml({
              ${presented ? `<div class="min-petition">قدمت</div>` : ''}
              ${caseHtml ? `<div class="min-lead">${caseHtml}</div>` : ''}
              ${infoTable(infoRows)}
-             ${partiesContent ? `<div class="min-parties">${partiesContent}</div>` : ''}`
+             ${partiesContent ? `<div class="min-parties">${partiesContent}</div>` : ''}
+             ${decisionHtml ? `<div class="min-decision"><h3>القرار</h3>${decisionHtml}</div>` : ''}`
           : continuationTop()
       }
       ${ruled(lines)}
       ${showInlineSignatures ? `${signatureForm(groups, hideSignatureNames)}${note ? `<div class="min-note">${esc(note)}</div>` : ''}` : ''}
       ${seal}
-      ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
+      ${letterheadFooterHtml(office, { pageField: true })}
     </div>`);
   };
 
@@ -582,7 +607,7 @@ export async function minutesPrintHtml({
       ${continuationTop(`بيانات الأطراف — تابع ${arabicNumber(pageIndex + 1)}`)}
       <div class="min-parties">${partyBlocksHtml(partyPages[pageIndex].blocks)}</div>
       ${seal}
-      ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
+      ${letterheadFooterHtml(office, { pageField: true })}
     </div>`);
   };
 
@@ -605,7 +630,7 @@ export async function minutesPrintHtml({
       ${signatureColumnsHtml(sheet.columns, hideSignatureNames)}
       ${lastSignatureSheet && note ? `<div class="min-note">${esc(note)}</div>` : ''}
       ${seal}
-      ${letterheadFooterHtml(office, { pageLabel: true, page: pageNumber, total: totalPages })}
+      ${letterheadFooterHtml(office, { pageField: true })}
     </div>`);
   }
 
@@ -631,6 +656,12 @@ export async function minutesPrintHtml({
   .min-petition { margin: 2.6mm 0 1.4mm; text-align: center; font-size: 13pt; font-weight: 700; color: var(--lh-ink); }
   /* هوية المحضر الرسمية: نموذج المحكمة — تسمية النموذج يسارًا، نوع المحضر يمينًا،
      ثم «محضر جلسة» وسطًا بخط مزدوج، ثم بيانات الجلسة على سطور منقّطة. */
+  /* ترويسة القالب الرسمي: ثلاث كلمات متدرجة وسط الورقة، بلا شعار أو بيانات مكتب */
+  .min-official-head { text-align: center; padding-top: 1mm; }
+  .min-official-state { font-size: 13pt; font-weight: 700; color: var(--lh-ink); letter-spacing: .4px; }
+  .min-official-ministry { font-size: 11.4pt; font-weight: 700; color: var(--lh-ink2); margin-top: .8mm; }
+  .min-official-court { font-size: 12.4pt; font-weight: 700; color: var(--lh-ink); margin-top: 1.4mm; padding-bottom: 1.6mm; border-bottom: 1.2pt double var(--lh-gold); }
+  .min-official-department { font-size: 9.4pt; color: #5b6577; margin-top: 1mm; }
   .min-form-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-top: 1mm; font-size: 8.4pt; color: #5b6577; }
   .min-form-tag { letter-spacing: .2px; }
   .min-form-kind { font-weight: 700; color: var(--lh-gold); }
@@ -649,6 +680,10 @@ export async function minutesPrintHtml({
   .min-parties th, .min-parties td { border: .5pt solid #dbe2ef; padding: 1.2mm 2mm; text-align: right; }
   .min-parties th { background: #f7f9fe; font-weight: 600; }
   .min-parties p { margin: 0 0 1.2mm; font-size: 10pt; line-height: 1.7; }
+  /* القرار في القالب الرسمي: نص الجلسة كما حُرر، وإن لم يُسجَّل تبقى الأسطر للكتابة */
+  .min-decision { margin-top: 3mm; }
+  .min-decision h3 { font-size: 11pt; color: var(--lh-ink); margin: 0 0 1.4mm; padding-bottom: 1mm; border-bottom: .6pt solid #e3e8f2; }
+  .min-decision p { margin: 0 0 1.4mm; font-size: 10pt; line-height: 1.8; text-align: justify; }
   .minute-sheet .ruled { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-between; margin-top: 4mm; }
   .minute-sheet .ruled .line { flex: 1 1 0; min-height: 6mm; border-bottom: .5pt dotted #9aa8c2; }
   /* خانات التوقيع في آخر صفحة كتابة: ثلاثة أعمدة بلا إطار كما في النموذج */
@@ -671,6 +706,8 @@ export async function minutesPrintHtml({
   .min-note { margin-top: 3mm; margin-bottom: 6mm; font-size: 8.6pt; color: #5b6577; text-align: center; }
   .min-qr { position: absolute; right: 9mm; bottom: 5mm; width: 16mm; display: flex; flex-direction: column; align-items: center; gap: .4mm; background: #fff; padding: .5mm; z-index: 2; }
   .minute-sheet .lh-foot-lines { padding-right: 18mm; }
+  /* ترقيم النموذج الورقي: «رقم الصفحة ( ...... )» وسط التذييل، لا «الصفحة ن من م» */
+  .minute-sheet .lh-page { position: static; text-align: center; margin-top: 1.2mm; }
   .min-qr svg { width: 14mm; height: 14mm; display: block; }
   .min-qr span { font-size: 4.6pt; color: #5b6577; white-space: nowrap; max-width: 17mm; overflow: hidden; }
   .actions { position: fixed; inset-inline-start: 16px; bottom: 16px; display: flex; gap: 10px; align-items: center; background: #fff; padding: 8px 12px; border-radius: 10px; box-shadow: 0 8px 24px rgba(13,31,66,.18); }

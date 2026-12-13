@@ -4,7 +4,8 @@ import {
   letterheadFooterHtml,
   letterheadSheetCss,
   normalizeOffice,
-  LETTERHEAD_FONTS,
+  OFFICIAL_HEADER_CSS,
+  officialHeaderHtml,
 } from '../../shared/letterhead-theme.js';
 import OfficialLetterhead from './OfficialLetterhead';
 
@@ -27,10 +28,24 @@ type Props = {
   /** الرقم المرجعي وتاريخ المستند في عمود الترويسة الأيسر */
   reference?: string;
   date?: string;
+  /** شكل الإخراج: ترويسة المكتب أو الترويسة الرسمية أو صفحة بيضاء */
+  letterheadMode?: 'office' | 'official' | 'blank';
+  /** اسم المحكمة/الجهة في الترويسة الرسمية */
+  court?: string;
 };
 
-const FONT_SIZES = [12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28];
-const LINE_HEIGHTS = [1.6, 1.7, 1.8, 1.9, 2.0];
+const FONT_FAMILIES = [
+  'Traditional Arabic',
+  'Simplified Arabic',
+  'Amiri',
+  'Cairo',
+  'Sakkal Majalla',
+  'Arial',
+  'Tahoma',
+  'Times New Roman',
+];
+const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32];
+const LINE_HEIGHTS = [1.3, 1.5, 1.7, 1.8, 1.9, 2.0, 2.2];
 
 /** يستبدل أسطر النص القديم بفقرات HTML عند أول تحميل */
 function toHtml(value: string) {
@@ -44,16 +59,31 @@ function toHtml(value: string) {
 }
 
 const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichTextEditor(
-  { value, onChange, office, disabled, font, templates = [], onOpenLibrary, reference = '', date = '' },
+  {
+    value,
+    onChange,
+    office,
+    disabled,
+    font,
+    templates = [],
+    onOpenLibrary,
+    reference = '',
+    date = '',
+    letterheadMode = 'office',
+    court = '',
+  },
   ref
 ) {
   const { language, t } = useI18n();
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const savedRange = useRef<Range | null>(null);
   const [fontName, setFontName] = useState(font || 'Traditional Arabic');
   const [size, setSize] = useState(14);
   const [lineHeight, setLineHeight] = useState(1.9);
   const [color, setColor] = useState('#16233c');
+  const [full, setFull] = useState(false);
   const o = normalizeOffice(office || {});
+  const blank = letterheadMode === 'blank';
 
   useEffect(() => {
     const el = bodyRef.current;
@@ -63,25 +93,61 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
     if (el.innerHTML.trim() !== next.trim()) el.innerHTML = next;
   }, [value]);
 
+  useEffect(() => {
+    if (!full) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setFull(false);
+    window.addEventListener('keydown', esc);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', esc);
+    };
+  }, [full]);
+
   const emit = () => onChange(bodyRef.current?.innerHTML || '');
+
+  /** يحفظ موضع المؤشر قبل النقر على أي زر خارج المحرر */
+  const remember = () => {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    if (!bodyRef.current?.contains(sel.anchorNode)) return;
+    savedRange.current = sel.getRangeAt(0).cloneRange();
+  };
+
+  const restore = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    el.focus();
+    const range = savedRange.current;
+    if (range && el.contains(range.commonAncestorContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+  };
 
   const exec = (cmd: string, arg?: string) => {
     if (disabled) return;
-    bodyRef.current?.focus();
+    restore();
     document.execCommand('styleWithCSS', false, 'true');
     document.execCommand(cmd, false, arg);
     emit();
+    remember();
   };
 
   const wrapSelection = (styles: Partial<CSSStyleDeclaration>) => {
     if (disabled) return;
     const el = bodyRef.current;
     if (!el) return;
-    el.focus();
+    restore();
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return;
     const range = sel.getRangeAt(0);
-    if (range.collapsed) return;
+    if (range.collapsed) {
+      /* بلا تحديد: يطبّق التنسيق على الكتابة التالية عبر execCommand */
+      return;
+    }
     const span = document.createElement('span');
     Object.assign(span.style, styles);
     try {
@@ -95,6 +161,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
     after.selectNodeContents(span);
     sel.addRange(after);
     emit();
+    remember();
   };
 
   useImperativeHandle(ref, () => ({
@@ -102,7 +169,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
       if (disabled) return;
       const el = bodyRef.current;
       if (!el) return;
-      el.focus();
+      restore();
       const sel = window.getSelection();
       if (!sel || !sel.rangeCount || !el.contains(sel.anchorNode)) {
         const range = document.createRange();
@@ -113,6 +180,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
       }
       document.execCommand('insertHTML', false, html);
       emit();
+      remember();
     },
     focus: () => bodyRef.current?.focus(),
     getHtml: () => bodyRef.current?.innerHTML || '',
@@ -124,27 +192,34 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
   };
 
   const btn = (label: string, title: string, action: () => void, extra = '') => (
-    <button type="button" className={`rte-btn ${extra}`} title={title} onMouseDown={(e) => e.preventDefault()} onClick={action} disabled={disabled}>
+    <button
+      type="button"
+      className={`rte-btn ${extra}`}
+      title={title}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={action}
+      disabled={disabled}
+    >
       {label}
     </button>
   );
 
   return (
-    <div className="rte">
+    <div className={`rte${full ? ' rte-fullscreen' : ''}`}>
       <div className="rte-toolbar" role="toolbar" aria-label="تنسيق النص">
         <div className="rte-group">
           <select
             value={fontName}
-            title="نوع الخط"
+            title="نوع الخط العربي"
             onChange={(e) => {
               setFontName(e.target.value);
               wrapSelection({ fontFamily: `'${e.target.value}', Amiri, serif` });
             }}
             disabled={disabled}
           >
-            {LETTERHEAD_FONTS.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
+            {FONT_FAMILIES.map((f) => (
+              <option key={f} value={f}>
+                {f}
               </option>
             ))}
           </select>
@@ -154,6 +229,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
             onChange={(e) => {
               const pt = Number(e.target.value);
               setSize(pt);
+              exec('fontSize', '7');
               wrapSelection({ fontSize: `${pt}pt` });
             }}
             disabled={disabled}
@@ -166,7 +242,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
           </select>
           <select
             value={lineHeight}
-            title="المسافة بين السطور"
+            title="تباعد الأسطر"
             onChange={(e) => {
               const lh = Number(e.target.value);
               setLineHeight(lh);
@@ -186,9 +262,10 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
           {btn(language === 'en' ? 'B' : 'غ', 'عريض', () => exec('bold'), 'b')}
           {btn(language === 'en' ? 'I' : 'م', 'مائل', () => exec('italic'), 'i')}
           {btn(language === 'en' ? 'U' : 'ت', 'تسطير', () => exec('underline'), 'u')}
+          {btn('S', 'يتوسطه خط', () => exec('strikeThrough'))}
           {btn(language === 'en' ? 'H' : 'ظ', 'تظليل النص', () => exec('hiliteColor', '#FDE68A'), 'hl')}
           {btn('✕', 'إزالة التظليل', () => exec('hiliteColor', 'transparent'))}
-          <label className="rte-color" title="لون الخط">
+          <label className="rte-color" title="لون الخط" onMouseDown={(e) => e.preventDefault()}>
             <input
               type="color"
               value={color}
@@ -205,39 +282,50 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
         <div className="rte-group">
           {btn('١.', 'ترقيم تسلسلي', () => exec('insertOrderedList'))}
           {btn('•', 'تعداد نقطي', () => exec('insertUnorderedList'))}
+          {btn('⇥', 'زيادة المسافة البادئة', () => exec('indent'))}
+          {btn('⇤', 'إنقاص المسافة البادئة', () => exec('outdent'))}
+          {btn('❝', 'اقتباس', () => exec('formatBlock', 'blockquote'))}
           {btn('▦', 'إدراج جدول', insertTable)}
+          {btn('—', 'خط فاصل', () => exec('insertHorizontalRule'))}
         </div>
 
         <div className="rte-group">
-          {btn('≡', 'محاذاة لليمين', () => exec('justifyRight'))}
+          {btn('⟸', 'محاذاة لليسار', () => exec('justifyLeft'))}
           {btn('⋮', 'محاذاة للوسط', () => exec('justifyCenter'))}
-          {btn('☰', 'ضبط كامل (افتراضي)', () => exec('justifyFull'), 'active')}
+          {btn('⟹', 'محاذاة لليمين', () => exec('justifyRight'))}
+          {btn('☰', 'ضبط كامل (Justify)', () => exec('justifyFull'), 'active')}
+        </div>
+
+        <div className="rte-group">
           {btn('↺', 'تراجع', () => exec('undo'))}
           {btn('↻', 'إعادة', () => exec('redo'))}
           {btn('⌫', 'مسح التنسيق', () => exec('removeFormat'))}
+          {btn('Aa', 'عرض عادي', () => exec('formatBlock', 'p'))}
+          {btn('H2', 'عنوان فرعي', () => exec('formatBlock', 'h2'))}
+          {btn('H3', 'عنوان قسم', () => exec('formatBlock', 'h3'))}
+        </div>
+
+        <div className="rte-group">
+          {btn(full ? '⤡' : '⤢', full ? 'إنهاء ملء الشاشة (Esc)' : 'ملء الشاشة', () => setFull((v) => !v), full ? 'active' : '')}
         </div>
 
         <div className="rte-group rte-templates">
-          {templates.map((t) => (
+          {templates.map((tpl) => (
             <button
-              key={t.id}
+              key={tpl.id}
               type="button"
               className="rte-btn wide"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                bodyRef.current?.focus();
-                document.execCommand('insertHTML', false, t.html);
-                emit();
-              }}
+              onClick={() => exec('insertHTML', tpl.html)}
               disabled={disabled}
-              title={t.label}
+              title={tpl.label}
             >
-              {t.label}
+              {tpl.label}
             </button>
           ))}
           {onOpenLibrary && (
-            <button type="button" className="rte-btn wide lib" onClick={onOpenLibrary} disabled={disabled}>
-              {t('⚖ إدراج نص مادة من المكتبة')}
+            <button type="button" className="rte-btn wide lib" onMouseDown={(e) => e.preventDefault()} onClick={onOpenLibrary} disabled={disabled}>
+              {t('⚖ بحث المكتبة القانونية')}
             </button>
           )}
         </div>
@@ -247,23 +335,34 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(function RichText
         <section
           className="rte-sheet"
           dir="rtl"
-          style={o.paperMode === 'preprinted' ? { paddingTop: `${o.paperMarginMm}mm` } : undefined}
+          style={blank ? { paddingTop: '18mm', paddingBottom: '18mm' } : undefined}
         >
-          {/* أنماط الورقة من نفس مولّد الطباعة (مقيّدة داخل .rte-sheet) — لا نسخة مكررة في styles.css */}
           <style>{letterheadSheetCss({ template: o.template, font: fontName, scope: '.rte-sheet' })}</style>
-          <OfficialLetterhead office={o} reference={reference} date={date || undefined} font={fontName} />
+          {!blank && <style>{OFFICIAL_HEADER_CSS}</style>}
+          {letterheadMode === 'official' ? (
+            <div dangerouslySetInnerHTML={{ __html: officialHeaderHtml({ court, reference, date }) }} />
+          ) : blank ? null : (
+            <OfficialLetterhead office={o} reference={reference} date={date || undefined} font={fontName} />
+          )}
           <div
             ref={bodyRef}
             className="rte-body doc-body"
             dir="rtl"
             contentEditable={!disabled}
             suppressContentEditableWarning
-            onInput={emit}
+            onInput={() => {
+              emit();
+              remember();
+            }}
             onBlur={emit}
+            onKeyUp={remember}
+            onMouseUp={remember}
             style={{ fontFamily: `'${fontName}', Amiri, serif`, lineHeight }}
-            data-placeholder="اكتب العريضة هنا، أو أدرج قالبًا من الشريط أعلاه…"
+            data-placeholder="اكتب العريضة هنا… استخدم شريط الأدوات للتنسيق، أو أدرج مادة من المكتبة."
           />
-          <div dangerouslySetInnerHTML={{ __html: letterheadFooterHtml(o, { pageLabel: false }) }} />
+          {!blank && (
+            <div dangerouslySetInnerHTML={{ __html: letterheadFooterHtml(o, { pageLabel: false }) }} />
+          )}
         </section>
       </div>
     </div>

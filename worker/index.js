@@ -15,6 +15,8 @@ import {
   DEFAULT_REMINDER_TEMPLATE,
 } from '../shared/modules.js';
 import { SCHEMA_SQL, ADDITIVE_COLUMNS, ADDITIVE_INDEXES } from './schema.js';
+import { arabicTagged, maxSerial, searchVariants, toLatinDigits, yearPatterns } from './arabic-number.js';
+import { normalizeMinuteLetterhead } from '../shared/minute-letterheads.js';
 import { trialGate } from './trial.js';
 import { buildPdfFromJpegs, jpegSize } from './pdf.js';
 import { handleEstateRoutes } from './estates-extra.js';
@@ -48,6 +50,7 @@ import {
   backfillArchive,
 } from './arc-engine.js';
 import { handleLibraryRoutes, ensureLibSchema } from './library-engine.js';
+import { handleNewsRoutes, ensureNewsSchema } from './news-engine.js';
 import { handleClientRoutes } from './clients-extra.js';
 import { handleAuditRoutes } from './audit-extra.js';
 import { handleReportsRoutes } from './reports-extra.js';
@@ -56,7 +59,15 @@ import { handleDraftRoutes } from './drafts-extra.js';
 import { handleCaseLibraryRoutes } from './cases-library-extra.js';
 import { handleCaseExtraRoutes, nextCaseNumber, nextPoaNumber, nextClientCode } from './cases-extra.js';
 import { handleClientAgencyRoutes } from './client-agencies.js';
+import {
+  archiveClientEntry,
+  ensureClientArcFolder,
+  ensureClientArchiveSchema,
+} from './client-archive.js';
+import { notifyUpload } from './upload-notify.js';
 import { handleSmartRoutes } from './smart-upload.js';
+import { printCaseDocumentsIndex } from './case-index.js';
+import { htmlResponse } from './letterhead.js';
 import { idempotentUploadKey, uploadObjectName } from './uploads.js';
 import {
   COURT_DIRECTORY,
@@ -420,6 +431,7 @@ export async function ensureSchema(env) {
     await ensureEstSchema(env);
     await ensureArcSchema(env);
     await ensureLibSchema(env);
+    await ensureNewsSchema(env);
     await ensureSearchFts(env);
     // مجلد أرشفة تلقائي لكل ملف قائم (قضايا، قسمة وتركات، تحكيم) — مرة واحدة لكل قاعدة
     await backfillArchive(env).catch(() => {});
@@ -528,6 +540,8 @@ function bearerToken(request) {
  * رابط مسرّب إلى وصول دائم.
  */
 const ACCESS_TOKEN_TTL_SECONDS = 10 * 60;
+/* رابط مشاركة محضر مكتوب: أسبوع، ومقصور على مسارات الطباعة فقط. */
+const SHARE_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 const PRINT_ACCESS_PATH = /\/(?:print|voucher|docx|export|approved|cover)(?:\/|$)/i;
 
 /** فئة المسار تُستخرج من المسار نفسه، ولا تُقبل من العميل. */
@@ -740,10 +754,8 @@ export function isScopedStaff(staff) {
 
 export function permsFor(user) {
   const custom = parsePermissions(user.permissions);
-  const modules =
-    !Array.isArray(custom) && Array.isArray(custom.modules) && user.role !== 'admin'
-      ? custom.modules
-      : ROLE_PERMS[user.role] || [];
+  const customModules = !Array.isArray(custom) && Array.isArray(custom.modules) ? custom.modules : null;
+  const modules = user.role !== 'admin' && customModules ? customModules : (ROLE_PERMS[user.role] || []);
   return {
     modules,
     canDelete: canDelete(user),
@@ -1045,21 +1057,14 @@ export function scopeFor(module, staff) {
 /* التهيئة التلقائية عند الإنشاء                                       */
 /* ------------------------------------------------------------------ */
 /**
- * رقم تسلسلي سنوي داخل جدول: PREFIX-YYYY-0001.
- * يُقرأ أعلى رقم مسجّل بنفس البادئة ثم يزيده واحدًا (الجداول صغيرة والعمود نصي).
+ * رقم أرشيف مستندات عربي تسلسلي سنوي: أ-٢٠٢٦-٠٠٠١ بلا حروف لاتينية.
+ * يقرأ أعلى رقم عربي أو قديم بنفس السنة ثم يزيده واحدًا.
  */
 async function nextSequential(env, table, column, prefix, width = 4) {
-  try {
-    const row = await env.DB.prepare(
-      `SELECT MAX(CAST(substr("${column}", ${prefix.length + 1}) AS INTEGER)) AS n
-         FROM "${table}" WHERE "${column}" LIKE ?`
-    )
-      .bind(`${prefix}%`)
-      .first();
-    return `${prefix}${String(Number(row?.n || 0) + 1).padStart(width, '0')}`;
-  } catch {
-    return `${prefix}${String(Date.now()).slice(-width)}`;
-  }
+  const year = new Date().getFullYear();
+  const patterns = yearPatterns(year);
+  const next = (await maxSerial(env, table, column, patterns)) + 1;
+  return arabicTagged('أ', year, next, width);
 }
 
 const ARCHIVE_FILE_TYPES = new Set(['قضية منتهية', 'حكم', 'عقد', 'استشارة', 'مراسلة', 'أخرى']);
@@ -1072,14 +1077,13 @@ const ARCHIVE_FILE_TYPES = new Set(['قضية منتهية', 'حكم', 'عقد',
 async function archiveCaseDocument(env, user, caseRow, doc) {
   if (!caseRow || !doc?.key) return null;
   const year = new Date().getFullYear();
-  const prefix = `ARC-${year}-`;
-  let archiveNo = await nextSequential(env, 'archive_documents', 'archive_no', prefix, 4);
+  let archiveNo = await nextSequential(env, 'archive_documents', 'archive_no', '', 4);
   for (let attempt = 0; attempt < 50; attempt += 1) {
     const clash = await env.DB.prepare('SELECT id FROM archive_documents WHERE barcode = ? OR archive_no = ?')
-      .bind(`WHB-${archiveNo}`, archiveNo)
+      .bind(archiveNo, archiveNo)
       .first();
     if (!clash) break;
-    archiveNo = `${prefix}${String(Number(archiveNo.slice(prefix.length)) + 1).padStart(4, '0')}`;
+    archiveNo = arabicTagged('أ', year, Number(toLatinDigits(archiveNo).split('-').pop() || 0) + 1, 4);
   }
   const last = await env.DB.prepare('SELECT MAX(case_file_order) AS n FROM archive_documents WHERE court_case_no = ?')
     .bind(String(caseRow.case_number || ''))
@@ -1101,7 +1105,7 @@ async function archiveCaseDocument(env, user, caseRow, doc) {
       year,
       type,
       'أرشيف قضايا',
-      `WHB-${archiveNo}`,
+      archiveNo,
       archiveNo,
       caseRow.case_number || null,
       caseRow.court || null,
@@ -1120,7 +1124,7 @@ async function archiveCaseDocument(env, user, caseRow, doc) {
       order
     )
     .run();
-  return { id, archive_no: archiveNo, barcode: `WHB-${archiveNo}`, case_file_order: order };
+  return { id, archive_no: archiveNo, barcode: archiveNo, case_file_order: order };
 }
 
 async function autofill(env, module, values, staff) {
@@ -1149,20 +1153,19 @@ async function autofill(env, module, values, staff) {
       if (!values.mime) values.mime = 'application/octet-stream';
       break;
     case 'archive': {
-      // رقم الأرشيف يُولَّد تلقائيًا بتسلسل سنوي، والباركود مشتق منه (فريد)
+      // رقم الأرشيف عربي تسلسلي سنوي، والباركود هو الرقم نفسه
       if (!values.archive_no) {
-        const prefix = `ARC-${year}-`;
-        let candidate = await nextSequential(env, 'archive_documents', 'archive_no', prefix, 4);
+        let candidate = await nextSequential(env, 'archive_documents', 'archive_no', '', 4);
         for (let attempt = 0; attempt < 50; attempt += 1) {
           const clash = await env.DB.prepare('SELECT id FROM archive_documents WHERE barcode = ?')
-            .bind(`WHB-${candidate}`)
+            .bind(candidate)
             .first();
           if (!clash) break;
-          candidate = `${prefix}${String(Number(candidate.slice(prefix.length)) + 1).padStart(4, '0')}`;
+          candidate = arabicTagged('أ', year, Number(toLatinDigits(candidate).split('-').pop() || 0) + 1, 4);
         }
         values.archive_no = candidate;
       }
-      if (!values.barcode) values.barcode = `WHB-${values.archive_no}`;
+      if (!values.barcode) values.barcode = values.archive_no;
       if (!values.year) values.year = year;
       values.added_at = nowIso();
       break;
@@ -1372,6 +1375,7 @@ async function readOfficeSettings(env) {
     letterhead:
       [resolvedName, String(letter.department || '').trim()].filter(Boolean).join(' — ') || 'مكتب المحاماة',
     logo_key: letter.logoKey || '',
+    minute_default_letterhead: normalizeMinuteLetterhead(map.minute_default_letterhead),
     ...officeLinks,
     brand_name: BRAND.full,
     brand_tagline: BRAND.tagline,
@@ -2592,8 +2596,13 @@ async function handleApi(request, env, url) {
     const path = normalizeAccessPath(body.path);
     const scope = path ? accessScopeForPath(path) : null;
     if (!path || !scope) return err('مسار الرمز غير مسموح', 400);
+    const share = body.share === true;
+    if (share && !/(?:^|\/)print(?:\/|$)/.test(path.split('?')[0])) {
+      return err('المشاركة متاحة لروابط الطباعة فقط', 400);
+    }
+    const ttl = share ? SHARE_TOKEN_TTL_SECONDS : ACCESS_TOKEN_TTL_SECONDS;
     const token = b64(crypto.getRandomValues(new Uint8Array(32)), true);
-    const expiresAt = new Date(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString();
+    const expiresAt = new Date(Date.now() + ttl * 1000).toISOString();
     try {
       // تنظيف الرموز المنتهية لا يوقف إصدار رمز جديد إن فشل.
       await env.DB.prepare('DELETE FROM access_tokens WHERE expires_at <= ?').bind(nowIso()).run();
@@ -2606,11 +2615,34 @@ async function handleApi(request, env, url) {
       console.error('access token issue failed', e && e.message ? e.message : e);
       return err('تعذّر إصدار رمز الوصول', 500);
     }
-    return json({ token, scope, path, expires_at: expiresAt, ttl_seconds: ACCESS_TOKEN_TTL_SECONDS });
+    return json({ token, scope, path, expires_at: expiresAt, ttl_seconds: ttl });
   }
 
   /* ---- إعدادات المكتب ---- */
   if (path === '/api/settings' && method === 'GET') return json(await readOfficeSettings(env));
+
+  /* القالب المفضل للمحاضر: يُقرأ قبل فتح نافذة التوليد ويُحفظ بنقرة واحدة */
+  if (path === '/api/settings/minute-default' && method === 'GET') {
+    const row = await env.DB.prepare(
+      "SELECT setting_value FROM office_settings WHERE setting_key = 'minute_default_letterhead'"
+    ).first();
+    return json({ letterhead: normalizeMinuteLetterhead(row?.setting_value) });
+  }
+
+  if (path === '/api/settings/minute-default' && method === 'PATCH') {
+    if (!perms.canWrite('settings')) return err('لا تملك صلاحية تعديل الإعدادات', 403);
+    if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
+    const body = await request.json().catch(() => ({}));
+    const letterhead = normalizeMinuteLetterhead(body.letterhead);
+    await env.DB.prepare(
+      `INSERT INTO office_settings (setting_key, setting_value, updated_by, updated_at) VALUES ('minute_default_letterhead', ?, ?, ?)
+       ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value,
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`
+    )
+      .bind(letterhead, user.id, nowIso())
+      .run();
+    return json({ ok: true, letterhead });
+  }
 
   if (path === '/api/settings' && method === 'PATCH') {
     if (!perms.canWrite('settings')) return err('لا تملك صلاحية تعديل الإعدادات', 403);
@@ -3099,7 +3131,8 @@ async function handleApi(request, env, url) {
   /* ---- تطبيق المحامين / الجوال — حسب الدور ---- */
   if (path === '/api/mobile' && method === 'GET') {
     const MOBILE_ROLES = ['admin', 'lawyer', 'trainee', 'accountant', 'clerk', 'divider', 'adel', 'surveyor', 'appraiser'];
-    const MOBILE_FIELD_ROLES = ['clerk', 'divider', 'adel', 'surveyor', 'appraiser'];
+    /* أمين السر ليس ميدانيًا فقط: يرى الجلسات ويفتح أي قضية، مع ملفات التركة المكلّف بها */
+    const MOBILE_FIELD_ROLES = ['divider', 'adel', 'surveyor', 'appraiser'];
     if (!MOBILE_ROLES.includes(user.role)) {
       return err('تطبيق المحامين غير متاح لهذا الدور', 403);
     }
@@ -3190,13 +3223,14 @@ async function handleApi(request, env, url) {
         },
       });
     }
-    // المدير فقط يرى كل القضايا؛ المحامي والمتدرب والمحاسب محصورون بما أُسند إليهم
-    const elevatedRole = user.role === 'admin';
+    // المدير وأمين السر يريان كل القضايا؛ المحامي والمتدرب محصوران بما أُسند إليهما
+    const elevatedRole = user.role === 'admin' || user.role === 'clerk';
     const lawyerScope = elevatedRole ? '' : ' AND c.assigned_lawyer_id = ?';
     const lawyerParams = elevatedRole ? [] : [user.id];
 
     const bagSelect = `h.id, h.date, h.time, h.status, h.decision, h.next_date,
               h.attend_code, h.attendees, h.minutes_key, h.minutes_name, h.minutes_uploaded_at,
+              h.minutes_uploader_role, mu.name AS minutes_uploader_name,
               h.office_commitments, h.opponent_commitments, h.manager_instructions,
               COALESCE(NULLIF(h.prev_decision, ''),
                 (SELECT h2.decision FROM hearings h2
@@ -3212,6 +3246,7 @@ async function handleApi(request, env, url) {
          JOIN cases c ON c.id = h.case_id
          LEFT JOIN clients cl ON cl.id = c.client_id
          LEFT JOIN users u ON u.id = c.assigned_lawyer_id
+         LEFT JOIN users mu ON mu.id = h.minutes_uploaded_by
         WHERE substr(h.date, 1, 10) = ?${lawyerScope}
         ORDER BY h.time ASC`
     )
@@ -3224,6 +3259,7 @@ async function handleApi(request, env, url) {
          JOIN cases c ON c.id = h.case_id
          LEFT JOIN clients cl ON cl.id = c.client_id
          LEFT JOIN users u ON u.id = c.assigned_lawyer_id
+         LEFT JOIN users mu ON mu.id = h.minutes_uploaded_by
         WHERE substr(h.date, 1, 10) > ? AND substr(h.date, 1, 10) <= ?
           AND h.status NOT IN ('منعقدة','ملغاة')${lawyerScope}
         ORDER BY h.date ASC, h.time ASC LIMIT 30`
@@ -3291,6 +3327,35 @@ async function handleApi(request, env, url) {
       .bind(...(elevatedRole ? [] : [user.id]))
       .all();
 
+    /* أمين السر: ملفات التركة المكلّف بها وجلسات التحكيم المكلّف بها مع الجلسات العادية */
+    let clerkEstate = [];
+    let clerkArb = [];
+    if (user.role === 'clerk') {
+      const est = await env.DB.prepare(
+        `SELECT c.id, c.case_no, c.subject, c.status, c.deceased_name, c.opened_at
+           FROM est_cases c
+          WHERE EXISTS (SELECT 1 FROM est_case_assignments a WHERE a.case_id = c.id AND a.user_id = ?)
+             OR EXISTS (SELECT 1 FROM est_experts e WHERE e.case_id = c.id
+                         AND (lower(COALESCE(e.username,'')) = lower(?) OR e.name = ?))
+          ORDER BY c.opened_at DESC LIMIT 50`
+      )
+        .bind(user.id, user.username || '', user.name || '')
+        .all();
+      clerkEstate = est.results || [];
+      await ensureArbAssignmentSchema(env);
+      const arb = await env.DB.prepare(
+        `SELECT s.id, s.minute_no, s.seq, s.session_date, s.session_time, s.place, s.status,
+                c.id AS case_id, c.case_no, c.subject
+           FROM arb_session_assignments a
+           JOIN arb_sessions s ON s.id = a.session_id
+           JOIN arb_cases c ON c.id = s.case_id
+          WHERE a.user_id = ?
+          ORDER BY s.session_date DESC, s.seq DESC LIMIT 100`
+      )
+        .bind(user.id)
+        .all();
+      clerkArb = arb.results || [];
+    }
     const taskList = tasks.results || [];
     const bagFor = (h) => ({
       ...h,
@@ -3311,6 +3376,8 @@ async function handleApi(request, env, url) {
       clients: mobileClients.results || [],
       tasks: tasks.results || [],
       drafts,
+      estate_cases: clerkEstate,
+      arb_sessions: clerkArb,
       stats: {
         hearings_today: todayHearings.length,
         open_cases: (cases.results || []).length,
@@ -3326,15 +3393,17 @@ async function handleApi(request, env, url) {
     if (!sameOrigin(request)) return err('طلب غير مسموح', 403);
     if (!env.FILES) return err('مخزن الملفات غير مربوط (FILES)', 500);
     const hearing = await env.DB.prepare(
-      `SELECT h.id, h.case_id, c.assigned_lawyer_id, c.case_number FROM hearings h
+      `SELECT h.id, h.case_id, h.date, c.assigned_lawyer_id, c.case_number, c.subject FROM hearings h
          JOIN cases c ON c.id = h.case_id WHERE h.id = ?`
     )
       .bind(seg[2])
       .first();
     if (!hearing) return err('الجلسة غير موجودة', 404);
-    // المحامي والمتدرب لا يرفعان محضرًا إلا لجلسة قضية مسندة إليهما
-    if (user.role !== 'admin' && hearing.assigned_lawyer_id !== user.id) {
-      return err('هذه الجلسة ليست ضمن قضاياك', 403);
+    /* المحامي والمتدرب: جلسات قضاياهم. السكرتير/أمين السر: أي جلسة في المكتب. */
+    const minuteAllowed =
+      user.role === 'admin' || user.role === 'clerk' || hearing.assigned_lawyer_id === user.id;
+    if (!minuteAllowed) {
+      return err('هذه الجلسة ليست ضمن قضاياك — رفع المحاضر متاح للمحامي المكلف والمتدرب والسكرتير', 403);
     }
     const form = await request.formData();
     const file = form.get('file');
@@ -3348,9 +3417,19 @@ async function handleApi(request, env, url) {
       customMetadata: { uploadedBy: user.id, hearingId: hearing.id },
     });
     await env.DB.prepare(
-      `UPDATE hearings SET minutes_key = ?, minutes_name = ?, minutes_mime = ?, minutes_size = ?, minutes_uploaded_at = ? WHERE id = ?`
+      `UPDATE hearings SET minutes_key = ?, minutes_name = ?, minutes_mime = ?, minutes_size = ?, minutes_uploaded_at = ?,
+         minutes_uploaded_by = ?, minutes_uploader_role = ? WHERE id = ?`
     )
-      .bind(key, file.name || name, file.type || 'application/pdf', file.size, nowIso(), hearing.id)
+      .bind(
+        key,
+        file.name || name,
+        file.type || 'application/pdf',
+        file.size,
+        nowIso(),
+        user.id,
+        user.role || '',
+        hearing.id
+      )
       .run();
     const summary = form.get('decision');
     if (summary && typeof summary === 'string') {
@@ -3365,6 +3444,15 @@ async function handleApi(request, env, url) {
       before: beforeHearing,
       after: afterHearing,
     });
+    /* إشعار فوري للمدير والمحامي المسؤول عند رفع المحضر من السكرتير/أمين السر */
+    if (user.role === 'clerk') {
+      await notifyUpload(env, user, {
+        title: `محضر جلسة جديد للقضية ${hearing.case_number}`,
+        detail: `${hearing.subject || ''} — جلسة ${hearing.date || ''}`.trim(),
+        caseId: hearing.case_id,
+        lawyerId: hearing.assigned_lawyer_id,
+      });
+    }
     return json({ ok: true, key, hearing_id: hearing.id, case_number: hearing.case_number });
   }
 
@@ -3596,7 +3684,9 @@ async function handleApi(request, env, url) {
 
     /* ربط المحضر بملف الموكل والقضية */
     let documentId = null;
+    let documentTitle = '';
     if (pdfKey) {
+      documentTitle = `محضر جلسة ${hearingDate} — ${caseRow.case_number}`.slice(0, 200);
       documentId = uuid();
       await env.DB.prepare(
         `INSERT INTO case_documents
@@ -3608,7 +3698,7 @@ async function handleApi(request, env, url) {
           caseRow.id,
           caseRow.client_id,
           'محضر',
-          `محضر جلسة ${hearingDate} — ${caseRow.case_number}`.slice(0, 200),
+          documentTitle,
           `مستورد من حزمة جلسة مشفّرة (.whbsync) — معرّف الحزمة ${packageId}`.slice(0, 500),
           pdfKey,
           pdfName,
@@ -3633,6 +3723,20 @@ async function handleApi(request, env, url) {
     await env.DB.prepare('UPDATE sync_imports SET document_id = ?, pdf_key = ? WHERE package_id = ?')
       .bind(documentId, pdfKey, packageId)
       .run();
+    if (documentId && caseRow.client_id) {
+      await archiveClientEntry(env, user, {
+        clientId: caseRow.client_id,
+        kind: 'minute',
+        refId: documentId,
+        title: documentTitle,
+        caseNumber: caseRow.case_number,
+        happenedAt: hearingDate,
+        fileKey: pdfKey,
+        fileName: pdfName,
+        fileMime: 'application/pdf',
+        fileSize: pdfSize,
+      }).catch(() => null);
+    }
 
     await auditChange(env, user, {
       table: 'hearings',
@@ -3967,28 +4071,43 @@ async function handleApi(request, env, url) {
 
   /* ---- لوحة التحكم ---- */
   if (path === '/api/dashboard' && method === 'GET') {
+    const perms = permsFor(user);
+    const modules = perms?.modules || [];
+    const allow = (m) => modules.includes(m) || user.role === 'admin';
+    const allowCases = allow('cases');
+    const allowClients = allow('clients');
+    const allowHearings = allow('hearings');
+    const allowTasks = allow('tasks');
+    const allowEstates = allow('estates');
+    const allowFinance = allow('finance');
     const scoped = scopeFor('cases', user);
-    const cases = await env.DB.prepare(
-      `SELECT COUNT(*) AS total,
-              SUM(CASE WHEN status IN ('منتهية','مؤرشفة') THEN 0 ELSE 1 END) AS active
-         FROM cases WHERE 1=1${scoped.sql}`
-    )
-      .bind(...scoped.params)
-      .first();
+    const cases = allowCases
+      ? await env.DB.prepare(
+          `SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN status IN ('منتهية','مؤرشفة') THEN 0 ELSE 1 END) AS active
+             FROM cases WHERE 1=1${scoped.sql}`
+        )
+          .bind(...scoped.params)
+          .first()
+      : { total: 0, active: 0 };
     const clientScope = scopeFor('clients', user);
-    const clients = await env.DB.prepare(`SELECT COUNT(*) AS total FROM clients WHERE 1=1${clientScope.sql}`)
-      .bind(...clientScope.params)
-      .first();
+    const clients = allowClients
+      ? await env.DB.prepare(`SELECT COUNT(*) AS total FROM clients WHERE 1=1${clientScope.sql}`)
+          .bind(...clientScope.params)
+          .first()
+      : { total: 0 };
     const dashScope = isScopedStaff(user) ? ' AND c.assigned_lawyer_id = ?' : '';
-    const hearings = await env.DB.prepare(
-      `SELECT h.id, h.date, h.time, h.status, h.decision,
-              c.subject AS case_subject, c.case_number, c.court
-         FROM hearings h LEFT JOIN cases c ON c.id = h.case_id
-        WHERE h.date >= date('now')${dashScope} ORDER BY h.date ASC LIMIT 8`
-    )
-      .bind(...(isScopedStaff(user) ? [user.id] : []))
-      .all();
-    const showFinance = canViewFinance(user);
+    const hearings = allowHearings
+      ? await env.DB.prepare(
+          `SELECT h.id, h.date, h.time, h.status, h.decision,
+                  c.subject AS case_subject, c.case_number, c.court
+             FROM hearings h LEFT JOIN cases c ON c.id = h.case_id
+            WHERE h.date >= date('now')${dashScope} ORDER BY h.date ASC LIMIT 8`
+        )
+          .bind(...(isScopedStaff(user) ? [user.id] : []))
+          .all()
+      : { results: [] };
+    const showFinance = canViewFinance(user) && allowFinance;
     let finance = null;
     let financeMonthly = null;
     if (showFinance) {
@@ -4066,31 +4185,38 @@ async function handleApi(request, env, url) {
     };
     }
     const dashTaskScope = isScopedStaff(user) ? ' AND (assignee = ? OR assignee IS NULL)' : '';
-    const tasks = await env.DB.prepare(
-      `SELECT id, title, due, priority, done FROM tasks WHERE done = 0${dashTaskScope} ORDER BY (due IS NULL), due ASC LIMIT 8`
-    )
-      .bind(...(isScopedStaff(user) ? [user.id] : []))
-      .all();
-    const estates = await env.DB.prepare(
-      `SELECT COUNT(*) AS total FROM estate_cases WHERE status != 'منتهي'`
-    ).first();
+    const tasks = allowTasks
+      ? await env.DB.prepare(
+          `SELECT id, title, due, priority, done FROM tasks WHERE done = 0${dashTaskScope} ORDER BY (due IS NULL), due ASC LIMIT 8`
+        )
+          .bind(...(isScopedStaff(user) ? [user.id] : []))
+          .all()
+      : { results: [] };
+    const estates = allowEstates
+      ? await env.DB.prepare(`SELECT COUNT(*) AS total FROM estate_cases WHERE status != 'منتهي'`).first()
+      : { total: 0 };
 
     // بيانات المخططات — بنفس عزل القضايا المطبّق في الإحصاءات
-    const byType = await env.DB.prepare(
-      `SELECT COALESCE(NULLIF(type,''),'غير محدد') AS label, COUNT(*) AS value
-         FROM cases WHERE 1=1${scoped.sql}
-        GROUP BY label ORDER BY value DESC LIMIT 8`
-    )
-      .bind(...scoped.params)
-      .all();
-    const openedMonthly = await env.DB.prepare(
-      `SELECT substr(opened_at,1,7) AS month, COUNT(*) AS value
-         FROM cases
-        WHERE opened_at IS NOT NULL AND opened_at >= date('now','-5 months','start of month')${scoped.sql}
-        GROUP BY month ORDER BY month ASC`
-    )
-      .bind(...scoped.params)
-      .all();
+        const byType = allowCases
+      ? await env.DB.prepare(
+          `SELECT COALESCE(NULLIF(type,''),'غير محدد') AS label, COUNT(*) AS value
+             FROM cases WHERE 1=1${scoped.sql}
+            GROUP BY label ORDER BY value DESC LIMIT 8`
+        )
+          .bind(...scoped.params)
+          .all()
+      : { results: [] };
+    const openedMonthly = allowCases
+      ? await env.DB.prepare(
+          `SELECT substr(opened_at,1,7) AS month, COUNT(*) AS value
+             FROM cases
+
+            WHERE opened_at IS NOT NULL AND opened_at >= date('now','-5 months','start of month')${scoped.sql}
+            GROUP BY month ORDER BY month ASC`
+        )
+          .bind(...scoped.params)
+          .all()
+      : { results: [] };
     // نملأ الأشهر الفارغة حتى يكون للمخطط ستة أعمدة ثابتة
     const caseMonths = [];
     for (let back = 5; back >= 0; back -= 1) {
@@ -4101,13 +4227,15 @@ async function handleApi(request, env, url) {
       const row = (openedMonthly.results || []).find((r) => String(r.month) === month);
       caseMonths.push({ month, value: Number(row?.value || 0) });
     }
-    const tasksStats = await env.DB.prepare(
-      `SELECT SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END) AS done,
-              SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END) AS open
-         FROM tasks WHERE 1=1${dashTaskScope}`
-    )
-      .bind(...(isScopedStaff(user) ? [user.id] : []))
-      .first();
+    const tasksStats = allowTasks
+      ? await env.DB.prepare(
+          `SELECT SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END) AS done,
+                  SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END) AS open
+             FROM tasks WHERE 1=1${dashTaskScope}`
+        )
+          .bind(...(isScopedStaff(user) ? [user.id] : []))
+          .first()
+      : { open: 0, done: 0 };
 
     return json({
       cases: { total: cases?.total || 0, active: cases?.active || 0 },
@@ -4202,7 +4330,7 @@ async function handleApi(request, env, url) {
     const owner =
       kind === 'cases'
         ? await env.DB.prepare(
-            `SELECT c.id, c.case_number, c.court, c.opponent_name, c.client_id, cl.name AS client_name
+            `SELECT c.id, c.case_number, c.court, c.opponent_name, c.client_id, c.assigned_lawyer_id, cl.name AS client_name
                FROM cases c LEFT JOIN clients cl ON cl.id = c.client_id
               WHERE c.id = ?${isScopedStaff(user) ? ' AND c.assigned_lawyer_id = ?' : ''}`
           )
@@ -4215,6 +4343,15 @@ async function handleApi(request, env, url) {
             .first();
     if (!owner) return err(kind === 'cases' ? 'القضية غير موجودة أو خارج نطاق صلاحيتك' : 'الموكل غير موجود أو خارج نطاق صلاحيتك', 404);
 
+    /* كشف محتويات مستندات القضية — ورقة مرقمة بصفة الطرف والترتيب */
+    if (method === 'GET' && (seg[4] === 'print' || seg[4] === 'index') && kind === 'cases') {
+      const html = await printCaseDocumentsIndex(env, ownerId, user, {
+        party: String(new URL(request.url).searchParams.get('party') || '').toLowerCase(),
+      });
+      if (!html) return err('القضية غير موجودة أو خارج نطاق صلاحيتك', 404);
+      return htmlResponse(html);
+    }
+
     if (method === 'GET') {
       const table = kind === 'cases' ? 'case_documents' : 'client_documents';
       const col = kind === 'cases' ? 'case_id' : 'client_id';
@@ -4223,17 +4360,23 @@ async function handleApi(request, env, url) {
           ? await env.DB.prepare(
               `SELECT d.id, d.title, d.description, d.category, d.file_key, d.file_name, d.mime, d.size, d.created_at,
                       d.party, d.doc_seq, d.session_date, d.ocr_status,
+                      d.uploaded_by, u.name AS uploaded_by_name,
+                      COALESCE(d.uploader_role, u.role) AS uploaded_by_role,
                       a.archive_no, a.barcode, a.case_file_order
                  FROM case_documents d
                  LEFT JOIN archive_documents a ON a.file_key = d.file_key
+                 LEFT JOIN users u ON u.id = d.uploaded_by
                 WHERE d.case_id = ?
                 ORDER BY COALESCE(a.case_file_order, 999999) ASC, d.created_at ASC LIMIT 200`
             )
               .bind(ownerId)
               .all()
           : await env.DB.prepare(
-              `SELECT id, title, category, file_key, file_name, mime, size, created_at
-                 FROM client_documents WHERE client_id = ? ORDER BY created_at DESC LIMIT 200`
+              `SELECT d.id, d.title, d.category, d.file_key, d.file_name, d.mime, d.size, d.created_at,
+                      d.uploaded_by, u.name AS uploaded_by_name,
+                      COALESCE(d.uploader_role, u.role) AS uploaded_by_role
+                 FROM client_documents d LEFT JOIN users u ON u.id = d.uploaded_by
+                WHERE d.client_id = ? ORDER BY d.created_at DESC LIMIT 200`
             )
               .bind(ownerId)
               .all();
@@ -4252,6 +4395,16 @@ async function handleApi(request, env, url) {
       const createdAt = nowIso();
       const fallbackCategory = kind === 'cases' ? 'أوليات' : 'أخرى';
       const saved = [];
+      const requestedParty = String(body.party || '').toLowerCase();
+      const party = ['client', 'opponent', 'court'].includes(requestedParty) ? requestedParty : 'client';
+      const sessionDate = String(body.session_date || '').slice(0, 10) || null;
+      let docSeq = Number(
+        (
+          await env.DB.prepare('SELECT COALESCE(MAX(doc_seq), 0) AS n FROM case_documents WHERE case_id = ? AND party = ?')
+            .bind(owner.id, party)
+            .first()
+        )?.n || 0
+      );
 
       for (const f of files) {
         const key = typeof f?.key === 'string' ? f.key : '';
@@ -4275,10 +4428,12 @@ async function handleApi(request, env, url) {
         let archived = null;
 
         if (kind === 'cases') {
+          docSeq += 1;
           await env.DB.prepare(
             `INSERT INTO case_documents
-               (id, case_id, client_id, category, title, description, file_key, file_name, mime, size, uploaded_by, created_at, review_status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+               (id, case_id, client_id, category, title, description, file_key, file_name, mime, size,
+                uploaded_by, uploader_role, created_at, review_status, party, doc_seq, session_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
             .bind(
               id,
@@ -4292,8 +4447,12 @@ async function handleApi(request, env, url) {
               mime,
               size,
               user.id,
+              user.role || '',
               createdAt,
-              user.role === 'trainee' ? 'قيد المراجعة' : 'معتمد'
+              user.role === 'trainee' ? 'قيد المراجعة' : 'معتمد',
+              party,
+              docSeq,
+              sessionDate
             )
             .run();
           // أرشفة تلقائية في الأرشيف وملف القضية برقم متسلسل وترتيب
@@ -4308,13 +4467,38 @@ async function handleApi(request, env, url) {
             console.error('archive index failed', e && e.message ? e.message : e);
             return null;
           });
+          if (owner.client_id) {
+            await archiveClientEntry(env, user, {
+              clientId: owner.client_id,
+              kind: 'document',
+              refId: id,
+              title,
+              caseNumber: owner.case_number,
+              happenedAt: createdAt,
+              fileKey: key,
+              fileName: name,
+              fileMime: mime,
+              fileSize: size,
+            }).catch(() => null);
+          }
         } else {
           await env.DB.prepare(
-            `INSERT INTO client_documents (id, client_id, category, title, file_key, file_name, mime, size, uploaded_by, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO client_documents (id, client_id, category, title, file_key, file_name, mime, size, uploaded_by, uploader_role, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-            .bind(id, owner.id, category, title, key, name, mime, size, user.id, createdAt)
+            .bind(id, owner.id, category, title, key, name, mime, size, user.id, user.role || '', createdAt)
             .run();
+          await archiveClientEntry(env, user, {
+            clientId: owner.id,
+            kind: 'document',
+            refId: id,
+            title,
+            happenedAt: createdAt,
+            fileKey: key,
+            fileName: name,
+            fileMime: mime,
+            fileSize: size,
+          }).catch(() => null);
         }
 
         if (kind === 'cases') {
@@ -4357,6 +4541,15 @@ async function handleApi(request, env, url) {
       }
 
       if (!saved.length) return err('لا توجد ملفات صالحة — أعد رفع الملفات مرة أخرى');
+      /* إشعار المدير والمحامي المسؤول عند رفع السكرتير مرفقات قضية */
+      if (user.role === 'clerk' && kind === 'cases') {
+        await notifyUpload(env, user, {
+          title: `مرفقات جديدة للقضية ${owner.case_number || ''}`.trim(),
+          detail: saved.map((s) => s.title).slice(0, 3).join('، '),
+          caseId: owner.id,
+          lawyerId: owner.assigned_lawyer_id,
+        });
+      }
       return json({ ok: true, added: saved.length, items: saved }, 201);
     }
 
@@ -4917,6 +5110,10 @@ async function handleApi(request, env, url) {
   const libraryResponse = await handleLibraryRoutes({ request, env, method, seg, user, perms, sameOrigin });
   if (libraryResponse) return libraryResponse;
 
+  /* ---- الأخبار والتعميمات القضائية وإدارة مصادر المزامنة ---- */
+  const newsResponse = await handleNewsRoutes({ request, env, method, seg, user, perms, sameOrigin });
+  if (newsResponse) return newsResponse;
+
   /* ---- منظومة القسمة والتركات المستقلة: ملفات/هيئة/ورثة/أصول/مسح/جلسات/حوافظ/فروز ---- */
   const estEngineResponse = await handleEstRoutes({ request, env, method, seg, user, perms, sameOrigin });
   if (estEngineResponse) {
@@ -5021,8 +5218,8 @@ async function handleApi(request, env, url) {
   if (path === '/api/archive/number-preview' && method === 'GET') {
     if (!perms.canWrite('archive')) return err('لا تملك صلاحية الوصول إلى الأرشيف', 403);
     const year = new Date().getFullYear();
-    const archiveNo = await nextSequential(env, 'archive_documents', 'archive_no', `ARC-${year}-`, 4);
-    return json({ year, archive_no: archiveNo, barcode: `WHB-${archiveNo}` });
+    const archiveNo = await nextSequential(env, 'archive_documents', 'archive_no', '', 4);
+    return json({ year, archive_no: archiveNo, barcode: archiveNo });
   }
 
   /* ---- الموارد العامة (CRUD) ---- */
@@ -5072,8 +5269,12 @@ async function handleApi(request, env, url) {
             clauses.push(`rowid IN (SELECT rowid FROM "${ftsTable}" WHERE "${ftsTable}" MATCH ?)`);
             params.push(match);
           } else {
-            clauses.push('(' + searchCols.map((c) => `"${c}" LIKE ?`).join(' OR ') + ')');
-            for (const _ of searchCols) params.push(`%${search}%`);
+            // يقبل الباحث الأرقام العربية أو اللاتينية لأرقام القضايا والتوكيلات
+            const groups = searchVariants(search).map(() => '(' + searchCols.map((c) => `"${c}" LIKE ?`).join(' OR ') + ')');
+            clauses.push('(' + groups.join(' OR ') + ')');
+            for (const variant of searchVariants(search)) {
+              for (const _ of searchCols) params.push(`%${variant}%`);
+            }
           }
         }
         const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : ' WHERE 1=1';
@@ -5082,7 +5283,7 @@ async function handleApi(request, env, url) {
 
       let filter = buildWhere(false);
       let libraryTotal = null;
-      if (search && ftsIndex && ftsReady.has(moduleKey)) {
+      if (search && !/[0-9\u0660-\u0669\u06f0-\u06f9]/.test(search) && ftsIndex && ftsReady.has(moduleKey)) {
         // نجرب FTS5 أولًا؛ أي خطأ في استعلام البحث يعود إلى LIKE بدل تعطيل الوحدة
         const ftsFilter = buildWhere(true, ftsIndex.table);
         try {
@@ -5195,6 +5396,7 @@ async function handleApi(request, env, url) {
         if (moduleKey === 'documents') {
           values.client_id = c.client_id;
           values.uploaded_by = user.id;
+          values.uploader_role = user.role || '';
         }
       }
 
@@ -5292,6 +5494,36 @@ async function handleApi(request, env, url) {
         });
       }
       if (moduleKey === 'hearings') await syncNextHearing(env, payload.case_id);
+      /* ملف الموكل الموحّد: المجلد الرئيسي والأحداث المرتبطة به */
+      try {
+        if (moduleKey === 'clients') {
+          await ensureClientArcFolder(env, user, created);
+        } else if (moduleKey === 'cases' && payload.client_id) {
+          await archiveClientEntry(env, user, {
+            clientId: payload.client_id,
+            kind: 'case',
+            refId: payload.id,
+            title: `قضية ${payload.case_number || ''} — ${payload.subject || ''}`.trim(),
+            caseNumber: payload.case_number,
+            happenedAt: payload.opened_at || payload.created_at,
+          });
+        } else if (moduleKey === 'documents' && payload.client_id) {
+          await archiveClientEntry(env, user, {
+            clientId: payload.client_id,
+            kind: 'document',
+            refId: payload.id,
+            title: payload.title || payload.file_name || 'مستند',
+            caseNumber: payload.case_number,
+            happenedAt: payload.created_at,
+            fileKey: payload.file_key,
+            fileName: payload.file_name,
+            fileMime: payload.mime,
+            fileSize: payload.size,
+          });
+        }
+      } catch (e) {
+        console.error('client archive failed', e && e.message ? e.message : e);
+      }
       /* مجلد الأرشيف الذكي يُنشأ تلقائيًا مع أول حفظ للقضية أو أول مستند/محضر */
       if (moduleKey === 'cases') await ensureArcFolder(env, user, payload.id);
       else if (moduleKey === 'estates') await ensureLegacyEstateArcFolder(env, user, payload.id);

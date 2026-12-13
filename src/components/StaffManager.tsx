@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, KeyRound, Pencil, RefreshCw, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
-import { getOfficeTunnelUrl } from '../lib/connection';
 import { MODULES, ROLE_LABELS, ROLE_PERMS } from '../../shared/modules.js';
 
 type StaffRow = {
@@ -57,21 +56,6 @@ const ROLE_ICONS: Record<string, string> = {
   appraiser: 'ث',
 };
 
-const MODULE_LABELS: Record<string, string> = {
-  clients: 'الموكلون',
-  cases: 'القضايا',
-  hearings: 'الجلسات',
-  documents: 'المستندات',
-  archive: 'الأرشيف',
-  finance: 'المالية',
-  arbitration: 'التحكيم',
-  estates: 'التركات',
-  library: 'المكتبة',
-  tasks: 'المهام',
-  staff: 'الفريق',
-  settings: 'الإعدادات',
-};
-
 function roleModules(role: string): string[] {
   return [...(((ROLE_PERMS as any)[role] || []) as string[])];
 }
@@ -102,8 +86,7 @@ export default function StaffManager() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState('');
-  const [invite, setInvite] = useState<{ name: string; message: string; deep_link: string; web_link: string; username: string; expires_at: string } | null>(null);
-  const [inviteBusy, setInviteBusy] = useState('');
+  const [credentials, setCredentials] = useState<{ name: string; username: string; password: string; message: string } | null>(null);
   const [estateOptions, setEstateOptions] = useState<any[]>([]);
   const [caseOptions, setCaseOptions] = useState<any[]>([]);
   const [arbOptions, setArbOptions] = useState<any[]>([]);
@@ -141,7 +124,7 @@ export default function StaffManager() {
   }, [open]);
 
   const startCreate = () => {
-    setForm({ ...EMPTY, modules: roleModules('lawyer') });
+    setForm({ ...EMPTY, modules: roleModules('lawyer'), password: generatePassword() });
     setOpen(true);
     setNotice('');
     setError('');
@@ -207,33 +190,23 @@ export default function StaffManager() {
         case_ids: form.case_ids,
         arb_session_ids: form.arb_session_ids,
       };
+      if (!form.id && form.password.length < 8) {
+        throw new Error('كلمة المرور 8 أحرف على الأقل — تشاركها مع العضو ليدخل مباشرة');
+      }
       if (form.password) body.password = form.password;
       if (form.id) {
         await api.patch(`/staff/${form.id}`, body);
         setNotice('حُدّثت بيانات الحساب وصلاحياته.');
+        if (form.password) showCredentials(form.name.trim(), form.username.trim(), form.password);
         setOpen(false);
         setForm(EMPTY);
         await load();
       } else {
-        // لا نرسل كلمة مرور عند الإنشاء؛ العضو يضعها بنفسه من دعوة لمرة واحدة.
-        const created = await api.post('/staff', body);
+        await api.post('/staff', body);
         setOpen(false);
+        showCredentials(form.name.trim(), form.username.trim(), form.password);
         setForm(EMPTY);
         await load();
-        const invited = await createInvite({
-          id: created.id,
-          name: form.name.trim(),
-          username: form.username.trim(),
-          role: form.role,
-          active: 1,
-          can_delete: 0,
-          permissions: null,
-        });
-        if (invited) {
-          setNotice('أُنشئ الحساب وجهّزت له دعوة لمرة واحدة. أرسل الرسالة للعضو ليضع كلمة مروره.');
-        } else {
-          setNotice('أُنشئ الحساب، لكن تعذّر تجهيز الدعوة. استخدم زر الدعوة في بطاقة العضو.');
-        }
       }
     } catch (e: any) {
       setError(e.message);
@@ -252,38 +225,16 @@ export default function StaffManager() {
     }
   };
 
-  /** ينشئ رسالة دعوة واتساب: رمز لمرة واحدة + رابط يربط التطبيق بالخادم، بلا كلمة مرور. */
-  const createInvite = async (row: StaffRow): Promise<boolean> => {
-    setInviteBusy(row.id);
-    setError('');
-    try {
-      // عنوان الشبكة المحلية والنفق من خادم المكتب نفسه (إن توفرا)
-      let server = window.location.origin;
-      let tunnel = getOfficeTunnelUrl();
-      let office = '';
-      try {
-        const cfg = await api.get('/mobile/config');
-        if (cfg && cfg.service === 'whb-lex') {
-          server = Array.isArray(cfg.local_urls) && cfg.local_urls[0] ? cfg.local_urls[0] : server;
-          tunnel = cfg.tunnel_url || tunnel;
-          office = cfg.office || '';
-        }
-      } catch {
-        /* خادم مستضاف بلا مسار الشبكة — نكمل بعنوان الصفحة */
-      }
-      const res = await api.post(`/staff/${row.id}/invite`, {
-        server: tunnel || server,
-        tunnel,
-        office,
-      });
-      setInvite({ ...res, name: row.name });
-      return true;
-    } catch (e: any) {
-      setError(e.message || 'تعذر إنشاء رسالة الدعوة');
-      return false;
-    } finally {
-      setInviteBusy('');
-    }
+  /** بيانات الدخول التي يسلّمها المدير للعضو مباشرة: بلا روابط ولا رمز لمرة واحدة. */
+  const showCredentials = (name: string, username: string, password: string) => {
+    const message =
+      `مرحبًا ${name},\n` +
+      `حسابك في نظام المكتب:\n` +
+      `اسم المستخدم: ${username}\n` +
+      `كلمة المرور: ${password}\n` +
+      `افتح تطبيق المكتب، اختر «عضو فريق»، ثم أدخل البيانات. بعد أول دخول يعمل دون إنترنت.`;
+    setCredentials({ name, username, password, message });
+    setNotice('أُنشئ الحساب. سلّم اسم المستخدم وكلمة المرور للعضو مباشرة.');
   };
 
   const activeCount = rows.filter((r) => Number(r.active) !== 0).length;
@@ -360,29 +311,28 @@ export default function StaffManager() {
                 dir="ltr"
               />
             </label>
-            {form.id && (
-              <label>
-                كلمة مرور بديلة (اختياري — لا تُرسل ضمن الدعوة)
-                <span className="password-field">
-                  <input
-                    type="text"
-                    value={form.password}
-                    onChange={(e) => setForm({ ...form, password: e.target.value })}
-                    dir="ltr"
-                    autoComplete="new-password"
-                    minLength={8}
-                    placeholder="اتركها فارغة لعدم التغيير"
-                  />
-                  <button
-                    type="button"
-                    className="btn ghost small password-generate"
-                    onClick={() => setForm({ ...form, password: generatePassword() })}
-                  >
-                    <KeyRound size={14} /> توليد
-                  </button>
-                </span>
-              </label>
-            )}
+            <label>
+              {form.id ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور'}
+              <span className="password-field">
+                <input
+                  type="text"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  dir="ltr"
+                  autoComplete="new-password"
+                  minLength={8}
+                  required={!form.id}
+                  placeholder={form.id ? 'اتركها فارغة لعدم التغيير' : '8 أحرف على الأقل'}
+                />
+                <button
+                  type="button"
+                  className="btn ghost small password-generate"
+                  onClick={() => setForm({ ...form, password: generatePassword() })}
+                >
+                  <KeyRound size={14} /> توليد
+                </button>
+              </span>
+            </label>
             <div className="staff-toggles">
               <label className="checkbox-line">
                 <input
@@ -421,7 +371,7 @@ export default function StaffManager() {
                       onChange={() => toggleModule(key)}
                       disabled={form.role === 'admin'}
                     />
-                    {MODULE_LABELS[key] || (MODULES as any)[key]?.label || key}
+                    {(MODULES as any)[key]?.label || key}
                   </label>
                 ))}
             </div>
@@ -532,26 +482,35 @@ export default function StaffManager() {
         </form>
       )}
 
-      {invite && (
-        <div className="modal-back" role="dialog" aria-modal="true" aria-label="رسالة الدعوة" onClick={() => setInvite(null)}>
+      {credentials && (
+        <div className="modal-back" role="dialog" aria-modal="true" aria-label="بيانات دخول العضو" onClick={() => setCredentials(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3>رسالة الدعوة — <span data-no-translate>{invite.name}</span></h3>
+            <h3>بيانات الدخول — <span data-no-translate>{credentials.name}</span></h3>
             <p className="muted small">
-              انسخ الرسالة وأرسلها عبر واتساب. تحمل الرسالة رمزًا عشوائيًا لمرة واحدة فقط، صالحًا لمدة قصيرة، ولا
-              تحمل كلمة مرور. عند فتح الرابط يضع العضو كلمة مروره بنفسه، ثم تنتهي صلاحية الرمز.
+              سلّم هذه البيانات للعضو مباشرة. يدخل من شاشة البداية باختيار «عضو فريق»، بلا رابط دعوة
+              وبلا اتصال بشبكة المكتب.
             </p>
-            <textarea className="staff-invite-text" readOnly rows={10} value={invite.message} dir="rtl" />
+            <div className="form-grid">
+              <label>
+                اسم المستخدم
+                <input value={credentials.username} readOnly dir="ltr" onFocus={(e) => e.currentTarget.select()} />
+              </label>
+              <label>
+                كلمة المرور
+                <input value={credentials.password} readOnly dir="ltr" onFocus={(e) => e.currentTarget.select()} />
+              </label>
+            </div>
             <div className="credential-actions">
               <button
                 type="button"
                 className="btn ghost small"
-                onClick={() => copyText(invite.message, 'invite')}
+                onClick={() => copyText(credentials.message, 'credentials')}
               >
-                {copied === 'invite' ? <Check size={14} /> : <Copy size={14} />} نسخ الرسالة
+                {copied === 'credentials' ? <Check size={14} /> : <Copy size={14} />} نسخ الرسالة
               </button>
               <a
                 className="btn success small"
-                href={`https://wa.me/?text=${encodeURIComponent(invite.message)}`}
+                href={`https://wa.me/?text=${encodeURIComponent(credentials.message)}`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -559,7 +518,7 @@ export default function StaffManager() {
               </a>
             </div>
             <footer className="modal-foot">
-              <button type="button" className="btn ghost" onClick={() => setInvite(null)}>
+              <button type="button" className="btn ghost" onClick={() => setCredentials(null)}>
                 إغلاق
               </button>
             </footer>
@@ -589,15 +548,7 @@ export default function StaffManager() {
             <button type="button" className="btn ghost small wide" onClick={() => startEdit(row)}>
               <Pencil size={14} /> تعديل الحساب والصلاحيات
             </button>
-            <button
-              type="button"
-              className="btn primary small wide"
-              disabled={Number(row.active) === 0 || inviteBusy === row.id}
-              onClick={() => createInvite(row)}
-              title="يفتح التطبيق من واتساب ويحفظ الاتصال تلقائيًا، ثم يضع العضو كلمة مروره من رمز لمرة واحدة"
-            >
-              {inviteBusy === row.id ? 'جارٍ التحضير…' : 'نسخ رسالة الدعوة والدخول السريع (واتساب)'}
-            </button>
+
           </article>
         ))}
         {rows.length === 0 && <p className="muted small">لا توجد حسابات بعد.</p>}

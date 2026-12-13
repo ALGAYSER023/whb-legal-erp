@@ -6,7 +6,7 @@
  * المصادر الثمانية أو برفع نسخة PDF رسمية، ويُنبّه العارض إلى ذلك.
  */
 
-export const LIB_SEED_VERSION = '2026-12-01-lib-seed-v2';
+export const LIB_SEED_VERSION = '2026-12-11-lib-tree-v3';
 
 const C = {
   procedure: 'procedure',

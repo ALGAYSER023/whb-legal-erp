@@ -5,7 +5,6 @@
  * (RTL + محاذاة ضبط + خط عربي) مع ترويسة وتذييل بيانات المكتب وترقيم صفحات
  * تلقائي (PAGE / NUMPAGES) حتى يكون الملف قابلًا للتحرير في Word.
  */
-import { ZipArchive } from 'archiver';
 import { readOffice } from './letterhead.js';
 import { normalizeOffice, sanitizeDocumentHtml } from '../shared/letterhead-theme.js';
 
@@ -198,7 +197,10 @@ function footerXml(office) {
   return part('w:ftr', [l1 ? line(l1, grey) : '', l2 ? line(l2, grey) : '', page].join(''));
 }
 
-function zipFiles(files) {
+async function zipFiles(files) {
+  // استيراد مؤجّل: لا يُحمَّل archiver (وحدة Node) إلا عند طلب ملف DOCX فعلًا،
+  // فيبقى العامل صالحًا للنشر على منصة لا تشحن هذه الحزمة.
+  const { ZipArchive } = await import('archiver');
   return new Promise((resolve, reject) => {
     const chunks = [];
     const archive = new ZipArchive({ zlib: { level: 9 } });
@@ -211,8 +213,24 @@ function zipFiles(files) {
 }
 
 /** يبني ملف .docx ويعيد Response جاهزًا للتنزيل */
-export async function docxResponse(draft, office, { filename } = {}) {
+export async function docxResponse(draft, office, { filename, headerMode } = {}) {
   const o = normalizeOffice(office);
+  const mode = ['office', 'official', 'blank'].includes(String(headerMode || draft.letterhead_mode))
+    ? String(headerMode || draft.letterhead_mode)
+    : 'office';
+  const headerPart =
+    mode === 'blank'
+      ? part('w:hdr', '')
+      : mode === 'official'
+        ? part(
+            'w:hdr',
+            [
+              line('الجمهورية اليمنية', { size: 20, color: '111111' }),
+              line('وزارة العدل', { size: 18, color: '333333' }),
+              draft.court ? line(draft.court, { size: 22, bold: true }) : '',
+            ].join('')
+          )
+        : headerXml(o);
   const meta = [
     draft.case_number ? `رقم القضية: ${draft.case_number}` : '',
     draft.court ? `المحكمة: ${draft.court}` : '',
@@ -241,7 +259,7 @@ export async function docxResponse(draft, office, { filename } = {}) {
   <w:headerReference w:type="default" r:id="rIdHeader"/>
   <w:footerReference w:type="default" r:id="rIdFooter"/>
   <w:pgSz w:w="11906" w:h="16838"/>
-  <w:pgMar w:top="1418" w:right="1134" w:bottom="1418" w:left="1134" w:header="709" w:footer="709" w:gutter="0"/>
+  <w:pgMar w:top="${mode === 'blank' ? 1134 : 1900}" w:right="1134" w:bottom="1418" w:left="1134" w:header="709" w:footer="709" w:gutter="0"/>
   <w:bidi/><w:docGrid w:linePitch="312"/>
 </w:sectPr>
 </w:body></w:document>`;
@@ -252,8 +270,8 @@ export async function docxResponse(draft, office, { filename } = {}) {
     'word/document.xml': document,
     'word/styles.xml': STYLES,
     'word/_rels/document.xml.rels': DOC_RELS,
-    'word/header1.xml': headerXml(o),
-    'word/footer1.xml': footerXml(o),
+    'word/header1.xml': headerPart,
+    'word/footer1.xml': mode === 'blank' ? part('w:ftr', '') : footerXml(o),
   });
 
   const name = filename || `WHB-draft-${String(draft.id || '').slice(0, 8)}.docx`;
