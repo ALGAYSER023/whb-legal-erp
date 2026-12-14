@@ -661,7 +661,9 @@ export async function minutesPrintHtml({
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} — ${esc(office.name)}</title>
-<style>${letterheadCss({
+<style>/* خط عربي مضمّن مع الصفحة: جهاز بلا خط عربي كان يطبع العربية مربّعات */
+@font-face { font-family: 'Amiri'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/Amiri-Regular.ttf') format('truetype'); }
+${letterheadCss({
     template: office.template,
     font: office.font,
     page: 'A4 portrait',
