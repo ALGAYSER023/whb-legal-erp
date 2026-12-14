@@ -708,7 +708,9 @@ export async function minutesPrintHtml({
   .min-decision h3 { font-size: 11pt; color: var(--lh-ink); margin: 0 0 1.4mm; padding-bottom: 1mm; border-bottom: .6pt solid #e3e8f2; }
   .min-decision p { margin: 0 0 1.4mm; font-size: 10pt; line-height: 1.8; text-align: justify; }
   .minute-sheet .ruled { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-between; margin-top: 4mm; }
-  .minute-sheet .ruled .line { flex: 1 1 0; min-height: 6mm; border-bottom: .5pt dotted #9aa8c2; }
+  /* الحد الأدنى 5.8 ملم لا 6: أسطر الصفحة الأولى تملأ الفراغ المتبقي،
+     و6 ملم كانت تمنع الانكماش فتمدد الورقة بكسلات قليلة مع الخط العربي. */
+  .minute-sheet .ruled .line { flex: 1 1 0; min-height: 5.8mm; border-bottom: .5pt dotted #9aa8c2; }
   /* خانات التوقيع في آخر صفحة كتابة: ثلاثة أعمدة بلا إطار كما في النموذج */
   .min-sign-form { margin-top: 4.5mm; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm 6mm; align-items: start; }
   .min-sign-form .sig-label { font-size: 9.4pt; font-weight: 700; color: var(--lh-ink); }
