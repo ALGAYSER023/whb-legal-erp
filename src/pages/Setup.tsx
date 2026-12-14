@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
+import { saveOfflineCredential } from '../lib/offline-auth';
 import { useAuth } from '../lib/auth';
 import { PROFESSIONS } from '../../shared/professions.js';
 import { isNativeApp, saveDeviceToken } from '../lib/connection';
@@ -39,6 +41,8 @@ export default function Setup() {
         notary_area: notaryArea,
       });
       if (res?.token) await saveDeviceToken(res.token, true);
+      /* يحفظ بيانات الدخول للعمل دون إنترنت بعد أول تهيئة على الهاتف */
+      await saveOfflineCredential(username, password, officeName);
       await refresh();
     } catch (e: any) {
       setError(e.message);
@@ -102,6 +106,11 @@ export default function Setup() {
           {busy ? 'جارٍ التهيئة…' : profession === 'notary' ? 'إنشاء حساب الأمين الشرعي' : profession === 'arbitrator' ? 'إنشاء حساب المحكّم' : 'إنشاء الحساب والدخول'}
         </button>
       </form>
+      {isNativeApp() && (
+        <p className="muted small" style={{ textAlign: 'center', marginTop: 12 }}>
+          عضو فريق؟ <Link to="/connect">الاتصال بخادم المكتب</Link>
+        </p>
+      )}
       <StandaloneRestore />
     </div>
   );

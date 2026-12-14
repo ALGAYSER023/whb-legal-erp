@@ -13,9 +13,6 @@ const loadMupdf = () =>
 const loadSharp = () =>
   (sharpModule ??= loadDesktopEngine(() => import('sharp').then((m) => m.default), ENGINE_MESSAGES.qr));
 
-/** رسالة عربية واحدة حين لا يجد العامل محرك القراءة (منصة Workers) */
-export const QR_SCANNER_UNAVAILABLE = ENGINE_MESSAGES.qr;
-
 async function decodeImage(bytes) {
   const sharp = await loadSharp();
   for (const angle of [0, 90, 180, 270]) {

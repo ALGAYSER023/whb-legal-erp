@@ -13,8 +13,6 @@ export type AppMode = 'standalone' | 'team';
 
 const MODE_KEY = 'whb.app.mode';
 const LOCAL_ENGINE_KEY = 'whb.local.engine';
-/* اختيار صريح من المستخدم — بدونه الجوال محلي بالكامل ولا ينتظر شبكة مكتب */
-const MODE_EXPLICIT_KEY = 'whb.app.mode.explicit';
 
 export const readAppMode = (): AppMode | null => {
   try {
@@ -28,7 +26,6 @@ export const readAppMode = (): AppMode | null => {
 export const saveAppMode = (mode: AppMode): void => {
   try {
     localStorage.setItem(MODE_KEY, mode);
-    localStorage.setItem(MODE_EXPLICIT_KEY, '1');
     /*
      * محرّك الجهاز للتطبيق الأصلي. في «عضو فريق» بلا خادم يبقى المحرّك
      * المحلي فعّالًا ليسجّل الدخول بحساب أنشأه المدير ويعمل دون إنترنت؛
@@ -47,7 +44,8 @@ export const saveAppMode = (mode: AppMode): void => {
 
 /**
  * الوضع الافتراضي: التطبيق الأصلي مكتب مستقل على الجهاز دائمًا، فلا يتطلب
- * شبكة مكتب ولا يبحث عن خادم. «عضو فريق» اختيار صريح من شاشة الوضع أو الدعوة.
+ * شبكة مكتب ولا يبحث عن خادم. «عضو فريق» اختيار صريح من شاشة الاتصال أو الدعوة،
+ * ويبقى محفوظًا بعد إعادة التشغيل.
  */
 export const defaultAppMode = (): AppMode => 'standalone';
 
@@ -56,19 +54,15 @@ export const defaultAppMode = (): AppMode => 'standalone';
  * يعتمد الافتراضي — فلا تظهر شاشة اختيار للوضع عند الإقلاع.
  */
 export function ensureAppMode(): AppMode {
-  let explicit = false;
-  try {
-    explicit = localStorage.getItem(MODE_EXPLICIT_KEY) === '1';
-  } catch {
-    /* تخزين محجوب */
-  }
   /*
    * الجوال الجديد بلا خادم ولا اختيار صريح = محلي بالكامل، فلا شبكة مكتب.
    * من كان عضو فريق سابقًا بعنوان محفوظ يبقى كما هو حتى لا يفقد حسابه؛
    * يستطيع التحويل إلى «مكتب مستقل» من شاشة الوضع.
    */
-  let mode = readAppMode() || defaultAppMode();
-  if (isNativeApp() && !explicit && !getServerUrl()) mode = 'standalone';
+  const saved = readAppMode();
+  let mode = saved || defaultAppMode();
+  /* وضع محفوظ (مثل اختيار «عضو فريق») يبقى كما هو؛ الافتراضي المستقل للجديد فقط */
+  if (isNativeApp() && !saved && !getServerUrl()) mode = 'standalone';
   try {
     localStorage.setItem(MODE_KEY, mode);
     if (isNativeApp() && (mode === 'standalone' || !getServerUrl())) {

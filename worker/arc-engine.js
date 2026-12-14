@@ -54,6 +54,12 @@ const loadMupdf = () =>
 const loadTesseract = () =>
   (tesseractModule ??= loadDesktopEngine(() => import('tesseract.js'), ENGINE_MESSAGES.ocr));
 
+/** إعدادات تحويل صفحات PDF إلى صور — واحدة لكل مسارات OCR */
+const ocrPdfOptions = () => ({
+  maxPages: Math.max(1, num(serverEnv('WHB_OCR_PDF_MAX_PAGES'), 100)),
+  dpi: Math.max(96, Math.min(400, num(serverEnv('WHB_OCR_PDF_DPI'), 200))),
+});
+
 /* ==================== تطبيع النص العربي وتجريد الجذور ==================== */
 const DIACRITICS = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u06DD]/g;
 const ARABIC_DIGITS = /[\u0660-\u0669\u06F0-\u06F9]/g;
@@ -833,10 +839,7 @@ export async function recognizeStoredFile(env, { fileKey, mime, fileName } = {})
   }
   let pdf = null;
   if (isPdf) {
-    pdf = await pdfPagesToImages(bytes, {
-      maxPages: Math.max(1, num(serverEnv('WHB_OCR_PDF_MAX_PAGES'), 100)),
-      dpi: Math.max(96, Math.min(400, num(serverEnv('WHB_OCR_PDF_DPI'), 200))),
-    });
+    pdf = await pdfPagesToImages(bytes, ocrPdfOptions());
     if (!pdf.images.length) {
       const error = new Error('ملف PDF بلا صفحات قابلة للقراءة');
       error.status = 422;
@@ -1785,10 +1788,7 @@ export async function handleArcRoutes(ctx) {
     let pdf = null;
     if (isPdf) {
       try {
-        pdf = await pdfPagesToImages(bytes, {
-          maxPages: Math.max(1, num(serverEnv('WHB_OCR_PDF_MAX_PAGES'), 100)),
-          dpi: Math.max(96, Math.min(400, num(serverEnv('WHB_OCR_PDF_DPI'), 200))),
-        });
+        pdf = await pdfPagesToImages(bytes, ocrPdfOptions());
       } catch (error) {
         return fail(engineMessage(error, 'تعذّر تحويل صفحات PDF إلى صور'), 422);
       }
@@ -1959,10 +1959,7 @@ export async function runArcOcr(env, docId) {
     if (!bytes) return { error: 'الملف غير موجود في المخزن', status: 404 };
     let pdf = null;
     if (isPdf) {
-      pdf = await pdfPagesToImages(bytes, {
-        maxPages: Math.max(1, num(serverEnv('WHB_OCR_PDF_MAX_PAGES'), 100)),
-        dpi: Math.max(96, Math.min(400, num(serverEnv('WHB_OCR_PDF_DPI'), 200))),
-      });
+      pdf = await pdfPagesToImages(bytes, ocrPdfOptions());
       if (!pdf.images.length) throw new Error('PDF بلا صفحات قابلة للقراءة');
     }
     const tesseract = await loadTesseract();

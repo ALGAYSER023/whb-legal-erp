@@ -130,10 +130,10 @@ function signatureForm(groups, hideNames = false) {
  * يتجاوز المحتوى الورقة. تُقسَّم المجموعة الطويلة بين صفحتين بوسم «(تابع)».
  */
 /**
- * ارتفاع خانة توقيع واحدة بالبكسل: لكل اسم سطر توقيع نحو 63px (اسم + مساحة
- * توقيع 9ملم)، ويُزاد 14px عن كل سطر التفاف إضافي في الاسم نفسه، مع عنوان
- * المجموعة والحواشي. القياس الفعلي لعمود التوقيع: 4 أسماء في سطر واحد =
- * 287.5px، والاسم الملتف سطرين يزيد 14px. 68px لكل اسم هامش أمان.
+ * ارتفاع خانة توقيع واحدة بالبكسل، مقاسًا في Chromium: 4 أسماء قصيرة = 287px،
+ * و4 أسماء ملتفة سطرين = 343px؛ أي 35px للخانة و63px لكل اسم، ويُزاد 14px
+ * عن كل سطر التفاف إضافي. 68px سابقًا كانت تهبط بالخانة 10% فتُحشى خانتان
+ * في عمود واحد فتقتطعان أسفل الورقة.
  */
 const SIGNATURE_CELL_MAX_UNITS = 8;
 /* حد الأسماء في الخانة: خانة بأربعة أسماء تبقى مع خانتين أخريين داخل العمود */
@@ -143,14 +143,15 @@ const SIGNATURE_COLUMN_GAP_PX = 8;
 /* سقف ارتفاع الخانة: نصف العمود تقريبًا، فيتسع عمودان لخانتين أو ثلاث
    وتُملأ الصفحة بدل خانة واحدة طويلة تترك بقية العمود فارغة. */
 const SIGNATURE_CELL_TARGET_PX = 312;
-/* 50 حرفًا في سطر الاسم (القياس: 53 حرفًا في 312.5px)، فنُقدّر التفاف الاسم بلا نقص */
-const SIGNATURE_NAME_CHARS_PER_LINE = 50;
-const SIGNATURE_NAME_BASE_PX = 68;
+/* 45 حرفًا في سطر الاسم: القياس الفعلي أن 47 و58 حرفًا تلتف سطرين، و5 أحرف سطرًا واحدًا */
+const SIGNATURE_NAME_CHARS_PER_LINE = 45;
+const SIGNATURE_CELL_BASE_PX = 35;
+const SIGNATURE_NAME_BASE_PX = 63;
 const SIGNATURE_NAME_EXTRA_LINE_PX = 14;
 const signatureNameLines = (name) =>
   Math.max(1, Math.ceil(String(name || '').trim().length / SIGNATURE_NAME_CHARS_PER_LINE));
 const signatureCellHeight = (chunk) =>
-  40 +
+  SIGNATURE_CELL_BASE_PX +
   chunk.names.reduce(
     (sum, name) => sum + SIGNATURE_NAME_BASE_PX + (signatureNameLines(name) - 1) * SIGNATURE_NAME_EXTRA_LINE_PX,
     0
@@ -327,6 +328,12 @@ function signatureColumnsHtml(columns, hideNames = false) {
  */
 const PARTY_UNITS_FIRST_PAGE = 12;
 const PARTY_UNITS_PER_INFO_PAGE = 22;
+/* قياس الصفحة الأولى: صف البيانات 22px + 17px لكل سطر، ورأس المحضر وبياناته
+   في حدود 340px. ما زاد عليها يُخصم من جدول الأطراف بوحدة 34px. */
+const INFO_ROW_BASE_PX = 22;
+const INFO_ROW_LINE_PX = 17;
+const FIRST_PAGE_HEADER_PX = 340;
+const PARTY_UNIT_PX = 34;
 
 function cellUnits(value) {
   return 1 + Math.max(0, Math.ceil(String(value ?? '').length / 34) - 1);
@@ -374,16 +381,35 @@ function partyBlocksHtml(blocks) {
  * الجزء التالي «(تابع ٢)» ثم «(تابع ٣)»… فلا يتكرر وسم متطابق. تعيد قائمة
  * صفحات، كل صفحة قائمة كتل.
  */
-function paginateParties(sections) {
+/**
+ * ميزانية الصفحة الأولى: بيانات الجلسة تأكل ارتفاعها قبل جدول الأطراف.
+ * 10 صفوف بيانات ملتفة تملأ الورقة وحدها، فلا يبقى للأطراف متّسع —
+ * وإلا نزل الجدول تحت حد الورقة وقُصّ. تُعاد 0 عندئذ فتبدأ الأطراف بصفحة تالية.
+ */
+function firstPageUnits(infoRows) {
+  /* الارتفاع المتاح لجدول الأطراف بعد العنوان وبيانات الجلسة، بوحدة 34px */
+  const infoPx = (infoRows || []).reduce(
+    (sum, row) =>
+      sum + INFO_ROW_BASE_PX + INFO_ROW_LINE_PX * Math.max(cellUnits(row?.[0]), cellUnits(row?.[1])),
+    0
+  );
+  const excess = Math.max(0, Math.ceil((infoPx - FIRST_PAGE_HEADER_PX) / PARTY_UNIT_PX));
+  return Math.max(0, PARTY_UNITS_FIRST_PAGE - excess);
+}
+
+function paginateParties(sections, firstUnits = PARTY_UNITS_FIRST_PAGE) {
   const clean = cleanPartySections(sections);
   if (!clean.length) return [];
   const pages = [];
   let page = { blocks: [], units: 0 };
+  /* الصفحة الأولى تُدفع ولو فارغة: الكتابة تحملها، والأطراف تبدأ بعدها */
+  let first = true;
   const flush = () => {
-    if (page.blocks.length) pages.push(page);
+    if (page.blocks.length || first) pages.push(page);
+    first = false;
     page = { blocks: [], units: 0 };
   };
-  const budget = () => (pages.length === 0 ? PARTY_UNITS_FIRST_PAGE : PARTY_UNITS_PER_INFO_PAGE);
+  const budget = () => (first ? firstUnits : PARTY_UNITS_PER_INFO_PAGE);
 
   for (const section of clean) {
     if (!section.rows.length) {
@@ -527,7 +553,7 @@ export async function minutesPrintHtml({
   const writingPages = inlineSignatures
     ? requestedPages
     : Math.max(requestedPages, signatureSheetList.length + 1) - signatureSheetList.length;
-  const partyPages = paginateParties(partySections);
+  const partyPages = paginateParties(partySections, firstPageUnits(infoRows));
   const hasPartyPages = partyPages.length > 0;
   const infoSheets = Math.max(0, partyPages.length - 1);
   const totalPages = writingPages + infoSheets + signatureSheetList.length;

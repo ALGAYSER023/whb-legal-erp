@@ -721,6 +721,13 @@ export default function ArchiveWorkspace() {
   );
 }
 
+/* حالة النص المستخرج كما تظهر في شارة المستند */
+const OCR_STATUS_LABELS: Record<string, string> = {
+  reviewed: 'نص مدقق',
+  ocr: 'OCR آلي',
+  failed: 'تعذّر النص — أدخله يدويًا',
+};
+
 function DocumentRow({
   doc,
   busy,
@@ -748,13 +755,7 @@ function DocumentRow({
         <strong data-no-translate>{doc.doc_kind}</strong>
         <span data-no-translate>{doc.title || doc.file_name}</span>
         <span className="pill">
-          {doc.ocr_status === 'reviewed'
-            ? 'نص مدقق'
-            : doc.ocr_status === 'ocr'
-              ? 'OCR آلي'
-              : doc.ocr_status === 'failed'
-                ? 'تعذّر النص الآلي — أدخله يدويًا'
-                : 'بانتظار النص'}
+          {OCR_STATUS_LABELS[doc.ocr_status] || 'بانتظار النص'}
         </span>
         <span className="muted small">{doc.pages || 0} صفحة</span>
         <span className="muted small" dir="ltr">

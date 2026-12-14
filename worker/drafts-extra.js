@@ -9,6 +9,7 @@ import { esc, readOffice, htmlResponse, letterheadDocumentHtml, sanitizeDocument
 import { docxResponse } from './draft-docx.js';
 import { buildDraftPdf } from './pdf-draft.js';
 import { archiveClientEntry, ensureClientArchiveSchema } from './client-archive.js';
+import { engineMessage } from './server-engine.js';
 
 const LETTERHEAD_MODES = ['office', 'official', 'blank'];
 const cleanMode = (value, fallback = 'office') =>
@@ -860,7 +861,7 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
         headerMode: cleanMode(item.letterhead_mode),
       });
     } catch (e) {
-      return fail(`تعذّر إنشاء ملف Word لهذا المستند — أعد المحاولة بعد قليل. (${e?.message || e})`, 500);
+      return fail(engineMessage(e, 'تعذّر إنشاء ملف Word لهذا المستند'), 500);
     }
   }
 

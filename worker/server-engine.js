@@ -11,15 +11,9 @@
 
 /**
  * قراءة متغير بيئة بأمان: `process` غير معرّف على Workers بلا nodejs_compat،
- * وطلبه مباشرة يوقف المسار بخطأ ReferenceError. هنا نعيد undefined بهدوء.
+ * والوصول إليه عبر `globalThis` مع `?.` يعيد undefined بلا خطأ.
  */
-export function serverEnv(name) {
-  try {
-    return typeof process !== 'undefined' && process.env ? process.env[name] : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export const serverEnv = (name) => globalThis.process?.env?.[name];
 
 export const ENGINE_MESSAGES = {
   qr:
@@ -40,9 +34,7 @@ export async function loadDesktopEngine(loader, message) {
   try {
     return await loader();
   } catch {
-    const error = new Error(message);
-    error.userMessage = message;
-    throw error;
+    throw Object.assign(new Error(message), { userMessage: message });
   }
 }
 

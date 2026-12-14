@@ -45,9 +45,9 @@ import CasesPage from './pages/CasesPage';
 import HearingsPage from './pages/HearingsPage';
 import FinancePage from './pages/FinancePage';
 import Setup from './pages/Setup';
+import Connect from './pages/Connect';
 import Activate from './pages/Activate';
 import InviteLanding from './pages/InviteLanding';
-import MobileStart from './pages/MobileStart';
 import ClientPage from './pages/ClientPage';
 import ClientPortal from './pages/ClientPortal';
 import { handleInviteUrl } from './lib/invite';
@@ -432,6 +432,11 @@ function NativeShell({ children }: { children: React.ReactNode }) {
           {modeLabel}
         </span>
         <div className="native-actions">
+          {!standalone && (
+            <button type="button" className="btn ghost small" onClick={() => navigate('/connect')}>
+              {t('الاتصال')}
+            </button>
+          )}
           <LanguageSwitch compact />
           <button type="button" className="btn ghost small" onClick={() => logout()}> {t('خروج')} </button>
         </div>
@@ -469,7 +474,7 @@ function NativeShell({ children }: { children: React.ReactNode }) {
               item.children ? (
                 <div key={item.path} className="native-nav-group">
                   <span className="native-nav-title">{t(item.label)}</span>
-                  {item.children.filter(allowed).map((child: any) => (
+                  {item.children.filter((child: any) => allowed(child.path)).map((child: any) => (
                     <button
                       key={child.path}
                       type="button"
@@ -495,12 +500,17 @@ function NativeShell({ children }: { children: React.ReactNode }) {
               )
             )}
             <div className="native-drawer-foot">
+              {!standalone && (
+                <button type="button" className="btn ghost small" onClick={() => go('/connect')}>
+                  {t('الاتصال بخادم المكتب')}
+                </button>
+              )}
               <button type="button" className="btn ghost small" onClick={() => { setDrawer(false); navigate('/activate'); }}>
                 {license?.trial ? t('تفعيل النسخة') : t('الترخيص')}
               </button>
               {standalone && (
                 <p className="native-mode-note">
-                  {t('وضع المكتب المستقل — كل البيانات على هذا الجهاز.')}
+                  {t('وضع المكتب المستقل — لا اتصال بخادم خارجي، وكل البيانات على هذا الجهاز.')}
                 </p>
               )}
             </div>
@@ -590,14 +600,15 @@ export default function App() {
     ) {
       return <Activate status={license} />;
     }
-    /* أول تشغيل: شاشة بداية بخيارين — مكتب مستقل أو عضو فريق. */
-    if (needsSetup) return <MobileStart needsSetup />;
+    /* أول تشغيل: الوضع المستقل يُثبَّت تلقائيًا (ensureAppMode)،
+       فالتهيئة أو الدخول يظهران مباشرة بلا شاشة اختيار. */
+    if (needsSetup) return <Setup />;
     if (!user) {
       return (
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/field" element={<AppLockGate><FieldPortal /></AppLockGate>} />
-            <Route path="*" element={<MobileStart />} />
+            <Route path="*" element={<Login />} />
           </Routes>
         </Suspense>
       );
@@ -607,6 +618,7 @@ export default function App() {
       <Routes>
         <Route path="/field" element={<AppLockGate><FieldPortal /></AppLockGate>} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
+        <Route path="/connect" element={<Connect />} />
         <Route path="/" element={<NativeShell><Dashboard /></NativeShell>} />
         <Route path="/clients" element={<NativeShell><ModulePage moduleKey="clients" /></NativeShell>} />
         <Route path="/clients/:id" element={<NativeShell><ClientPage /></NativeShell>} />
@@ -672,6 +684,7 @@ export default function App() {
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/storage" element={<StoragePage />} />
+        <Route path="/connect" element={<Connect />} />
         <Route path="/activate" element={license ? <Activate status={license} /> : <Login />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

@@ -13,6 +13,21 @@ const LEGAL_EN: Record<string, string> = {
   'المزيد': 'More',
   'التنقل السريع': 'Quick navigation',
   'كل الأقسام': 'All sections',
+  'شجرة المكتبة': 'Library tree',
+  '· مدمج': '· Built-in',
+  'رفع كتاب أو ملفات': 'Upload a book or files',
+  '⬆ رفع ملفات إلى فرع محدد': '⬆ Upload files to a specific branch',
+  'اختر القسم الرئيسي ثم الفرع التخصصي، وارفع عشرات الملفات (PDF / DOCX / TXT) دفعة واحدة.':
+    'Choose the main section then the specialised branch, and upload dozens of files (PDF / DOCX / TXT) in one batch.',
+  '⬇ تصدير المكتبة الأساسية المدمجة (Export Core Library Seed)':
+    '⬇ Export the built-in core library (Export Core Library Seed)',
+  'الكلمات المفتاحية والمرادفات (تعديل للمحررين)': 'Keywords and synonyms (editors only)',
+  'حفظ الكلمات وإعادة الفهرسة': 'Save keywords and re-index',
+  '📖 عارض المستند كاملًا': '📖 Full document viewer',
+  'رقم القضية الداخلي (تلقائي)': 'Internal case number (automatic)',
+  'رقم القضية في المحكمة': 'Court case number',
+  'رقم التوكيل الداخلي (تلقائي)': 'Internal power-of-attorney number (automatic)',
+  'رقم التوكيل الرسمي من قلم التوثيق': 'Official power-of-attorney number from the notary office',
   'الاعتراض على حكم النقض': 'Objection to a cassation judgment',
   'الاعتراض على التنفيذ': 'Objection to enforcement',
   'طلب غير مسموح': 'Request not allowed',
@@ -134,7 +149,8 @@ const LEGAL_EN: Record<string, string> = {
   'وضع التشغيل': 'Operating mode',
   'وضع التشغيل على هذا الجهاز': 'Operating mode on this device',
   'وضع المكتب المستقل': 'Standalone office mode',
-  'وضع المكتب المستقل — لا اتصال بخادم خارجي.': 'Standalone office mode — no external office server connection.',
+  'وضع المكتب المستقل — لا اتصال بخادم خارجي، وكل البيانات على هذا الجهاز.':
+    'Standalone office mode — no external office server connection; all data stays on this device.',
   'هذا الجهاز يدير بياناته بنفسه، ولا يحتاج الاتصال بخادم مكتب خارجي. لتبديل الوضع إلى «عضو فريق» استخدم الإعدادات ← حول النظام.':
     'This device manages its own data and does not need an external office server. To switch to Team member, use Settings → About.',
   'العودة إلى النظام': 'Back to the system',

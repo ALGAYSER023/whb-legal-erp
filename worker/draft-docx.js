@@ -234,7 +234,7 @@ function zipFiles(files) {
   let offset = 0;
   for (const [name, content] of Object.entries(files)) {
     const nameBytes = encoder.encode(name);
-    const data = encoder.encode(String(content ?? ''));
+    const data = encoder.encode(String(content));
     const crc = crc32(data);
     const local = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(local.buffer);
