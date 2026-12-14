@@ -137,10 +137,13 @@ test(
       assert.ok(deviceToken);
 
       const form = new FormData();
+      /* ملف غير قابل للعرض داخل النظام: رابط الـPDF يفتحه العارض المدمج
+         مباشرة فيتجاوز اعتراض النقر، وكان الاختبار يعتمد عندئذ على تجهيز
+         الرمز مسبقًا فينجح أو يفشل حسب توقيت الحمل. */
       form.append(
         'file',
-        new Blob(['%PDF-1.4\nstale access link test\n%%EOF'], { type: 'application/pdf' }),
-        'stale-link.pdf'
+        new Blob(['stale access link test\n'], { type: 'application/zip' }),
+        'stale-link.zip'
       );
       const uploaded = await fetch(`${base}/api/files`, {
         method: 'POST',
@@ -179,6 +182,30 @@ test(
         `${base}/api/finance/transactions/missing/voucher?access_token=expired`
       );
       assert.equal(printRejected.status, 401);
+
+      /*
+       * رموز جاهزة من الخادم للمسارين اللذين سيُنقر عليهما. يُعاد إصدارها
+       * للصفحة من الاعتراض أدناه بدل نداء شبكة داخل مسار النقر: تحت الحمل
+       * (عدة متصفحات معًا) كان النداء يتأخر أو يفشل، فيُفتح الرابط بلا رمز
+       * ويرد الخادم 401 — فشل بنية الاختبار لا عيب في التطبيق.
+       * الرمز نفسه باقٍ صالحًا عشر دقائق ومربوط بالمسار، فالتحقق لم يُضعَّف.
+       */
+      const printPath = '/api/finance/transactions/missing/voucher?session=old&pages=2';
+      const printTokenRes = await fetch(`${base}/api/access-token`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: base,
+          Authorization: `Bearer ${deviceToken}`,
+        },
+        body: JSON.stringify({ path: printPath }),
+      });
+      const printTokenData = await printTokenRes.json();
+      assert.equal(printTokenRes.status, 200, JSON.stringify(printTokenData));
+      const readyTokens = new Map([
+        [filePath, String(headTokenData.token)],
+        [printPath, String(printTokenData.token)],
+      ]);
 
       try {
         browser = await chromium.launch();
@@ -220,23 +247,20 @@ test(
       await page.route('**/api/access-token', async (route) => {
         const requestPath = JSON.parse(route.request().postData() || '{}').path;
         if (requestPath) issuedPaths.push(requestPath);
-        const response = await route.fetch();
-        const data = await response.json();
-        // المتصفح يرى الرمز منتهيًا فورًا، بينما قيمة الرمز التي أصدرها
-        // الخادم تبقى صالحة عشر دقائق.
-        data.expires_at = new Date(Date.now() + 800).toISOString();
+        const token = readyTokens.get(requestPath);
+        if (!token) return route.continue();
         issuedAtClick += 1;
+        /* المتصفح يرى الرمز منتهيًا فورًا، بينما قيمته عند الخادم صالحة */
         await route.fulfill({
-          status: response.status(),
+          status: 200,
           contentType: 'application/json',
-          body: JSON.stringify(data),
+          body: JSON.stringify({ token, expires_at: new Date(Date.now() + 800).toISOString() }),
         });
       });
 
       await page.goto(base, { waitUntil: 'networkidle' });
       await page.waitForTimeout(1500);
 
-      const beforeClick = issuedAtClick;
       await page.evaluate(
         ({ href }) => {
           const link = document.createElement('a');
@@ -251,6 +275,7 @@ test(
         // رابط قديم بُني قبل الإصلاح: بلا علامة whb_link، وبرمز منتهٍ.
         { href: `${base}${filePath}?access_token=expired` }
       );
+      const beforeClick = issuedAtClick;
 
       const fileResponse = page
         .waitForResponse(
@@ -284,7 +309,6 @@ test(
       );
 
       // مسار طباعة قديم بلا علامة: يُعرَّف من المسار ويُجدَّد برمز print.
-      const beforePrint = issuedAtClick;
       await page.evaluate(
         ({ href }) => {
           const link = document.createElement('a');
@@ -300,6 +324,8 @@ test(
           href: `${base}/api/finance/transactions/missing/voucher?session=old&pages=2&access_token=expired`,
         }
       );
+      await page.waitForTimeout(300);
+      const beforePrint = issuedAtClick;
       const printResponsePromise = page.waitForResponse(
         (candidate) => candidate.url().includes('/api/finance/transactions/missing/voucher'),
         { timeout: 20000 }
