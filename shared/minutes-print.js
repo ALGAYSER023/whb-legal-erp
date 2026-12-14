@@ -146,16 +146,14 @@ const SIGNATURE_CELL_TARGET_PX = 312;
 /* 45 حرفًا في سطر الاسم: القياس الفعلي أن 47 و58 حرفًا تلتف سطرين، و5 أحرف سطرًا واحدًا */
 const SIGNATURE_NAME_CHARS_PER_LINE = 45;
 const SIGNATURE_CELL_BASE_PX = 35;
-const SIGNATURE_NAME_BASE_PX = 63;
-const SIGNATURE_NAME_EXTRA_LINE_PX = 14;
+const SIGNATURE_ROW_BASE_PX = 49;
+const SIGNATURE_NAME_LINE_PX = 14;
 const signatureNameLines = (name) =>
   Math.max(1, Math.ceil(String(name || '').trim().length / SIGNATURE_NAME_CHARS_PER_LINE));
+/* صف الاسم = 49px لمحتوى السطر ومساحة التوقيع، + 14px لكل سطر نص */
 const signatureCellHeight = (chunk) =>
   SIGNATURE_CELL_BASE_PX +
-  chunk.names.reduce(
-    (sum, name) => sum + SIGNATURE_NAME_BASE_PX + (signatureNameLines(name) - 1) * SIGNATURE_NAME_EXTRA_LINE_PX,
-    0
-  );
+  chunk.names.reduce((sum, name) => sum + SIGNATURE_ROW_BASE_PX + signatureNameLines(name) * SIGNATURE_NAME_LINE_PX, 0);
 
 /** يُقسَّم الجزء الطويل إلى جزأين متساويين حتى لا يتجاوز سقف الخانة */
 function splitSignatureChunk(chunk) {
@@ -336,7 +334,7 @@ const FIRST_PAGE_HEADER_PX = 340;
 const PARTY_UNIT_PX = 34;
 
 function cellUnits(value) {
-  return 1 + Math.max(0, Math.ceil(String(value ?? '').length / 34) - 1);
+  return 1 + Math.max(0, Math.ceil(String(value ?? '').length / PARTY_UNIT_PX) - 1);
 }
 
 function partyRowUnits(row) {
@@ -377,17 +375,11 @@ function partyBlocksHtml(blocks) {
 }
 
 /**
- * تقسيم جداول الأطراف على صفحات: كل صفحة تحمل رأس الجدول مرة أخرى، ويُوسم
- * الجزء التالي «(تابع ٢)» ثم «(تابع ٣)»… فلا يتكرر وسم متطابق. تعيد قائمة
- * صفحات، كل صفحة قائمة كتل.
- */
-/**
  * ميزانية الصفحة الأولى: بيانات الجلسة تأكل ارتفاعها قبل جدول الأطراف.
  * 10 صفوف بيانات ملتفة تملأ الورقة وحدها، فلا يبقى للأطراف متّسع —
  * وإلا نزل الجدول تحت حد الورقة وقُصّ. تُعاد 0 عندئذ فتبدأ الأطراف بصفحة تالية.
  */
 function firstPageUnits(infoRows) {
-  /* الارتفاع المتاح لجدول الأطراف بعد العنوان وبيانات الجلسة، بوحدة 34px */
   const infoPx = (infoRows || []).reduce(
     (sum, row) =>
       sum + INFO_ROW_BASE_PX + INFO_ROW_LINE_PX * Math.max(cellUnits(row?.[0]), cellUnits(row?.[1])),
@@ -397,6 +389,11 @@ function firstPageUnits(infoRows) {
   return Math.max(0, PARTY_UNITS_FIRST_PAGE - excess);
 }
 
+/**
+ * تقسيم جداول الأطراف على صفحات: كل صفحة تحمل رأس الجدول مرة أخرى، ويُوسم
+ * الجزء التالي «(تابع ٢)» ثم «(تابع ٣)»… فلا يتكرر وسم متطابق. تعيد قائمة
+ * صفحات، كل صفحة قائمة كتل.
+ */
 function paginateParties(sections, firstUnits = PARTY_UNITS_FIRST_PAGE) {
   const clean = cleanPartySections(sections);
   if (!clean.length) return [];
