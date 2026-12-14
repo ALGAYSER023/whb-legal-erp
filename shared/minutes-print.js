@@ -725,8 +725,9 @@ export async function minutesPrintHtml({
   .min-signature-sheet .sig-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2mm; }
   .min-signature-sheet .sig-group { width: 100%; padding: 1.4mm 2.4mm 2mm; }
   .min-signature-sheet .sig-space { height: 9mm; }
-  /* مساحة أسفل الملاحظة تفصلها عن قاعدة التذييل المطلقة، فلا يمر السطر تحتها */
-  .min-note { margin-top: 3mm; margin-bottom: 6mm; font-size: 8.6pt; color: #5b6577; text-align: center; }
+  /* مساحة أسفل الملاحظة تفصلها عن قاعدة التذييل المطلقة، فلا يمر السطر تحتها.
+     8 ملم تكفي لأطول خط عربي: خط التذييل يرتفع مع ارتفاع حروفه فوق حد 6 ملم. */
+  .min-note { margin-top: 3mm; margin-bottom: 8mm; font-size: 8.6pt; color: #5b6577; text-align: center; }
   .min-qr { position: absolute; right: 9mm; bottom: 5mm; width: 16mm; display: flex; flex-direction: column; align-items: center; gap: .4mm; background: #fff; padding: .5mm; z-index: 2; }
   .minute-sheet .lh-foot-lines { padding-right: 18mm; }
   /* ترقيم النموذج الورقي: «رقم الصفحة ( ...... )» وسط التذييل، لا «الصفحة ن من م» */
