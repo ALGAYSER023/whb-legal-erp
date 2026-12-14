@@ -368,6 +368,12 @@ export function letterheadSheetCss({ template = 'royal', font = '', scope = '' }
   `;
 }
 
+/**
+ * الخط العربي المضمّن: يُحمّل مع كل صفحة طباعة من الموقع نفسه.
+ * الجهاز الذي لا يملك خطًا عربيًا كان يطبع العربية مربّعات.
+ */
+export const PRINT_FONT_FACE_CSS = `@font-face { font-family: 'Amiri'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/Amiri-Regular.ttf') format('truetype'); }`;
+
 /** أنماط ورقة A4 الكاملة للمطبوع (صفحة + إطار + ترويسة/تذييل + أوامر الطباعة) */
 export function letterheadCss({ template = 'royal', font = '', page = 'A4 portrait', prePrinted = false, topMm = 40 } = {}) {
   const id = TEMPLATE_IDS.includes(template) ? template : 'royal';
@@ -375,6 +381,8 @@ export function letterheadCss({ template = 'royal', font = '', page = 'A4 portra
   const sheetPaddingTop = prePrinted ? `${safeTop}mm` : '11mm';
   const bodyHeight = prePrinted ? `${Math.max(150, 271 - safeTop)}mm` : '222mm';
   return `
+  /* الخط نفسه لكل صفحات الطباعة: الترويسة والكشف وتقرير الحصر والمحضر */
+  ${PRINT_FONT_FACE_CSS}
   * { box-sizing: border-box; }
   html, body { margin:0; padding:0; }
   body { background:#e9edf4; color:var(--lh-ink); font-family:${templateFont(id, font)}; }
