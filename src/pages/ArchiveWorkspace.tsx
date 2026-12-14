@@ -747,7 +747,15 @@ function DocumentRow({
       <div className="arc-result-head">
         <strong data-no-translate>{doc.doc_kind}</strong>
         <span data-no-translate>{doc.title || doc.file_name}</span>
-        <span className="pill">{doc.ocr_status === 'reviewed' ? 'نص مدقق' : doc.ocr_status === 'ocr' ? 'OCR آلي' : 'بانتظار النص'}</span>
+        <span className="pill">
+          {doc.ocr_status === 'reviewed'
+            ? 'نص مدقق'
+            : doc.ocr_status === 'ocr'
+              ? 'OCR آلي'
+              : doc.ocr_status === 'failed'
+                ? 'تعذّر النص الآلي — أدخله يدويًا'
+                : 'بانتظار النص'}
+        </span>
         <span className="muted small">{doc.pages || 0} صفحة</span>
         <span className="muted small" dir="ltr">
           SHA-256 {String(doc.sha256 || '').slice(0, 12)}…

@@ -197,19 +197,101 @@ function footerXml(office) {
   return part('w:ftr', [l1 ? line(l1, grey) : '', l2 ? line(l2, grey) : '', page].join(''));
 }
 
-async function zipFiles(files) {
-  // استيراد مؤجّل: لا يُحمَّل archiver (وحدة Node) إلا عند طلب ملف DOCX فعلًا،
-  // فيبقى العامل صالحًا للنشر على منصة لا تشحن هذه الحزمة.
-  const { ZipArchive } = await import('archiver');
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    const archive = new ZipArchive({ zlib: { level: 9 } });
-    archive.on('data', (c) => chunks.push(c));
-    archive.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
-    archive.on('error', reject);
-    for (const [name, content] of Object.entries(files)) archive.append(content, { name });
-    archive.finalize();
-  });
+/* جدول CRC-32 القياسي — يحتاجه كل ملف داخل حزمة ZIP */
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** تاريخ/وقت بصيغة MS-DOS لحزمة ZIP */
+function dosDateTime(date = new Date()) {
+  const time = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2);
+  const day = ((Math.max(date.getFullYear(), 1980) - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  return { time, day };
+}
+
+/**
+ * يبني حزمة ZIP بلا ضغط (store) بكود JavaScript خالص.
+ * السبب: `archiver` وحدة Node لا تُحمَّل على منصة Workers، فكان تصدير Word
+ * يفشل هناك بخطأ خادم عام. ملفات DOCX صغيرة، والتخزين بلا ضغط مقبول في OPC.
+ */
+function zipFiles(files) {
+  const encoder = new TextEncoder();
+  const { time, day } = dosDateTime();
+  const parts = [];
+  const entries = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const nameBytes = encoder.encode(name);
+    const data = encoder.encode(String(content ?? ''));
+    const crc = crc32(data);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true); // الإصدار المطلوب للفك
+    lv.setUint16(6, 0x0800, true); // أسماء بترميز UTF-8
+    lv.setUint16(8, 0, true); // بلا ضغط
+    lv.setUint16(10, time, true);
+    lv.setUint16(12, day, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    parts.push(local, data);
+    entries.push({ nameBytes, crc, size: data.length, offset });
+    offset += local.length + data.length;
+  }
+  const centralStart = offset;
+  for (const entry of entries) {
+    const head = new Uint8Array(46 + entry.nameBytes.length);
+    const cv = new DataView(head.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, time, true);
+    cv.setUint16(14, day, true);
+    cv.setUint32(16, entry.crc, true);
+    cv.setUint32(20, entry.size, true);
+    cv.setUint32(24, entry.size, true);
+    cv.setUint16(28, entry.nameBytes.length, true);
+    cv.setUint32(42, entry.offset, true);
+    head.set(entry.nameBytes, 46);
+    parts.push(head);
+    offset += head.length;
+  }
+  const centralSize = offset - centralStart;
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, centralStart, true);
+  parts.push(end);
+
+  const total = parts.reduce((sum, p) => sum + p.length, 0);
+  const zip = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) {
+    zip.set(p, at);
+    at += p.length;
+  }
+  return zip;
 }
 
 /** يبني ملف .docx ويعيد Response جاهزًا للتنزيل */
@@ -264,7 +346,7 @@ export async function docxResponse(draft, office, { filename, headerMode } = {})
 </w:sectPr>
 </w:body></w:document>`;
 
-  const bytes = await zipFiles({
+  const bytes = zipFiles({
     '[Content_Types].xml': CONTENT_TYPES,
     '_rels/.rels': ROOT_RELS,
     'word/document.xml': document,

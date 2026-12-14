@@ -6,6 +6,13 @@ const LEGAL_EN: Record<string, string> = {
   'تعمل عند توفر الإنترنت وتحفظ النتائج محليًا.':
     'Runs when the internet is available and saves the results locally.',
   'الاعتراض على الحكم الغيابي': 'Objection to a default judgment',
+  'الأخبار والتعميمات القضائية': 'Judicial news and circulars',
+  'ثمانية أقسام رئيسية بفروعها التخصصية، تُرفع إليها الكتب والملفات دفعة واحدة وتُفهرس تلقائيًا. عارض قراءة كامل بالأبواب والفصول والمواد، ومكتبة أساسية مدمجة تعمل بلا إنترنت، وتصدير حزمة Seed لحزمة التثبيت.':
+    'Eight main sections with their specialised branches. Upload books and files in one batch and they are indexed automatically. A full reader by part, chapter and article, a built-in core library that works offline, and a Seed package export for the installer.',
+  'وُسّع البحث بمرادفات:': 'Search expanded with synonyms:',
+  'المزيد': 'More',
+  'التنقل السريع': 'Quick navigation',
+  'كل الأقسام': 'All sections',
   'الاعتراض على حكم النقض': 'Objection to a cassation judgment',
   'الاعتراض على التنفيذ': 'Objection to enforcement',
   'طلب غير مسموح': 'Request not allowed',

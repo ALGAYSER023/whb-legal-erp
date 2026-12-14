@@ -7,6 +7,7 @@ import { readOffice, letterheadDocumentHtml, esc } from './letterhead.js';
 import { arabicTagged, maxSerial, searchVariants, yearPatterns } from './arabic-number.js';
 import { trialGate } from './trial.js';
 import { recognizeStoredFile } from './arc-engine.js';
+import { engineMessage } from './server-engine.js';
 import {
   NOTARY_CATEGORIES,
   NOTARY_TYPES,
@@ -337,7 +338,7 @@ export async function handleNotaryRoutes({ request, env, url, path, method, seg,
         return fail(
           error?.status === 404
             ? 'ملف المحرر غير موجود في المخزن'
-            : `تعذّرت القراءة الضوئية: ${String(error?.message || error).slice(0, 160)}`,
+            : engineMessage(error, 'تعذّرت القراءة الضوئية لهذا المحرر'),
           error?.status || 503
         );
       }

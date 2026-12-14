@@ -854,10 +854,14 @@ export async function handleDraftRoutes({ request, env, url, method, seg, user, 
     if (!draft) return fail('المستند غير موجود', 404);
     await auditStatement(env, user, 'case_drafts', id, 'تصدير Word', `صدّر «${draft.title}» كملف Word`).run();
     const item = hydrateDraft(draft);
-    return docxResponse(item, await readOffice(env), {
-      filename: `WHB-${String(item.title || 'draft').replace(/[^\u0600-\u06FFa-zA-Z0-9]+/g, '-').slice(0, 60)}.docx`,
-      headerMode: cleanMode(item.letterhead_mode),
-    });
+    try {
+      return await docxResponse(item, await readOffice(env), {
+        filename: `WHB-${String(item.title || 'draft').replace(/[^\u0600-\u06FFa-zA-Z0-9]+/g, '-').slice(0, 60)}.docx`,
+        headerMode: cleanMode(item.letterhead_mode),
+      });
+    } catch (e) {
+      return fail(`تعذّر إنشاء ملف Word لهذا المستند — أعد المحاولة بعد قليل. (${e?.message || e})`, 500);
+    }
   }
 
   /* ---- قراءة مستند واحد ---- */

@@ -6,13 +6,15 @@
  */
 import { upsertArticle, upsertDocument, resolveBranchKey } from './library-engine.js';
 import { LIB_CATEGORY_NAMES, LEGACY_CATEGORY_MAP } from '../shared/legal-library.js';
+import { ENGINE_MESSAGES, loadDesktopEngine } from './server-engine.js';
 
 const UA = 'WHB-Lex-Library-Sync/1.0 (+offline legal library)';
 const MAX_PAGES_PER_SOURCE = 6;
 const MAX_TEXT = 400000;
 
 let mupdfModule;
-const loadMupdf = () => (mupdfModule ??= import('mupdf'));
+const loadMupdf = () =>
+  (mupdfModule ??= loadDesktopEngine(() => import('mupdf'), ENGINE_MESSAGES.pdfText));
 
 async function fetchBuffer(url, { timeout = 20000, maxBytes = 12 * 1024 * 1024 } = {}) {
   const controller = new AbortController();
@@ -136,7 +138,7 @@ export function looksLikeContent(paragraph) {
   return words >= 18;
 }
 
-/** نص PDF عبر mupdf (بلا أدوات نظام) */
+/** نص PDF عبر mupdf (بلا أدوات نظام) — على الموقع يعيد رسالة عربية واضحة */
 export async function extractPdfText(bytes) {
   const mupdf = await loadMupdf();
   const doc = mupdf.Document.openDocument(Buffer.from(bytes), 'application/pdf');

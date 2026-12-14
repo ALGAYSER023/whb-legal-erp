@@ -23,7 +23,7 @@ export async function signedMinutesReview(env, { key, fileName, ref, expected, c
     const bytes = Buffer.from(await object.arrayBuffer());
     scan = await scanMinuteQrCodes(bytes, object.httpMetadata?.contentType || '', fileName);
   } catch (e) {
-    return { problem: `تعذّر فحص بصمات الصفحات: ${e?.message || e}`, paperOnly: false };
+    return { problem: e?.userMessage || `تعذّر فحص بصمات الصفحات: ${e?.message || e}`, paperOnly: false };
   }
   const codes = (Array.isArray(scan?.codes) ? scan.codes : []).filter(Boolean);
   if (!codes.length) {

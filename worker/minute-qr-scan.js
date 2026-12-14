@@ -4,11 +4,17 @@
  * كل شيء محلي ولا يخرج الملف من الخادم.
  */
 import jsQR from 'jsqr';
+import { ENGINE_MESSAGES, loadDesktopEngine } from './server-engine.js';
 
 let mupdfModule;
 let sharpModule;
-const loadMupdf = () => (mupdfModule ??= import('mupdf'));
-const loadSharp = () => (sharpModule ??= import('sharp').then((m) => m.default));
+const loadMupdf = () =>
+  (mupdfModule ??= loadDesktopEngine(() => import('mupdf'), ENGINE_MESSAGES.qr));
+const loadSharp = () =>
+  (sharpModule ??= loadDesktopEngine(() => import('sharp').then((m) => m.default), ENGINE_MESSAGES.qr));
+
+/** رسالة عربية واحدة حين لا يجد العامل محرك القراءة (منصة Workers) */
+export const QR_SCANNER_UNAVAILABLE = ENGINE_MESSAGES.qr;
 
 async function decodeImage(bytes) {
   const sharp = await loadSharp();

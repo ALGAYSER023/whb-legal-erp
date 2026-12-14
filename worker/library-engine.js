@@ -9,6 +9,7 @@
  */
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { normalizeArabic, stemArabic, tokensOf, queryTokens, searchArchive } from './arc-engine.js';
+import { engineMessage } from './server-engine.js';
 import {
   LIB_SECTIONS,
   LIB_CATEGORIES,
@@ -808,7 +809,11 @@ export async function importLibraryFile(env, { bytes, fileName, mime, title, cat
   let body = '';
   if (isPdf) {
     const { extractPdfText } = await import('./library-sync.js');
-    body = await extractPdfText(bytes);
+    try {
+      body = await extractPdfText(bytes);
+    } catch (error) {
+      return { error: engineMessage(error, 'تعذّر استخراج نص ملف PDF') };
+    }
   } else if (isDocx) body = await extractDocxText(bytes);
   else body = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   body = String(body || '').replace(/\r\n/g, '\n').trim();

@@ -12,6 +12,7 @@
  */
 import { readOffice, sheetStyles, letterheadHeader, letterheadFooter, esc, htmlResponse } from './letterhead.js';
 import { arabicTagged, maxSerial, searchVariants, yearPatterns } from './arabic-number.js';
+import { ENGINE_MESSAGES, engineMessage, loadDesktopEngine, serverEnv } from './server-engine.js';
 import {
   ARCHIVE_KINDS,
   ARCHIVE_KIND_LABELS,
@@ -46,9 +47,12 @@ const parseJson = (value, fallback) => {
 let sharpModule;
 let mupdfModule;
 let tesseractModule;
-const loadSharp = () => (sharpModule ??= import('sharp').then((m) => m.default));
-const loadMupdf = () => (mupdfModule ??= import('mupdf'));
-const loadTesseract = () => (tesseractModule ??= import('tesseract.js'));
+const loadSharp = () =>
+  (sharpModule ??= loadDesktopEngine(() => import('sharp').then((m) => m.default), ENGINE_MESSAGES.ocr));
+const loadMupdf = () =>
+  (mupdfModule ??= loadDesktopEngine(() => import('mupdf'), ENGINE_MESSAGES.pdfPages));
+const loadTesseract = () =>
+  (tesseractModule ??= loadDesktopEngine(() => import('tesseract.js'), ENGINE_MESSAGES.ocr));
 
 /* ==================== تطبيع النص العربي وتجريد الجذور ==================== */
 const DIACRITICS = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u06DD]/g;
@@ -830,8 +834,8 @@ export async function recognizeStoredFile(env, { fileKey, mime, fileName } = {})
   let pdf = null;
   if (isPdf) {
     pdf = await pdfPagesToImages(bytes, {
-      maxPages: Math.max(1, num(process.env.WHB_OCR_PDF_MAX_PAGES, 100)),
-      dpi: Math.max(96, Math.min(400, num(process.env.WHB_OCR_PDF_DPI, 200))),
+      maxPages: Math.max(1, num(serverEnv('WHB_OCR_PDF_MAX_PAGES'), 100)),
+      dpi: Math.max(96, Math.min(400, num(serverEnv('WHB_OCR_PDF_DPI'), 200))),
     });
     if (!pdf.images.length) {
       const error = new Error('ملف PDF بلا صفحات قابلة للقراءة');
@@ -843,8 +847,8 @@ export async function recognizeStoredFile(env, { fileKey, mime, fileName } = {})
   try {
     const tesseract = await loadTesseract();
     worker = await tesseract.createWorker('ara', 1, {
-      langPath: process.env.WHB_OCR_LANG_PATH || undefined,
-      cachePath: process.env.WHB_OCR_CACHE || undefined,
+      langPath: serverEnv('WHB_OCR_LANG_PATH') || undefined,
+      cachePath: serverEnv('WHB_OCR_CACHE') || undefined,
       gzip: false,
     });
     const parts = [];
@@ -1383,7 +1387,7 @@ export async function backfillArchive(env, { force = false, user = SYSTEM_ACTOR 
  * وتعود بالبايتات الأصلية إن لم يكن متاحًا.
  */
 async function preprocessScan(bytes) {
-  if (process.env.WHB_OCR_PREPROCESS === '0') return bytes;
+  if (serverEnv('WHB_OCR_PREPROCESS') === '0') return bytes;
   try {
     const sharp = await loadSharp();
     const base = sharp(Buffer.from(bytes)).rotate().grayscale().normalize();
@@ -1782,14 +1786,11 @@ export async function handleArcRoutes(ctx) {
     if (isPdf) {
       try {
         pdf = await pdfPagesToImages(bytes, {
-          maxPages: Math.max(1, num(process.env.WHB_OCR_PDF_MAX_PAGES, 100)),
-          dpi: Math.max(96, Math.min(400, num(process.env.WHB_OCR_PDF_DPI, 200))),
+          maxPages: Math.max(1, num(serverEnv('WHB_OCR_PDF_MAX_PAGES'), 100)),
+          dpi: Math.max(96, Math.min(400, num(serverEnv('WHB_OCR_PDF_DPI'), 200))),
         });
       } catch (error) {
-        return fail(
-          `تعذّر تحويل صفحات PDF إلى صور (${String(error?.message || error).slice(0, 120)}) — تحقق من سلامة الملف ثم أعد المحاولة`,
-          422
-        );
+        return fail(engineMessage(error, 'تعذّر تحويل صفحات PDF إلى صور'), 422);
       }
       if (!pdf.images.length) return fail('ملف PDF بلا صفحات قابلة للقراءة', 422);
     }
@@ -1797,8 +1798,8 @@ export async function handleArcRoutes(ctx) {
     try {
       const tesseract = await loadTesseract();
       worker = await tesseract.createWorker('ara', 1, {
-        langPath: process.env.WHB_OCR_LANG_PATH || undefined,
-        cachePath: process.env.WHB_OCR_CACHE || undefined,
+        langPath: serverEnv('WHB_OCR_LANG_PATH') || undefined,
+        cachePath: serverEnv('WHB_OCR_CACHE') || undefined,
         /* الحزمة المرفقة غير مضغوطة */
         gzip: false,
       });
@@ -1837,10 +1838,7 @@ export async function handleArcRoutes(ctx) {
         failed_pages: failedPages,
       });
     } catch (error) {
-      return fail(
-        `محرك OCR غير جاهز محليًا (${String(error?.message || error).slice(0, 120)}) — ثبّت tesseract.js وحزمة ara في data/ocr ثم أعد المحاولة، أو أدخل النص يدويًا من شاشة التدقيق`,
-        503
-      );
+      return fail(engineMessage(error, 'تعذّر تشغيل القراءة الضوئية'), 503);
     } finally {
       await worker?.terminate?.().catch?.(() => {});
     }
@@ -1962,15 +1960,15 @@ export async function runArcOcr(env, docId) {
     let pdf = null;
     if (isPdf) {
       pdf = await pdfPagesToImages(bytes, {
-        maxPages: Math.max(1, num(process.env.WHB_OCR_PDF_MAX_PAGES, 100)),
-        dpi: Math.max(96, Math.min(400, num(process.env.WHB_OCR_PDF_DPI, 200))),
+        maxPages: Math.max(1, num(serverEnv('WHB_OCR_PDF_MAX_PAGES'), 100)),
+        dpi: Math.max(96, Math.min(400, num(serverEnv('WHB_OCR_PDF_DPI'), 200))),
       });
       if (!pdf.images.length) throw new Error('PDF بلا صفحات قابلة للقراءة');
     }
     const tesseract = await loadTesseract();
     const worker = await tesseract.createWorker('ara', 1, {
-      langPath: process.env.WHB_OCR_LANG_PATH || undefined,
-      cachePath: process.env.WHB_OCR_CACHE || undefined,
+      langPath: serverEnv('WHB_OCR_LANG_PATH') || undefined,
+      cachePath: serverEnv('WHB_OCR_CACHE') || undefined,
       gzip: false,
     });
     const parts = [];
@@ -2006,7 +2004,7 @@ export async function runArcOcr(env, docId) {
     }
     return { ok: true, pages: pageCount, chars: ocrText.length, text: ocrText };
   } catch (error) {
-    const message = String(error?.message || error).slice(0, 200);
+    const message = engineMessage(error, 'تعذّرت القراءة الضوئية لهذا المستند');
     await env.DB.prepare("UPDATE arc_documents SET ocr_status = 'failed', updated_at = ? WHERE id = ?")
       .bind(stamp(), docId)
       .run()
@@ -2015,6 +2013,6 @@ export async function runArcOcr(env, docId) {
       .bind(doc.file_key)
       .run()
       .catch(() => {});
-    return { error: `تعذّرت القراءة الضوئية: ${message}`, status: 422 };
+    return { error: message, status: 422 };
   }
 }
