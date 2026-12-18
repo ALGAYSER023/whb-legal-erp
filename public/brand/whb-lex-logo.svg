@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 560" width="1440" height="560" role="img" aria-label="وَهْب ليكس | WHB Lex — المنظومة الذكية لإدارة مكاتب المحاماة والترافع الميداني">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 560" width="1440" height="560" role="img" aria-label="وَهْب ليكس | WHB Lex — مكتبك القانوني المتكامل.. من قاعة المحكمة إلى الأرشيف الذكي: منصة شاملة للمحامين، المحكّمين، الأمناء الشرعيين، وقسمة التركات.. مع مكتبة قانونية ذكية ترافقك أينما كنت">
   <defs>
     <linearGradient id="navy" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#131F38"/>
@@ -44,8 +44,9 @@
   <g font-family="Tahoma, 'Segoe UI', 'Noto Kufi Arabic', sans-serif">
     <text x="580" y="210" font-size="104" font-weight="700" fill="#F8FAFC">وَهْب ليكس</text>
     <text x="580" y="290" font-size="58" font-weight="700" letter-spacing="10" fill="url(#gold)">WHB LEX</text>
-    <text x="580" y="372" font-size="30" fill="#94A3B8">المنظومة الذكية لإدارة مكاتب المحاماة</text>
-    <text x="580" y="414" font-size="30" fill="#94A3B8">والترافع الميداني</text>
-    <rect x="582" y="446" width="120" height="6" rx="3" fill="url(#gold)"/>
+    <text x="580" y="362" font-size="26" fill="#94A3B8">مكتبك القانوني المتكامل.. من قاعة المحكمة إلى الأرشيف الذكي</text>
+    <text x="580" y="404" font-size="26" fill="#94A3B8">منصة شاملة للمحامين، المحكّمين، الأمناء الشرعيين، وقسمة التركات</text>
+    <text x="580" y="446" font-size="26" fill="#94A3B8">مع مكتبة قانونية ذكية ترافقك أينما كنت</text>
+    <rect x="582" y="486" width="120" height="6" rx="3" fill="url(#gold)"/>
   </g>
 </svg>

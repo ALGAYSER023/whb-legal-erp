@@ -59,7 +59,7 @@ export const EN: Record<string, string> = {
 "يولّد الخادم نسخة PDF على ترويسة المكتب للطباعة أو الحفظ": "The server generates a PDF copy on the office header for printing or saving",
 "أُنشئت جلسة الفرز — اطبع النموذج ووقّعه حيًّا ثم أرشفه.": "Triage session established — print the form, sign it live, and archive it.",
 "افتح الرابط أو تطبيق الجوال، وأدخل بيانات الدخول أعلاه.": "Open the link or mobile application, and enter the login data above.",
-"المنظومة الذكية لإدارة مكاتب المحاماة والترافع الميداني": "The smart platform for law office management and field litigation",
+"مكتبك القانوني المتكامل.. من قاعة المحكمة إلى الأرشيف الذكي: منصة شاملة للمحامين، المحكّمين، الأمناء الشرعيين، وقسمة التركات.. مع مكتبة قانونية ذكية ترافقك أينما كنت": "Your integrated legal office.. from the courtroom to the smart archive: a comprehensive platform for lawyers, arbitrators, notaries, and estate division.. with a smart legal library that accompanies you wherever you are",
 "جارٍ رفع النسخة وفحصها واستعادتها… قد يستغرق هذا دقائق.": "The copy is being uploaded, scanned, and restored...this may take minutes.",
 "روابط المكتب كما ستظهر في الشريط الجانبي وتطبيق الجوال:": "Office links as they will appear in the sidebar and mobile app:",
 "رُفع الشعار — اضغط «حفظ التغييرات» لتثبيته في الترويسة.": "The logo is uploaded — click “Save Changes” to install it in the header.",

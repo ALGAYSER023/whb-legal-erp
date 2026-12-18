@@ -27,7 +27,8 @@ const { startLocalServer } = require('./server-runtime.cjs');
 const { createDrive } = require('./drive.cjs');
 const { createDriveFolderStore, detectDriveFolder, writeBackupFile } = require('./drive-folder.cjs');
 
-const APP_TITLE = 'وَهْب ليكس | WHB Lex — المنظومة الذكية لإدارة مكاتب المحاماة والترافع الميداني';
+const APP_TITLE =
+  'وَهْب ليكس | WHB Lex — مكتبك القانوني المتكامل.. من قاعة المحكمة إلى الأرشيف الذكي: منصة شاملة للمحامين، المحكّمين، الأمناء الشرعيين، وقسمة التركات.. مع مكتبة قانونية ذكية ترافقك أينما كنت';
 const APP_ID = 'com.whb.legal.erp';
 const BASE_PORT = Number(process.env.WHB_PORT) || 3000;
 

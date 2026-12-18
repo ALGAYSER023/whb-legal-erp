@@ -1,8 +1,9 @@
 export type Language = 'ar' | 'en';
 
 export const STORAGE_KEY = 'whb.language';
-export const TITLE_AR = 'وَهْب ليكس | WHB Lex — المنظومة الذكية لإدارة مكاتب المحاماة والترافع الميداني';
-export const TITLE_EN = 'WHB Lex — Smart Law Office & Field Litigation Platform';
+export const TITLE_AR =
+  'وَهْب ليكس | WHB Lex — مكتبك القانوني المتكامل.. من قاعة المحكمة إلى الأرشيف الذكي: منصة شاملة للمحامين، المحكّمين، الأمناء الشرعيين، وقسمة التركات.. مع مكتبة قانونية ذكية ترافقك أينما كنت';
+export const TITLE_EN = 'WHB Lex — Smart Law Office: From the Courtroom to the Smart Archive';
 
 let activeLanguage: Language = 'ar';
 
